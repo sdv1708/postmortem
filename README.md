@@ -1,181 +1,86 @@
-# Postmortem Agent
+# PostMortem AI
 
-**Turn scattered incident evidence into a postmortem you can actually trust.**
+PostMortem AI investigates production incidents from logs, deploy notes, and on-call reports. A **builder** proposes competing explanations. A **falsifier** challenges each one against the evidence. The on-call engineer gets a provisional postmortem with line-level citations, the strongest objections, and a decision to make about root cause.
 
-After an outage, the facts are spread across log dumps, stack traces, deploy notes, and
-whatever someone typed into Slack at 2am. Writing the postmortem means reconstructing what
-happened from all of that — slowly, from memory, after the context has already faded.
+[Try the hosted demo](https://postmortem-frontend-euyq.onrender.com/incidents) · [Walk through a search outage](tutorial/) · [Inspect the pipeline](backend/postmortem/services/stages.py)
 
-AI can draft that document in seconds. The problem is trust: a confident-sounding writeup
-that you *can't trace back to the evidence* is worse than useful, because it hides its
-mistakes inside fluent prose. Engineers won't (and shouldn't) act on it.
+## Agent architecture
 
-Postmortem Agent is built around that problem. It's **an evidence-review tool that happens
-to draft the postmortem** — not a text generator. Every claim it makes is either linked to
-the exact lines of evidence that back it, or it's clearly marked as an assumption. And it
-never declares the root cause on its own: a human does that, deliberately.
+The causal analysis in stage 3 gives the falsifier access to the full incident evidence, including lines the builder never cited. The support verifier judges whether a candidate’s cited lines support its claim. The ranker weighs that support alongside counterevidence, assumptions, and gaps. [Falsifier](backend/postmortem/falsification.py) · [Ranker](backend/postmortem/ranking.py)
 
-## Why it's different
-
-- **Every claim is cited or flagged.** Each statement about impact, timeline, or cause
-  points to specific, immutable lines in your uploaded evidence. The snippet shown must
-  match the source exactly. If a claim has no support, it's labeled an assumption — it can't
-  hide in the narrative.
-- **It argues with itself.** A first model pass tends to latch onto one tidy explanation.
-  Here, after one component proposes root-cause hypotheses, a separate **falsifier** pass
-  tries to knock each one down with counter-evidence and points out what's missing. You see
-  the competing explanations, not just the winner.
-- **It admits when it doesn't know.** If the evidence is too thin or contradictory, it says
-  so instead of inventing a plausible story.
-- **The human stays in charge.** The tool produces a *draft* — a "Provisional Postmortem."
-  A person reviews it and finalizes the official **Root Cause Conclusion**. If new
-  information later proves that conclusion wrong, you don't edit history — you append a new
-  conclusion that supersedes it, keeping a clear audit trail.
-
-## How it works
-
-```
-  Upload evidence  ──►  Run analysis  ──►  Review the draft  ──►  Finalize the conclusion
-  (logs, traces,        (6 visible           (cited claims,         (a human decides the
-   deploy notes)         stages)              competing causes)       root cause)
+```mermaid
+flowchart LR
+    B["Builder<br/>Propose causes"] --> F["Falsifier<br/>Challenge each cause"]
+    E["Incident evidence"] --> B
+    E --> F
+    F --> V["Verify references<br/>and assess support"]
+    V --> R["Rank candidates<br/>for review"]
 ```
 
-1. **Create an incident and add evidence.** Paste or upload logs, stack traces, and notes.
-   Everything is line-numbered so it can be cited precisely. Once you start an analysis the
-   evidence is locked, so citations can never drift.
+The executor records progress and timing for each of the six stages. Only the first three may introduce factual claims. [Stage contract](backend/postmortem/pipeline.py)
 
-2. **Start an analysis run.** It runs in the background through six visible stages you can
-   watch on a status page:
+| Stage | Result |
+| --- | --- |
+| 1. Normalize evidence | Source-aware chunks with stable artifact IDs and line ranges. |
+| 2. Extract incident facts | A timestamp-derived timeline and cited impact claims, recorded before causal analysis. |
+| 3. Analyze causal hypotheses | Up to five initial explanations by default, each with a challenge, a support judgment, and a deterministic advisory rank. |
+| 4. Verify citations | A final audit checks the artifact, line bounds, and exact snippet against stored evidence. |
+| 5. Draft the postmortem | A deterministic composer assembles the provisional report from the run's recorded findings. |
+| 6. Flag unsupported claims | The audit reuses hypothesis support judgments, checks impact claims, and flags weak support for the reviewer. |
 
-   | Stage | What happens |
-   |-------|--------------|
-   | 1. Normalizing evidence | Parse sources, pull out timestamps, index every line |
-   | 2. Extracting incident facts | Build a cited timeline and impact summary |
-   | 3. Analyzing causal hypotheses | Propose root causes, then challenge each one |
-   | 4. Verifying citations | Check every citation is real and supported |
-   | 5. Drafting the postmortem | Compose the document from verified facts only |
-   | 6. Flagging unsupported claims | Mark anything uncited as an assumption |
+**Human review.** The reviewer inspects supporting and contradicting lines, accepts hypotheses, then finalizes one failure mechanism with optional triggers or amplifiers. If later evidence changes that decision, the reviewer can dispute it and append a superseding conclusion. Both decisions remain in the record. [Conclusion lifecycle](backend/postmortem/services/conclusions.py)
 
-3. **Review the draft.** The Review Surface shows the timeline, impact, and competing
-   root-cause hypotheses. Click any citation to jump to the exact evidence lines. Supporting
-   *and* contradicting evidence are both shown. The whole thing is badged
-   "Draft: root cause not finalized" until a human signs off.
+**Guardrails.** The causal stage limits model calls and retrieved chunks. A malformed role response can receive a targeted repair. Exhausting that allowance or a reasoning budget produces a recorded failure with the affected substep. [Reasoning budget](backend/postmortem/reasoning.py) · [Run executor](backend/postmortem/services/run_executor.py)
 
-4. **Finalize a conclusion.** A reviewer chooses the real root cause — one **failure
-   mechanism** plus any **triggers** or **amplifying conditions** — drawn only from
-   hypotheses the evidence actually supports. That conclusion is locked. If it's later
-   disputed, a reviewer appends a **superseding conclusion** rather than rewriting the old
-   one.
+**Run diagnostics.** HTTP logs carry a request ID. Run diagnostics show stage attempts, latency and warnings, plus role-level model-call records with prompt versions and provider-reported token usage. Retrieval traces distinguish evidence a role saw from the lines it cited. [Diagnostics API](backend/postmortem/api/analysis_runs.py) · [Diagnostics tests](backend/tests/test_api_diagnostics.py)
 
-## How good is it, really?
+## Measured results
 
-The project ships with realistic example incidents (an ambiguous deploy error spike, a
-dependency outage, slow configuration drift, and a deliberately under-evidenced case) and an
-evaluation harness that measures the analysis against known-good answers. It specifically
-checks the hard things — did it find the counter-evidence? did it weigh the alternative
-explanations? did it refuse when it should have? — and compares the full "argue-with-itself"
-pipeline against a naive single-pass baseline on both quality and cost.
+| Question | Recorded result |
+| --- | --- |
+| Do citations resolve to the source? | **100% of cited references verified** across three live GPT-5.4-mini runs on the search outage fixture. One run still omitted a plausible Elasticsearch explanation. After a builder prompt change, all three follow-up runs surfaced it. [Live-run review](https://github.com/sdv1708/postmortem/pull/69) · [Follow-up results](docs/LEARNINGS.md) |
+| Can repeated challenges reuse input? | On the same config-drift incident, GPT-4o-mini reported **0 cached input tokens** across two falsifier calls before prompt reordering and **2,304** across three afterward. Putting shared evidence and timeline first let later calls reuse that prefix. The differing call counts limit any comparison of total cost. [Per-role measurements](handoffs/token-usage-cutdown-results.md) |
 
-## Tech at a glance
+**Reproduce the comparison offline.** In the app’s **Evaluations** view, choose **Run all evaluations**. On the four bundled scenarios, the multi-pass replay passed all checks on **4/4** and verified **67/67** source references. The builder-only baseline passed **1/4** and verified **64/64**. Both correctly declined to assign a cause in the insufficient-evidence case. The other three fixtures require each hypothesis to be challenged, a step the baseline deliberately skips. These results exercise the workflow against known examples. [Scenario fixtures](backend/scenarios/) · [Evaluation runner](backend/postmortem/services/evaluation.py)
 
-A FastAPI + SQLAlchemy backend (Python 3.11+) and a Next.js + TypeScript frontend. It uses
-one configured LLM provider, runs fine offline with deterministic stand-ins for the demo,
-and stores everything in SQLite for local dev (swap one env var for Postgres). The design
-keeps the model on a short leash: strict structured outputs, deterministic citation checks
-that don't depend on the model, and a bounded reasoning budget so a run's cost stays
-predictable.
+## Inside an investigation
 
-For the full reasoning behind every design choice, see the Product Requirements Doc in
-[`docs/PRD.md`](docs/PRD.md) and the architectural decision records in
-[`docs/adr/`](docs/adr/).
+In the synthetic search outage, a deploy begins at 14:00 and search starts returning 503s minutes later. Rolling back the deploy leaves the errors in place. At 14:06 the connection pool has **20 active connections, zero idle, and 180 requests waiting**. When the on-call engineer disables a separately released feature flag, the pool drains and search recovers. [Search log](tutorial/scenario/evidence/search-api.log#L1-L10) · [On-call thread](tutorial/scenario/evidence/oncall-slack.md#L2-L7)
 
----
+The reference postmortem distinguishes the **failure mechanism** (pool exhaustion), the **trigger** (a flag enabled an unindexed facet query), and the **amplifiers** (retries and flash-sale traffic). It also records that the team had no direct measurement of connection hold time. Each distinction changes what an engineer would fix. [Reference postmortem](tutorial/scenario/ground_truth_postmortem.md) · [Reasoning checklist](tutorial/EXPECTED_REASONING.md)
 
-## Running it locally
+## Run locally
 
-### Backend
+Use Python 3.11+ and Node.js 20.9+. From the repository root, run these commands in two terminals (POSIX shell).
+
+**API** · FastAPI, SQLAlchemy, local SQLite
 
 ```sh
 cd backend
-pip install -e '.[dev]'
-
-# Edit ../.env once with POSTMORTEM_API_TOKEN, the database URL, and LLM settings.
-# The backend automatically loads .env before reading process environment.
-uvicorn postmortem.app:app --reload
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[dev]'
+POSTMORTEM_DEV_BYPASS=1 python -m uvicorn postmortem.app:app --reload --host 127.0.0.1
 ```
 
-The API is then available at `http://localhost:8000` (health check at `GET /healthz`,
-interactive API docs at `/docs`).
-
-Common environment variables (all optional for local dev):
-
-| Variable | Purpose |
-|----------|---------|
-| `POSTMORTEM_API_TOKEN` | Bearer token for the single-user gate |
-| `POSTMORTEM_DEV_BYPASS=1` | Skip the token locally — **never** set in a hosted deploy |
-| `POSTMORTEM_DATABASE_URL` | Defaults to local SQLite; point at Postgres to swap |
-| `POSTMORTEM_LLM_BASE_URL` / `POSTMORTEM_LLM_API_KEY` / `POSTMORTEM_LLM_MODEL` | The LLM provider. With no API key the pipeline runs offline and still completes all six stages |
-| `POSTMORTEM_PRINCIPAL_ID` / `POSTMORTEM_PRINCIPAL_DISPLAY` | Identity recorded when a human finalizes a conclusion |
-| `POSTMORTEM_LOG_LEVEL=DEBUG` | Verbose local diagnostics |
-
-Local `.env` files are git-ignored, and real environment variables always win over `.env`,
-so shell overrides and hosted settings stay authoritative. Default `INFO` logging records
-run lifecycle, stages, and warnings without ever logging evidence bodies, prompts, API keys,
-or reviewer notes.
-
-### Frontend
+**Web** · Next.js, React, TypeScript
 
 ```sh
 cd frontend
-cp .env.local.example .env.local   # set POSTMORTEM_API_ORIGIN + POSTMORTEM_API_TOKEN to match the backend
-npm install
-npm run dev
+npm ci
+POSTMORTEM_API_ORIGIN=http://127.0.0.1:8000 npm run dev
 ```
 
-The UI runs at `http://localhost:3000`.
+Open `http://localhost:3000/incidents`, find **Ambiguous deploy-related API error spike**, and choose **Seed demo scenario**. Seeding creates the incident and runs the bundled replay. Open a hypothesis and follow its citation back to the uploaded lines.
 
-The browser never receives the API token. It calls a same-origin **BFF proxy**
-(`/bff/[...path]`, a Next.js server route) which attaches the bearer token
-server-side and forwards to the backend. Both variables are therefore
-**server-only** (no `NEXT_PUBLIC_` prefix, so nothing is inlined into the client
-bundle):
+For live analysis of your own evidence, set `POSTMORTEM_LLM_API_KEY` and `POSTMORTEM_LLM_MODEL` in the repo-root `.env`. Use `POSTMORTEM_LLM_BASE_URL` for an OpenAI-compatible endpoint. For hosted deployments, configure `POSTMORTEM_API_TOKEN` on both services and keep the development bypass disabled. The Next.js server attaches the token when forwarding browser requests. [Configuration](backend/postmortem/config.py) · [Render and Postgres deployment](docs/DEPLOY.md)
 
-| Variable | Purpose |
-|----------|---------|
-| `POSTMORTEM_API_ORIGIN` | Backend base URL the proxy forwards to (default `http://localhost:8000`) |
-| `POSTMORTEM_API_TOKEN` | Bearer token the proxy attaches; leave empty when the backend runs with `POSTMORTEM_DEV_BYPASS=1` |
+## Verify the project
 
-Because the proxy runs server-side, the frontend must be deployed as a **Node
-server** (`next start`), not a static export.
+| Check | Command |
+| --- | --- |
+| Backend suite, including agent stages and guardrails | From `backend/` with the virtual environment active, run `python -m pytest`. |
+| Frontend types and production build | From `frontend/`, run `npm run typecheck` and `npm run build`. |
+| Browser workflow against the real API | From the repo root with the backend environment active, run `bash scripts/e2e.sh` with Playwright Chromium installed. Set `PLAYWRIGHT_BROWSERS_PATH` if it is outside `/opt/pw-browsers`. |
 
-## Running the tests
-
-```sh
-# Backend
-cd backend
-PYTHONPATH=. python -m pytest
-
-# Frontend
-cd frontend
-npm run typecheck
-npm run build    # also runs lint and type checks
-```
-
-End-to-end Playwright tests drive the real UI against a real backend:
-
-```sh
-./scripts/e2e.sh        # boots backend + frontend, runs all e2e specs, tears down
-```
-
-The script expects Playwright Chromium at `/opt/pw-browsers`; override with
-`PLAYWRIGHT_BROWSERS_PATH=...` if installed elsewhere (`npx playwright install chromium`).
-
-## Repository layout
-
-```text
-backend/    FastAPI service (Python 3.11+); scenarios/ holds the example incidents
-frontend/   Next.js app (App Router, TypeScript, Tailwind)
-docs/       PRD and architectural decision records
-tasks/      Per-slice planning and lessons captured during the build
-scripts/    End-to-end test harness
-```
+[Architecture decision records](docs/adr/) · [Engineering retrospective](docs/LEARNINGS.md) · [End-to-end harness](scripts/e2e.sh)
