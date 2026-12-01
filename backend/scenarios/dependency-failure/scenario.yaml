@@ -1,6 +1,3 @@
-# Dependency-failure scenario family (ADR 0006): a degraded upstream payments
-# provider causes checkout failures. Used for evaluation variety so the pipeline
-# is not tuned only against the deploy scenario (ADR 0007 / 0010).
 id: dependency-failure
 title: Checkout failures from a degraded payments provider
 severity: sev2

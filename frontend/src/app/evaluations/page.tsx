@@ -8,25 +8,12 @@ import {
   type ScenarioSummary,
 } from "@/lib/api";
 
-// Dev-oriented evaluation dashboard (ADR 0010 / 0044). Each scenario runs under
-// two configurations — the product "multi_pass" causal analysis and the
-// "builder_only" baseline that skips the Falsification Round — so the value of
-// bounded multi-pass reasoning is measured, not assumed (PRD #38). Citation
-// validity and warning counts are the deterministic trust floor; judge scores are
-// semantic quality and never decide citation validity (ADR 0010 / AC #5).
-//
-// Every scenario here is a bundled *demo fixture* run on offline replay: there is
-// no live model call, so token usage is absent and "latency" is replay wall-clock
-// noise, not a model-cost signal. The honest cost delta is the model-call count.
 export default function EvaluationsPage() {
   const [runs, setRuns] = useState<EvaluationRun[] | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [runningAll, setRunningAll] = useState(false);
-  // The scenario id whose card is currently running, so only that card shows a
-  // busy state instead of locking the whole page behind one global flag.
   const [runningScenario, setRunningScenario] = useState<string | null>(null);
-  // Collapsed by default so the page opens as a short list, not a wall of detail.
   const [groupOpen, setGroupOpen] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -67,7 +54,6 @@ export default function EvaluationsPage() {
     try {
       await api.runEvaluations(scenarioId);
       await refresh();
-      // Surface the result the user just asked for without making them hunt for it.
       setExpanded((prev) => new Set(prev).add(scenarioId));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to run evaluation");
@@ -85,20 +71,15 @@ export default function EvaluationsPage() {
     });
   }
 
-  // Latest run per (scenario, configuration). Runs arrive newest-first, so the
-  // first time we see a (scenario_id, analysis_mode) pair it is the latest.
+  // The API returns newest first. Keep the first row for each scenario and mode.
   const latestByKey = new Map<string, EvaluationRun>();
   const titleById = new Map<string, string>();
   const order: string[] = [];
-  // Seed order with the on-disk scenarios so every available demo fixture shows a
-  // card — and a Run button — even before its first evaluation run.
+  // Include fixtures that have never run.
   for (const scenario of scenarios ?? []) {
     order.push(scenario.id);
     titleById.set(scenario.id, scenario.title);
   }
-  // Real-incident floor evaluations are a different shape (single configuration,
-  // no judge); keep the latest per incident, newest-first, separate from the
-  // scenario A/B comparison.
   const incidentEvals: EvaluationRun[] = [];
   const seenIncidents = new Set<string>();
   for (const run of runs ?? []) {
@@ -200,11 +181,7 @@ export default function EvaluationsPage() {
   );
 }
 
-// Aggregate review of real-incident floor evaluations (PRD: evaluate a real
-// incident). These are triggered from each incident's analysis run and collected
-// here. Unlike demo scenarios they have no ground truth, so the deterministic trust
-// floor is the verdict; when a model is configured a reference-free judge adds a
-// semantic signal scored against the incident's own evidence (never a gold answer).
+// Real incidents lack a reference answer and a paired baseline.
 function IncidentEvaluations({ evals }: { evals: EvaluationRun[] }) {
   const [open, setOpen] = useState(true);
   return (
@@ -300,9 +277,7 @@ function IncidentEvalCard({ run }: { run: EvaluationRun }) {
   );
 }
 
-// The reference-free rubric dimensions, in canonical order (backend
-// ReferenceFreeJudgeScores). All four are scored from the incident's own cited
-// evidence — none needs a ground-truth reference.
+// Keep the display order consistent with the reference-free judge rubric.
 const REFERENCE_FREE_DIMENSIONS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "evidence_grounding", label: "Evidence grounding" },
   { key: "internal_consistency", label: "Internal consistency" },
@@ -354,8 +329,6 @@ function ReferenceFreeJudgeBreakdown({
   );
 }
 
-// A compact, plain-language key so the two columns and the green/red checks read
-// without prior knowledge of the harness.
 function Legend() {
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
@@ -458,7 +431,6 @@ function ComparisonCard({
   );
 }
 
-// Collapsed-row verdict so the gist is visible without expanding the card.
 function VerdictPill({ label, run }: { label: string; run: EvaluationRun | null }) {
   if (!run) {
     return (
@@ -472,9 +444,6 @@ function VerdictPill({ label, run }: { label: string; run: EvaluationRun | null 
   );
 }
 
-// The headline of the comparison: how much the falsification round changed the
-// outcome. Model calls is the honest cost delta (deterministic); judge overall and
-// failing-check count are the quality deltas.
 function DeltaRow({
   multiPass,
   builderOnly,
@@ -487,7 +456,6 @@ function DeltaRow({
   const mpJudge = multiPass.judge_scores?.overall ?? null;
   const boJudge = builderOnly.judge_scores?.overall ?? null;
   const checkDelta = mpFailing - boFailing;
-  // Fewer failing checks than baseline is good (green); more is bad; equal is neutral.
   const checkGood = checkDelta === 0 ? null : checkDelta < 0;
   return (
     <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-3">
@@ -575,14 +543,11 @@ function ConfigColumn({
             </Metric>
           </div>
 
-          {/* Judge breakdown is opt-in so it does not crowd the headline metrics. */}
           {run.judge_scores && <JudgeBreakdown scores={run.judge_scores} />}
 
           <WarningCodes counts={run.warning_code_counts} />
 
-          {/* Cost: better reasoning should not be bought with unbounded cost. Model
-              calls is the honest deterministic signal; tokens are absent on offline
-              replay and replay latency is wall-clock noise, both labeled as such. */}
+          {/* Offline replay records call counts even when token usage is zero. */}
           <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-3 text-center">
             <Cost label="Model calls" value={run.model_calls} emphasis />
             <Cost
@@ -606,9 +571,6 @@ function ConfigColumn({
   );
 }
 
-// Deterministic checks are the trust floor but there are many of them, so they are
-// summarized to a pass count by default and explained on demand behind an info
-// toggle — each check named, described, and shown with this run's outcome.
 function ChecksPanel({ run }: { run: EvaluationRun }) {
   const [open, setOpen] = useState(false);
   const total = run.checks.length;
@@ -635,8 +597,6 @@ function ChecksPanel({ run }: { run: EvaluationRun }) {
         </div>
       </div>
 
-      {/* When all pass and the panel is closed, stay quiet. Surface failing checks
-          compactly even while closed, since a failure is the reason to look. */}
       {!open && !allPass && (
         <ul className="mt-2 space-y-1">
           {run.checks
@@ -671,8 +631,7 @@ function ChecksPanel({ run }: { run: EvaluationRun }) {
   );
 }
 
-// Plain-language descriptions of each deterministic check (kept in step with the
-// backend check functions in backend/postmortem/evaluation.py).
+// Keys match the deterministic checks returned by the backend.
 const CHECK_INFO: Record<string, string> = {
   citation_integrity:
     "Every cited evidence reference resolves to its exact source lines. The mechanical citation-validity floor — the judge is never consulted for it.",
@@ -699,7 +658,6 @@ const CHECK_INFO: Record<string, string> = {
     "The narrative contains none of the scenario's declared 'unacceptable overclaim' phrases — penalizes confident-but-shallow output.",
 };
 
-// The six rubric dimensions in their canonical order (ADR 0044), each 1-5.
 const JUDGE_DIMENSIONS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "timeline_accuracy", label: "Timeline accuracy" },
   { key: "root_cause_quality", label: "Root-cause quality" },
@@ -767,9 +725,6 @@ function WarningCodes({ counts }: { counts: Record<string, number> }) {
   );
 }
 
-// Component versions and the model/retrieval configuration the run executed under
-// (ADR 0025 experiment metadata), collapsed by default so provenance is auditable
-// without crowding the comparison.
 function Provenance({
   meta,
   multiPass,
@@ -848,7 +803,6 @@ function PassBadge({ passed }: { passed: boolean }) {
   );
 }
 
-// A small rotating disclosure chevron shared by every collapsible affordance.
 function Chevron({ open }: { open: boolean }) {
   return (
     <span
@@ -860,7 +814,6 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-// Format a delta with an explicit sign so "better/worse than baseline" is unambiguous.
 function signed(value: number, digits: number): string {
   const fixed = value.toFixed(digits);
   return value > 0 ? `+${fixed}` : fixed;

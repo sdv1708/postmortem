@@ -3,50 +3,30 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Protocol
 
-# Versioned identity for the drafting composer, recorded on each Postmortem so
-# template choices stay comparable (ADR 0025, client brief "Postmortem
-# template"). Bump when the composition logic changes.
+# Bump when the template changes so stored drafts identify their composer.
 POSTMORTEM_COMPOSER_VERSION: Final[str] = "postmortem-template-2"
 
-# Cap on how many aggregated Falsification-Round Evidence Gaps / Falsification
-# Tests the composed postmortem surfaces. The falsifier can emit several per
-# hypothesis; the deduped union across all hypotheses is honest but unreadable, so
-# the postmortem keeps the top few in rank order and the rest stay on the
-# per-hypothesis challenges for anyone who wants the full set.
+# Show gaps and tests in rank order. The full lists stay on the individual challenges.
 MAX_POSTMORTEM_EVIDENCE_GAPS: Final[int] = 5
 
 
 @dataclass(frozen=True)
 class HypothesisDigest:
-    """The minimal hypothesis facts the composer reads.
-
-    ORM-free so the composer boundary stays swappable and unit-testable
-    (ADR 0009). Only already-persisted, already-verified fields are carried — the
-    composer must not introduce new factual incident claims (ADR 0026).
-    """
+    """Persisted hypothesis fields available to the deterministic composer."""
 
     rank: int
     title: str
     assumption: bool
     unknowns: tuple[str, ...]
-    # The persisted Falsification Round output for this hypothesis (ADR 0034):
-    # Evidence Gaps the falsifier could not close and the Falsification Tests it
-    # proposed. Both are procedural, already-persisted content — not new incident
-    # facts — so the composer may surface them (ADR 0026-safe). Empty when the
-    # hypothesis was not challenged.
+    # Carry existing challenge gaps and tests into the draft without introducing
+    # factual claims.
     challenge_evidence_gaps: tuple[str, ...] = ()
     challenge_falsification_tests: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class PostmortemComposerContext:
-    """The structured outputs a Postmortem is composed from (ADR 0012 / 0026).
-
-    Everything here is derived from prior stages' persisted state: incident
-    metadata, timeline counts/anchors, and ranked hypotheses. The composer turns
-    this into connective narrative (summary, lessons) without asserting any new
-    incident fact.
-    """
+    """Persisted facts and hypotheses available to the template."""
 
     incident_title: str
     incident_severity: str | None
@@ -63,35 +43,19 @@ class PostmortemComposerContext:
 
 @dataclass(frozen=True)
 class PostmortemDraft:
-    """The composed sections that are not already structured claims.
-
-    ``summary`` is connective overview prose and ``lessons_learned`` are
-    reflective follow-ups (CONTEXT "Major Claim vs Generic Text"): neither is a
-    Major Claim, so they carry no citations. The factual sections (timeline,
-    hypotheses, impact, remediation) are the existing structured rows and are not
-    regenerated here.
-    """
+    """The composed sections that are not already structured claims."""
 
     summary: str
     lessons_learned: tuple[str, ...]
-    # Deterministic refusal assessment (ADR 0032 / 0015). ``evidence_sufficiency``
-    # is "sufficient" or "insufficient". The gaps and validation steps are
-    # procedural guidance about evidence completeness: on refusal they name the
-    # structural evidence shortfall; on a sufficient run they carry forward the
-    # Falsification Round's open Evidence Gaps and Falsification Tests so the
-    # honest limits of a completed analysis stay visible, not just on refusal.
+    # On refusal these fields explain the missing evidence. Otherwise they retain open
+    # questions and tests from the challenges.
     evidence_sufficiency: str = "sufficient"
     evidence_gaps: tuple[str, ...] = ()
     next_validation_steps: tuple[str, ...] = ()
 
 
 class PostmortemComposer(Protocol):
-    """Swappable Postmortem template boundary (client brief, ADR 0009 / 0012).
-
-    The MVP ships one deterministic composer; alternates (e.g. an LLM-assisted
-    template) can be injected behind this same surface. ``version`` is recorded
-    in experiment metadata on the Postmortem row.
-    """
+    """Compose a review draft from previously recorded facts and findings."""
 
     @property
     def version(self) -> str: ...
@@ -100,28 +64,13 @@ class PostmortemComposer(Protocol):
 
 
 class DeterministicPostmortemComposer:
-    """Composes the Postmortem narrative from structured outputs, no LLM.
-
-    Drafting is a stage-5 audit/compose step: it runs after citation
-    verification, so it must introduce no new factual incident claims (ADR 0026).
-    A deterministic composer guarantees that by construction — every sentence it
-    emits restates a count or a timestamp anchor that an earlier verified stage
-    already produced. It deliberately does not name a leading hypothesis because
-    support filtering runs after drafting, and clean exports include this summary
-    as authoritative narrative. It also makes no model call, so it neither needs
-    a provider nor disturbs pipeline tests that seed LLM responses for the RCA
-    stage.
-    """
+    """Compose the narrative from recorded run data without generating new facts."""
 
     version: Final[str] = POSTMORTEM_COMPOSER_VERSION
 
     def compose(self, context: PostmortemComposerContext) -> PostmortemDraft:
         sufficiency = self._sufficiency(context)
         insufficient = sufficiency == "insufficient"
-        # On refusal, name the structural evidence shortfall. On a sufficient run,
-        # carry forward the Falsification Round's open Evidence Gaps and proposed
-        # Falsification Tests so a completed postmortem still states what it could
-        # not close instead of implying nothing is missing.
         if insufficient:
             evidence_gaps = self._evidence_gaps(context)
             next_validation_steps = self._validation_steps(context)
@@ -137,15 +86,7 @@ class DeterministicPostmortemComposer:
         )
 
     def _sufficiency(self, context: PostmortemComposerContext) -> str:
-        """Refuse unless at least one hypothesis is backed by cited evidence.
-
-        ``assumption`` is False only when a hypothesis carried supporting
-        EvidenceRefs (set in the RCA stage). If nothing the analysis proposes is
-        evidence-backed — zero hypotheses, or every hypothesis an uncited
-        assumption — there is no honest authoritative narrative, so the system
-        refuses a confident postmortem (ADR 0032 / 0015) rather than presenting an
-        unsupported one.
-        """
+        """Require a cited, evidence-backed hypothesis before drafting a causal account."""
         supported_basis = any(not h.assumption for h in context.hypotheses)
         return "sufficient" if supported_basis else "insufficient"
 
@@ -180,11 +121,7 @@ class DeterministicPostmortemComposer:
         return " ".join(parts)
 
     def _evidence_gaps(self, context: PostmortemComposerContext) -> tuple[str, ...]:
-        """Name what is missing, from structural signals only (ADR 0026-safe).
-
-        These are statements about evidence *completeness*, not new factual
-        claims about the incident, so a deterministic composer may emit them.
-        """
+        """Name what is missing, from structural signals only."""
         gaps: list[str] = []
         if context.timeline_event_count == 0:
             gaps.append("No time-anchored events could be extracted; the evidence has no timestamps.")
@@ -217,13 +154,7 @@ class DeterministicPostmortemComposer:
     def _challenge_evidence_gaps(
         self, context: PostmortemComposerContext
     ) -> tuple[str, ...]:
-        """Open Evidence Gaps the Falsification Round could not close.
-
-        Aggregated across hypotheses in rank order and deduplicated. These are the
-        falsifier's already-persisted, procedural gap statements (ADR 0034), not
-        new incident claims, so a deterministic composer may surface them on a
-        completed analysis (ADR 0026-safe).
-        """
+        """Collect open evidence gaps from persisted challenges in rank order."""
         return _dedupe_in_order(
             (gap for h in context.hypotheses for gap in h.challenge_evidence_gaps),
             limit=MAX_POSTMORTEM_EVIDENCE_GAPS,
@@ -239,9 +170,7 @@ class DeterministicPostmortemComposer:
         )
 
     def _lessons(self, context: PostmortemComposerContext) -> tuple[str, ...]:
-        # The honest "lessons" for an unresolved, ambiguous incident are the open
-        # questions the hypotheses still carry. Deduplicated in rank order; never
-        # invented.
+        # Deduplicate open questions in hypothesis-rank order.
         seen: set[str] = set()
         lessons: list[str] = []
         for hypothesis in context.hypotheses:

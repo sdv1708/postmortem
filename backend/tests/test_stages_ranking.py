@@ -1,11 +1,5 @@
-"""Advisory Hypothesis Ranking tests (ADR 0037, PRD #26 user stories 17-25).
-
-These exercise the final substep of stage 3 through the deep stage with
-deterministic fake Reasoning Roles: after every initial and proposed hypothesis
-is challenged, the run produces one ordinal advisory ranking that reorders
-candidates by plausibility, keeps the builder order for audit, never counts
-unsupported evidence as positive support, labels a critically challenged leader,
-and fails the stage when a candidate is missing from the ranking.
+"""Exercise ranking after falsification, including ties, support verdicts and critical
+challenges.
 """
 
 from __future__ import annotations
@@ -149,8 +143,6 @@ def test_advisory_ranking_preserves_builder_order_when_equal(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # Both supported, both materially challenged: nothing distinguishes them, so
-    # the advisory order must equal the builder order (PRD user story 20).
     run = _run(
         fresh_session,
         incident.id,
@@ -170,9 +162,7 @@ def test_unsupported_hypothesis_ranks_last(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # Beta's cited evidence does not support it semantically; even though it has a
-    # verified citation, an unsupported claim cannot be counted as positive
-    # ranking support and must sink below the supported Alpha (issue #31 AC #5).
+    # A verified citation can still fail to support its claim.
     def support(claim: ClaimToVerify) -> ClaimSupportJudgment:
         if "Cause beta" in claim.claim_text:
             return ClaimSupportJudgment(ClaimSupportStatus.UNSUPPORTED, "Not supported.")
@@ -199,9 +189,6 @@ def test_leading_critically_challenged_hypothesis_is_labeled(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # The single supported hypothesis leads the ranking, but its challenge is
-    # critical, so the derived "Leading but critically challenged" label must show
-    # (PRD #26 user stories 21-22).
     def challenge(hypothesis):
         return HypothesisChallengeOutput(
             challenged_claim=f"Challenge of {hypothesis.title}",
@@ -228,9 +215,7 @@ def test_non_leading_critical_challenge_is_not_labeled_leading(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # Alpha is supported with a minor challenge; Beta is supported but critically
-    # challenged. Alpha leads, so only the leader question matters: Beta is
-    # critically challenged but NOT the leader, so it is not labeled "leading".
+    # Only a critically challenged candidate that leads the ranking gets the leader warning.
     def challenge(hypothesis):
         severity = "critical" if hypothesis.title == "Beta" else "minor"
         return HypothesisChallengeOutput(
@@ -256,11 +241,8 @@ def test_support_judgment_is_canonical_and_audit_cannot_diverge(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # A non-deterministic verifier that would judge "supported" during the stage-3
-    # ranking substep but "unsupported" if called again during the stage-6 audit.
-    # The audit must reuse the single ranking-time judgment, so the hypothesis can
-    # never end up shown as unsupported while carrying a rank/rationale computed as
-    # supported (the adversarial-review finding for issue #31 AC #5).
+    # The verifier changes its answer on a second call. The final audit must reuse the ranking-
+    # time verdict.
     calls = {"n": 0}
 
     def support(claim: ClaimToVerify) -> ClaimSupportJudgment:
@@ -295,9 +277,7 @@ def test_missing_candidate_fails_the_stage(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # A misbehaving ranker that omits a candidate fails the Runtime Reasoning Gate
-    # rather than shipping a partial ranking (issue #31 AC #6). Seed the builder
-    # twice so the single retry reproduces the same deterministic gate failure.
+    # Repeat the builder response so the retry also reaches the incomplete ranking.
     run = _run(
         fresh_session,
         incident.id,

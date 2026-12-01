@@ -8,28 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger("postmortem.ranking")
 
-# Versioned prompt/role identity for the advisory ranker (ADR 0025 / 0037). Bump
-# when the ranking contract or its rationale dimensions change so runs stay
-# comparable. The ranker is a separate Reasoning Role from the builder, falsifier,
-# and support verifier (PRD #26 user stories 17-25, 74): its own contract and
-# version even when backed by the same configured model. The MVP default is the
-# deterministic ranker below — explainable and offline — behind the swappable
-# ``AdvisoryRanker`` boundary.
 ADVISORY_RANKER_VERSION: Final[str] = "deterministic-advisory-ranker-1"
 
-# Versioned identity of the ranker's strict output schema (ADR 0028 / 0038),
-# recorded on the ranker Model Call Record. Bump when ``AdvisoryRankingOutput``
-# or its rationale dimensions change.
 ADVISORY_RANKING_SCHEMA_VERSION: Final[str] = "advisory-ranking-output-1"
 
-# The bounded final advisory list (ADR 0036 / 0037, Hypothesis Budget): at most
-# five initial plus two proposed hypotheses, so the advisory ranking orders at
-# most this many candidates.
+# Includes both initial hypotheses and alternatives from bounded expansion.
 MAX_RANKED_HYPOTHESES: Final[int] = 7
 
-# The five assessment dimensions every candidate's ranking rationale must cover
-# (PRD user story 19, ADR 0037). Ordering is explained across these, never as a
-# probability or percentage (PRD user story 18).
+# Report a rationale for each dimension. The rank is ordinal.
 RANKING_DIMENSIONS: Final[tuple[str, ...]] = (
     "support_strength",
     "counterevidence_severity",
@@ -41,19 +27,7 @@ RANKING_DIMENSIONS: Final[tuple[str, ...]] = (
 
 @dataclass(frozen=True)
 class RankingCandidate:
-    """The persisted, structured handoff the ranker receives per hypothesis.
-
-    A Role Handoff (ADR 0037): the ranker consumes persisted, post-challenge facts
-    — never another role's hidden chain-of-thought (PRD user story 75). ORM-free
-    so the ranker boundary stays swappable and unit-testable (ADR 0009).
-
-    ``supported_citation_count`` counts only citations that passed the Incremental
-    Citation Check (verified) AND back the claim, so a broken or semantically
-    unsupported citation cannot be counted as positive ranking support (PRD user
-    story 23, issue #31 AC). ``support_status`` is the provisional semantic-support
-    judgment produced before ranking; ``builder_rank`` preserves the original
-    generation order for stable tie-breaking and audit (PRD user story 20).
-    """
+    """The persisted, structured handoff the ranker receives per hypothesis."""
 
     hypothesis_id: str
     title: str
@@ -67,14 +41,7 @@ class RankingCandidate:
     assumption: bool
 
 
-# --- Strict structured output contract (ADR 0028) ---------------------------
-#
-# A ranker returns this shape and nothing else. The ordinal ranking is the ORDER
-# of ``rankings`` (position 1 = most plausible). There is deliberately no numeric
-# probability field anywhere in the contract: plausibility is ordinal and
-# evidence-explained, never a percentage (PRD user story 18). The stage applies a
-# Runtime Reasoning Gate over this output (every candidate exactly once) so a
-# misbehaving ranker fails the stage rather than producing a partial ranking.
+# The order of rankings gives the advisory position, starting at one.
 
 
 class StrictRankingModel(BaseModel):
@@ -82,13 +49,7 @@ class StrictRankingModel(BaseModel):
 
 
 class RankingRationale(StrictRankingModel):
-    """Per-candidate, per-dimension explanation of where a hypothesis ranks.
-
-    Each dimension is a short evidence-explained sentence (PRD user story 19). All
-    five are required and non-empty so a schema-valid ranking always shows its
-    work across every dimension — the Runtime Reasoning Gate does not need a
-    separate "dimensioned rationale" check because the schema enforces it.
-    """
+    """Per-candidate, per-dimension explanation of where a hypothesis ranks."""
 
     support_strength: str = Field(min_length=1)
     counterevidence_severity: str = Field(min_length=1)
@@ -106,24 +67,13 @@ class RankedCandidate(StrictRankingModel):
 
 
 class AdvisoryRankingOutput(StrictRankingModel):
-    """The post-challenge Advisory Hypothesis Ranking for a run (ADR 0037).
-
-    ``rankings`` is ordered most-plausible-first; its position is the candidate's
-    ordinal advisory rank. The list covers every candidate exactly once — the
-    stage enforces that against the persisted hypotheses.
-    """
+    """The post-challenge Advisory Hypothesis Ranking for a run."""
 
     rankings: list[RankedCandidate] = Field(default_factory=list)
 
 
 class AdvisoryRanker(Protocol):
-    """Swappable advisory-ranker boundary (ADR 0009 / 0037).
-
-    A separate Reasoning Role (PRD user story 74): the MVP default is the
-    deterministic ranker below; an LLM-backed ranker can replace it behind this
-    same surface. ``version`` feeds Experiment Metadata so a ranked run records
-    which role ordered it.
-    """
+    """Rank the reviewed candidates and explain each candidate's position."""
 
     @property
     def version(self) -> str: ...
@@ -136,10 +86,7 @@ class AdvisoryRanker(Protocol):
     ) -> AdvisoryRankingOutput: ...
 
 
-# Support tiers as ordinal plausibility weight. A provisionally UNSUPPORTED claim
-# (no verified citation backs it, or the evidence does not support it) contributes
-# negative weight, so broken/unsupported evidence can never lift a hypothesis above
-# a genuinely supported one (PRD user story 23, issue #31 AC).
+# Unsupported claims receive negative weight.
 _SUPPORT_WEIGHT: Final[dict[str, float]] = {
     "supported": 3.0,
     "partial": 1.0,
@@ -147,10 +94,8 @@ _SUPPORT_WEIGHT: Final[dict[str, float]] = {
     "unevaluated": 0.0,
 }
 
-# Counterevidence severity penalty (ADR 0034 severity → plausibility cost). A
-# critical challenge sharply reduces plausibility but does not force last place,
-# so a critically challenged hypothesis may still lead — labeled "Leading but
-# critically challenged" wherever it is rendered (PRD user stories 21-22).
+# Critical challenges lower plausibility but do not automatically disqualify a
+# candidate.
 _SEVERITY_PENALTY: Final[dict[str, float]] = {
     "critical": -2.0,
     "material": -0.5,
@@ -165,18 +110,8 @@ _ASSUMPTION_PENALTY: Final[float] = 1.0
 
 
 class DeterministicAdvisoryRanker:
-    """Orders candidates by an explainable, evidence-derived plausibility score.
-
-    The MVP advisory ranker (ADR 0037). It needs no model and makes no LLM call,
-    so the canonical demo and evaluations rank deterministically and offline while
-    the boundary stays swappable for a later LLM-backed ranker. The score is built
-    only from post-challenge facts already verified by earlier substeps — support
-    tier, count of *verified* supporting citations, challenge severity, counter-
-    claim count, open evidence gaps, and assumption dependence — the same five
-    dimensions the rationale explains (PRD user story 19). Ties keep the original
-    builder order, so an unchanged ranking is the honest signal that falsification
-    did not move a candidate (PRD user story 20). Plausibility is expressed
-    ordinally; the ranker never emits a probability (PRD user story 18).
+    """Rank hypotheses by support and counterevidence. Break ties using their original
+    generation order.
     """
 
     version: Final[str] = ADVISORY_RANKER_VERSION
@@ -187,9 +122,7 @@ class DeterministicAdvisoryRanker:
         *,
         repair_feedback: tuple[str, ...] = (),
     ) -> AdvisoryRankingOutput:
-        # The deterministic ranker is a pure function of the post-challenge facts, so
-        # a Targeted Repair cannot change its output; ``repair_feedback`` is accepted
-        # for interface parity with a future LLM-backed ranker (ADR 0043) and ignored.
+        # Repair feedback cannot change a deterministic ranking of the same inputs.
         del repair_feedback
         # Sort by descending plausibility, breaking ties by ascending builder rank
         # so equal candidates keep their generation order (stable, auditable).

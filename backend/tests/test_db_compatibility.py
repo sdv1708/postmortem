@@ -132,11 +132,8 @@ def test_create_app_upgrades_issue_6_evidence_refs_table(tmp_path):
 
 
 def test_create_app_adds_counterclaim_owner_to_evidence_refs(tmp_path):
-    """An existing evidence_refs table gains the counterclaim owner (ADR 0034).
-
-    The 5-owner exactly-one-owner invariant must hold afterward: a counterclaim-
-    only citation is valid, while pairing the counterclaim owner with another
-    owner is rejected.
+    """Migrating citations adds counterclaim ownership while preserving the single-owner
+    constraint.
     """
     database_url = f"sqlite:///{tmp_path}/issue-28.db"
     engine = make_engine(database_url)
@@ -167,7 +164,7 @@ def test_create_app_adds_counterclaim_owner_to_evidence_refs(tmp_path):
 
 
 def _create_issue_7_claim_tables(engine):
-    """Hypotheses + impact_claims as they existed before slice #8 (no support cols)."""
+    """Create legacy claim tables from before support classification."""
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -206,8 +203,7 @@ def _create_issue_7_claim_tables(engine):
 def test_create_app_upgrades_issue_7_claim_tables(tmp_path):
     database_url = f"sqlite:///{tmp_path}/issue-7.db"
     engine = make_engine(database_url)
-    # evidence_refs must exist for the upgrade to run; pre-create the claim tables
-    # without the slice-#8 support columns.
+    # The upgrade runs only when evidence_refs already exists.
     _create_issue_6_evidence_refs_table(engine)
     _create_issue_7_claim_tables(engine)
 
@@ -222,13 +218,13 @@ def test_create_app_upgrades_issue_7_claim_tables(tmp_path):
 
 
 def test_create_app_migrates_impact_claims_to_run_level(tmp_path):
-    """Existing impact_claims are re-owned to the run without losing data (ADR 0033)."""
+    """Migrating impact ownership to the run preserves existing claims."""
     database_url = f"sqlite:///{tmp_path}/issue-27.db"
     engine = make_engine(database_url)
     _create_issue_6_evidence_refs_table(engine)
     _create_issue_7_claim_tables(engine)
 
-    # Seed a hypothesis and an impact claim under the pre-#27 hypothesis-owned shape.
+    # Seed a legacy impact claim owned by a hypothesis.
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -272,12 +268,11 @@ def test_create_app_migrates_impact_claims_to_run_level(tmp_path):
 
 
 def test_impact_migration_keeps_evidence_ref_foreign_keys_valid(tmp_path):
-    """Re-owning impact_claims must not dangle EvidenceRef foreign keys (ADR 0033)."""
+    """Existing citations must keep pointing at the migrated impact claim."""
     database_url = f"sqlite:///{tmp_path}/issue-27-fk.db"
     engine = make_engine(database_url)
-    _create_issue_7_claim_tables(engine)  # hypotheses + pre-#27 impact_claims
-    # An evidence_refs table from the post-#8 era (already has impact_claim_id),
-    # with a citation owned by an impact claim.
+    _create_issue_7_claim_tables(engine)
+    # This schema already supports citations owned by impact claims.
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -355,10 +350,8 @@ def test_impact_migration_keeps_evidence_ref_foreign_keys_valid(tmp_path):
         assert "impact_claims" in fk_tables
         assert "impact_claims_legacy" not in fk_tables
         assert "impact_claims_new" not in fk_tables
-        # No evidence_refs citation dangles after the rebuild. (Other foreign_key
-        # _check rows can appear only because this minimal fixture omits the
-        # analysis_runs row that impact_claims.run_id points at — unrelated to the
-        # citation FK under test, which is what the buggy migration broke.)
+        # Only evidence_refs foreign keys are under test. This fixture omits the parent analysis
+        # run.
         violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
         evidence_ref_violations = [row for row in violations if row[0] == "evidence_refs"]
         assert evidence_ref_violations == []
@@ -415,11 +408,7 @@ def _create_legacy_run_stage_events_table(engine):
 
 
 def test_create_app_renames_legacy_run_stage_identifiers(tmp_path):
-    """Persisted run stage identifiers are renamed to the ADR 0033 names.
-
-    Otherwise an old run's stage values fall outside the RunStage literal and
-    reading it through the API fails response validation.
-    """
+    """Migrate persisted stage names so historical runs still validate against the API schema."""
     from postmortem.schemas import RunStageEventRead
 
     database_url = f"sqlite:///{tmp_path}/issue-27-stages.db"
@@ -464,7 +453,7 @@ def test_create_app_renames_legacy_run_stage_identifiers(tmp_path):
 
 
 def _create_issue_11_postmortems_table(engine):
-    """Postmortems before slice #12 had no refusal/sufficiency columns."""
+    """Create the legacy postmortem schema without evidence-sufficiency fields."""
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -498,7 +487,6 @@ def test_create_app_upgrades_issue_11_postmortems_table(tmp_path):
         "evidence_sufficiency",
         "evidence_gaps",
         "next_validation_steps",
-        # Provisional/finalized lifecycle added in slice #29 (ADR 0035).
         "conclusion_status",
     } <= columns
 
@@ -596,7 +584,6 @@ def test_conclusion_tables_and_immutability_triggers_are_created(tmp_path):
                 text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
             )
         }
-    # Both append-only tables block UPDATE and DELETE at the DB layer (ADR 0039).
     assert {
         "ck_root_cause_conclusions_no_update",
         "ck_root_cause_conclusions_no_delete",
@@ -615,7 +602,6 @@ def test_conclusion_discrepancy_table_and_immutability_triggers_are_created(tmp_
                 text("SELECT name FROM sqlite_master WHERE type = 'trigger'")
             )
         }
-    # Conclusion Discrepancies are append-only flags: UPDATE/DELETE blocked (ADR 0040).
     assert {
         "ck_conclusion_discrepancies_no_update",
         "ck_conclusion_discrepancies_no_delete",
@@ -696,8 +682,7 @@ def test_one_conclusion_per_run_is_enforced_at_db_level(tmp_path):
                 """
             )
         )
-    # A second conclusion for the same run is rejected by the unique index, so a
-    # check-then-insert race cannot create two immutable conclusions (ADR 0039).
+    # A unique index prevents concurrent requests from finalizing two original conclusions.
     with pytest.raises((IntegrityError, DBAPIError)):
         with engine.begin() as connection:
             connection.execute(

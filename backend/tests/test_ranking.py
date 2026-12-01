@@ -1,10 +1,4 @@
-"""Unit tests for the deterministic Advisory Ranker (ADR 0037, PRD #26).
-
-These exercise the ranker as a pure Reasoning Role over ORM-free handoffs: it
-orders candidates by an explainable, evidence-derived plausibility score, keeps
-builder order on ties, never emits a probability, and explains every candidate
-across all five assessment dimensions.
-"""
+"""Exercise deterministic ranking, stable ties and the evidence behind each candidate's rank."""
 
 from __future__ import annotations
 
@@ -58,9 +52,7 @@ def test_supported_outranks_partial_outranks_unsupported():
 
 def test_ties_preserve_builder_order():
     ranker = DeterministicAdvisoryRanker()
-    # Three identical candidates: only builder_rank differs, so the ranking must
-    # equal the generation order (PRD user story 20 — an unchanged ranking is the
-    # honest signal that falsification did not move a candidate).
+    # Identical assessments must preserve the builder's original order.
     candidates = [
         _candidate("a", builder_rank=1),
         _candidate("b", builder_rank=2),
@@ -71,9 +63,7 @@ def test_ties_preserve_builder_order():
 
 def test_unsupported_evidence_is_not_counted_as_support():
     ranker = DeterministicAdvisoryRanker()
-    # The unsupported candidate carries many citations, the partial one only a
-    # few; support tier must still dominate so broken/unsupported evidence cannot
-    # be counted as positive ranking support (issue #31 AC, PRD user story 23).
+    # More citations cannot compensate for a weaker support verdict.
     candidates = [
         _candidate(
             "unsupported",
@@ -93,9 +83,8 @@ def test_unsupported_evidence_is_not_counted_as_support():
 
 def test_critical_challenge_reduces_but_does_not_force_last():
     ranker = DeterministicAdvisoryRanker()
-    # A critically challenged but supported candidate may still outrank a partial
-    # one: critical reduces plausibility without forcing last place (PRD #26
-    # user stories 21-22).
+    # A critical challenge reduces plausibility but need not push a supported candidate to last
+    # place.
     candidates = [
         _candidate(
             "critical_supported",
@@ -121,8 +110,6 @@ def test_rationale_covers_every_dimension_and_carries_no_probability():
     for dimension in RANKING_DIMENSIONS:
         assert payload[dimension].strip(), f"missing rationale dimension {dimension}"
     assert payload["summary"].strip()
-    # Plausibility is ordinal, never a percentage (PRD user story 18): no field
-    # should read like a probability.
     assert "%" not in " ".join(str(v) for v in payload.values())
 
 

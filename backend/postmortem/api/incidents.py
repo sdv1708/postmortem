@@ -89,13 +89,7 @@ def delete_incident(
 def list_incident_disputed_conclusions(
     incident_id: str, db: Session = Depends(get_db)
 ) -> list[RootCauseConclusionRead]:
-    """Disputed, not-yet-superseded conclusions across the incident (ADR 0045).
-
-    The candidates a reviewer may resolve with a Superseding Conclusion. Surfaced
-    incident-wide so a *new* Analysis Run (the new-Evidence path) can supersede a
-    predecessor from an earlier run, which a single run's conclusion view cannot
-    offer (PRD #26 stories 47-49).
-    """
+    """List disputed conclusions still eligible for supersession in this incident."""
     try:
         conclusions = ConclusionService(db).list_supersedable(incident_id)
     except IncidentNotFoundError:

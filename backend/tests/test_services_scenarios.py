@@ -26,30 +26,24 @@ def test_seed_and_run_drives_the_founder_demo_trust_path(fresh_session):
         fresh_session.query(Artifact).filter(Artifact.incident_id == incident.id)
     )
     assert len(artifacts) == 4
-    # Each included artifact is locked once the run started (ADR 0018).
     assert all(a.included_in_analysis_run for a in artifacts)
 
     # The run completed end to end on the bundled replay (no live model).
     assert run.status == "succeeded"
-    # The replay is recorded honestly in Experiment Metadata (ADR 0025).
     assert run.model_provider == "scenario-replay:deploy-ambiguity"
     assert "scenario-replay-claim-support-1" in run.verifier_version
 
     hyps = _hypotheses(fresh_session, run.id)
-    # Ambiguity is demonstrated: three ranked builder hypotheses plus one
-    # falsifier-proposed alternative from the bounded expansion round (ADR 0036).
+    # The fixture supplies three builder hypotheses and one alternative from the falsifier.
     assert [h.rank for h in hyps] == [1, 2, 3, 4]
     assert [h.origin for h in hyps] == ["initial", "initial", "initial", "proposed"]
 
     top = hyps[0]
     supporting = [r for r in top.evidence_refs if r.role == "supporting"]
     contradicting = [r for r in top.evidence_refs if r.role == "contradicting"]
-    # Supporting and contradicting evidence and unknowns all populated (PRD stage 3).
     assert len(supporting) >= 2
     assert len(contradicting) >= 1
     assert top.unknowns
-    # Citations resolve to the exact stored artifact lines (ADR 0024), and the
-    # citation-integrity pass verified them.
     assert all(r.verifier_status == "verified" for r in top.evidence_refs)
     assert top.support_status == "supported"
 
@@ -61,10 +55,8 @@ def test_seed_and_run_drives_the_founder_demo_trust_path(fresh_session):
     assert hyps[2].assumption is True
     assert hyps[2].support_status == "unsupported"
 
-    # The proposed alternative (ADR 0036) flowed through the full path exactly
-    # once: persisted as origin='proposed' with resolved, verified citations, its
-    # own Hypothesis Challenge, and a semantic support verdict — never treated as a
-    # Root Cause Conclusion (PRD #30 user stories 14-15).
+    # The proposed alternative must pass the same verification and review as the builder's
+    # hypotheses.
     alt = hyps[3]
     assert alt.origin == "proposed"
     assert alt.title == "Cache-node eviction shifted read load onto the primary database"
@@ -74,7 +66,6 @@ def test_seed_and_run_drives_the_founder_demo_trust_path(fresh_session):
     assert alt.support_status in {"supported", "partial", "unsupported"}
     assert alt.review_status == "proposed"
 
-    # A structured Postmortem was drafted for the Review Surface (ADR 0012).
     postmortem = fresh_session.query(Postmortem).filter(Postmortem.run_id == run.id).one()
     assert postmortem.summary
 
@@ -93,8 +84,6 @@ def test_seed_and_run_is_offline_and_deterministic(fresh_session):
 
 
 def test_seeding_insufficient_evidence_refuses_a_confident_postmortem(fresh_session):
-    # Seeding the sparse scenario into product data must yield a refusal, not a
-    # confident-but-unsupported postmortem (ADR 0032 / 0015 — AC #2/#3).
     incident, run = ScenarioSeedService(fresh_session).seed_and_run("insufficient-evidence")
     fresh_session.commit()
 

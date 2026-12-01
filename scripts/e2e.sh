@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# Runs the Playwright UI suite end-to-end:
-#   1. starts the FastAPI backend with the dev-bypass single-user gate,
-#   2. starts the Next.js dev server pointed at it,
-#   3. waits for both to be reachable,
-#   4. runs `playwright test`,
-#   5. tears the servers back down.
-#
-# Browsers are expected at /opt/pw-browsers (matching @playwright/test 1.56.x).
-# Override with PLAYWRIGHT_BROWSERS_PATH if you've installed them elsewhere.
+# Run Playwright against a temporary API and web server.
+# Set PLAYWRIGHT_BROWSERS_PATH if Chromium is installed outside /opt/pw-browsers.
 
 set -euo pipefail
 

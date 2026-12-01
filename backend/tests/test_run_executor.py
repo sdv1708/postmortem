@@ -51,8 +51,7 @@ def test_each_stage_persisted_before_the_next_starts(fresh_session):
     snapshots: list[list[str]] = []
 
     def runner(stage, attempt, run):
-        # Observe what is already durable when this stage begins. Each prior
-        # stage must already be a succeeded event (ADR 0026).
+        # Inspect the durable state before the next stage can write to it.
         prior = _events(fresh_session, run.id)
         snapshots.append([f"{e.stage}:{e.status}" for e in prior])
         return None
@@ -162,14 +161,12 @@ def test_stage_failing_twice_fails_run_and_preserves_prior_outputs(fresh_session
     rca = [e for e in events if e.stage == "analyzing_causal_hypotheses"]
     assert [e.status for e in rca] == ["failed", "failed"]
     assert [e.attempt for e in rca] == [1, 2]
-    # Later stages never ran (ADR 0029).
     assert "verifying_citations" not in stages_seen
     assert "drafting_postmortem" not in stages_seen
     assert "flagging_unsupported_claims" not in stages_seen
 
     assert run.status == "failed"
     assert "analyzing_causal_hypotheses" in run.error
-    # The Artifact lock is preserved through failure (ADR 0018 + 0029).
     artifact = fresh_session.query(Artifact).filter_by(incident_id=incident.id).first()
     assert artifact.included_in_analysis_run is True
 
@@ -192,7 +189,6 @@ def test_stage_warning_codes_and_duration_are_recorded(fresh_session):
     flagging = next(e for e in events if e.stage == "flagging_unsupported_claims")
     assert flagging.warning_codes == ["uncited_claim"]
     assert all(e.duration_ms is not None and e.duration_ms >= 0 for e in events)
-    # Warnings do not fail the run (ADR 0029).
     assert run.status == "succeeded"
 
 
@@ -253,8 +249,6 @@ def test_staged_executor_raises_typed_stage_failed_error(fresh_session):
     def runner(stage, attempt, run):
         raise RuntimeError("always down")
 
-    # Drive the executor directly to assert the typed error contract the
-    # service relies on (ADR 0029).
     recorder = StageRecorder(fresh_session, run)
     with pytest.raises(StageFailedError) as excinfo:
         StagedRunExecutor(stage_runner=runner).execute(run, recorder)

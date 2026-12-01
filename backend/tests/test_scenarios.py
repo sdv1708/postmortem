@@ -32,15 +32,10 @@ def test_canonical_scenario_loads_and_validates():
     # No evidence body carries a trailing blank line, so 1-based citations land
     # on real content.
     assert all(not e.body.endswith("\n") for e in scenario.evidence)
-    # Ground-Truth Postmortem content is loaded (ADR 0006 / 0010).
     assert "ground truth" in scenario.ground_truth_postmortem.lower()
     # The replay shows the ambiguity: multiple competing hypotheses.
     assert len(scenario.rca_replay["hypotheses"]) >= 2
-    # Every replay hypothesis has a bundled Hypothesis Challenge so the demo's
-    # mandatory stage-3 challenge coverage is complete (ADR 0034). The falsifier
-    # also surfaces a missed alternative; that proposed hypothesis is itself
-    # challenged once (ADR 0036), so the challenge keys are the builder titles plus
-    # the proposed alternative's title.
+    # Challenge coverage includes the alternative introduced by the falsifier.
     titles = {h["title"] for h in scenario.rca_replay["hypotheses"]}
     proposed_titles = {
         p["title"]
@@ -61,8 +56,6 @@ def test_canonical_scenario_loads_and_validates():
     ],
 )
 def test_additional_scenario_families_load_and_validate(scenario_id, expected_families):
-    # ADR 0006: deploy, dependency failure, and configuration drift families with
-    # evidence files and Ground-Truth Postmortems.
     scenario = load_scenario(scenario_id)
     assert scenario.id == scenario_id
     assert len(scenario.evidence) == 4
@@ -71,7 +64,6 @@ def test_additional_scenario_families_load_and_validate(scenario_id, expected_fa
     assert set(scenario.expected_hypothesis_families) == expected_families
     # Each ships a multi-hypothesis replay that passes strict RCA + ref validation.
     assert len(scenario.rca_replay["hypotheses"]) == 3
-    # And a falsifier replay that challenges every replay hypothesis (ADR 0034).
     titles = {h["title"] for h in scenario.rca_replay["hypotheses"]}
     assert set(scenario.falsification_replay.keys()) == titles
 
@@ -169,7 +161,7 @@ def test_replay_schema_violation_fails_validation(tmp_path):
 
 
 def test_incomplete_falsification_coverage_fails_validation(tmp_path):
-    """A scenario with hypotheses must challenge each one or fail fast (ADR 0034)."""
+    """A replay must include a challenge for every hypothesis."""
     base = _clone_canonical(tmp_path)
     falsification_path = base / CANONICAL / "replay" / "falsification.json"
     replay = json.loads(falsification_path.read_text(encoding="utf-8"))
@@ -184,7 +176,6 @@ def test_falsification_schema_violation_fails_validation(tmp_path):
     base = _clone_canonical(tmp_path)
     falsification_path = base / CANONICAL / "replay" / "falsification.json"
     replay = json.loads(falsification_path.read_text(encoding="utf-8"))
-    # An invalid severity violates the strict falsifier contract (ADR 0028).
     title = next(iter(replay))
     replay[title]["severity"] = "catastrophic"
     falsification_path.write_text(json.dumps(replay), encoding="utf-8")
@@ -193,7 +184,7 @@ def test_falsification_schema_violation_fails_validation(tmp_path):
 
 
 def test_more_than_two_proposed_alternatives_fails_validation(tmp_path):
-    """The bounded expansion round caps proposals at two (ADR 0036, AC #4)."""
+    """This fixture permits up to two proposed alternatives."""
     base = _clone_canonical(tmp_path)
     falsification_path = base / CANONICAL / "replay" / "falsification.json"
     replay = json.loads(falsification_path.read_text(encoding="utf-8"))
@@ -209,7 +200,7 @@ def test_more_than_two_proposed_alternatives_fails_validation(tmp_path):
 
 
 def test_recursive_proposed_alternative_fails_validation(tmp_path):
-    """A proposed alternative may not itself propose further hypotheses (AC #1)."""
+    """A proposed alternative cannot expand the set of hypotheses again."""
     base = _clone_canonical(tmp_path)
     falsification_path = base / CANONICAL / "replay" / "falsification.json"
     replay = json.loads(falsification_path.read_text(encoding="utf-8"))
@@ -226,7 +217,7 @@ def test_recursive_proposed_alternative_fails_validation(tmp_path):
         load_scenario(CANONICAL, base)
 
 
-# --- Causal Evaluation Expectations (PRD #38 / ADR 0044) --------------------
+# Causal evaluation expectations
 
 
 def _patch_causal_evaluation(base: Path, block: dict | None) -> None:
@@ -244,7 +235,6 @@ def test_canonical_scenario_carries_causal_expectations():
     scenario = load_scenario(CANONICAL)
     expectations = scenario.causal_evaluation
     assert expectations is not None
-    # Exactly one Failure Mechanism is expected (ADR 0039 cardinality).
     roles = [factor.role for factor in expectations.expected_factors]
     assert roles.count("failure_mechanism") == 1
     # Every expected factor family is one the scenario declared.

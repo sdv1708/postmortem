@@ -48,7 +48,6 @@ def test_unsupported_judgment_is_parsed():
 
 
 def test_schema_invalid_output_raises():
-    # A status outside the allowed set must not become a verdict (ADR 0028).
     with pytest.raises(ValueError):
         _verifier(json.dumps({"status": "maybe", "rationale": "unsure"})).verify(_claim())
 

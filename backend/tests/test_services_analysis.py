@@ -44,7 +44,6 @@ def test_start_run_persists_experiment_metadata_defaults(fresh_session):
 
     assert run.pipeline_version == "mvp-0"
     assert run.retrieval_strategy == RETRIEVAL_STRATEGY_VERSION
-    # Slice 5 wired a real Chunking Strategy; the run records its version.
     assert run.chunking_strategy == "source-aware-1"
 
 
@@ -68,7 +67,6 @@ def test_locked_artifact_body_is_unchanged_source_of_truth(fresh_session):
     AnalysisService(fresh_session).start_run(incident.id, AnalysisRunCreate())
     fresh_session.commit()
 
-    # Correction requires a new Artifact + new run, not mutation (ADR 0018).
     correction = ArtifactService(fresh_session).create(
         incident.id,
         ArtifactCreate(source_type="logs", source_name="api.log", body="corrected line"),
@@ -137,7 +135,6 @@ def test_failed_executor_marks_run_failed_but_keeps_lock(fresh_session):
     assert run.status == "failed"
     assert run.error == "stage exploded"
     assert run.completed_at is not None
-    # Prior state preserved: the artifact stays locked (ADR 0029 + 0018).
     assert fresh_session.get(Artifact, artifact.id).included_in_analysis_run is True
     assert run_artifact_ids(run) == [artifact.id]
 

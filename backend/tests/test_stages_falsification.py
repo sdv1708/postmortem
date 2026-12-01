@@ -125,8 +125,6 @@ def test_every_hypothesis_gets_exactly_one_persisted_challenge(fresh_session):
         assert challenge.challenged_claim
         assert challenge.evidence_gaps == ["The v183..v184 diff is not in evidence."]
         assert challenge.falsification_tests == ["Replay v184 under staging load."]
-        # The counterclaim is a Major Claim with a citation resolved from the
-        # stored artifact line (ADR 0024), not the model's text.
         assert len(challenge.counterclaims) == 1
         counter = challenge.counterclaims[0]
         assert counter.assumption is False
@@ -158,8 +156,6 @@ def test_uncited_counterclaim_is_normalized_to_an_assumption(fresh_session):
 
     assert run.status == "succeeded"
     counter = _hypotheses(fresh_session, run.id)[0].challenge.counterclaims[0]
-    # An uncited Counterclaim is an explicit assumption, not an asserted fact
-    # (ADR 0013), and is flagged as an uncited claim — but never fails the run.
     assert counter.assumption is True
     assert counter.evidence_refs == []
     assert "uncited_claim" in _rca_event(fresh_session, run.id).warning_codes
@@ -218,8 +214,8 @@ def test_falsifier_sees_all_run_artifacts_not_just_the_cited_subset(fresh_sessio
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # The falsifier received every run artifact, including the one the builder
-    # never cited, so it can find overlooked counterevidence (PRD user story 13).
+    # The falsifier must see overlooked artifacts to find evidence against the builder's
+    # hypotheses.
     assert seen_artifact_ids == {cited.id, other.id}
 
 
@@ -228,10 +224,7 @@ def test_missing_challenge_coverage_fails_stage_after_retry(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # The falsifier cannot challenge the second hypothesis on its first attempt or
-    # its one Targeted Repair, so the mandatory coverage gate fails stage 3 with a
-    # controlled code (ADR 0034 / 0043). The builder is seeded once: it succeeds on
-    # its first call, so its response is not re-consumed.
+    # Seed the builder once. Only the falsifier gets a repair attempt for its missing challenge.
     run = AnalysisService(
         fresh_session,
         llm_client=FakeLLMClient([_two_hypotheses(artifact.id)]),
@@ -241,19 +234,14 @@ def test_missing_challenge_coverage_fails_stage_after_retry(fresh_session):
     ).start_run(incident.id, AnalysisRunCreate())
     fresh_session.commit()
 
-    # The run fails and never looks successful (PRD user stories 61-62 / 64).
     assert run.status == "failed"
     assert run.failure_code == "repair_exhausted"
     assert run.failed_substep.startswith("challenge:initial:")
     event = _rca_event(fresh_session, run.id)
     assert event.status == "failed"
-    # Terminal causal-stage failure: the bounded Targeted Repair already ran, so the
-    # stage is not re-attempted (ADR 0043).
     assert event.attempt == 1
     # No Provisional Postmortem is produced after causal-analysis failure.
     assert fresh_session.query(Postmortem).filter_by(run_id=run.id).count() == 0
-    # Prior stage outputs remain intact and inspectable (ADR 0029): the normalize
-    # and incident-facts stages persisted before stage 3 failed.
     assert fresh_session.query(EvidenceChunk).filter_by(run_id=run.id).count() >= 1
     assert fresh_session.query(TimelineEvent).filter_by(run_id=run.id).count() == 4
 
@@ -263,8 +251,6 @@ def test_offline_run_with_no_hypotheses_produces_no_challenges(fresh_session):
     _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # No provider configured: the builder returns no hypotheses, so the falsifier
-    # is never invoked and the run still completes (ADR 0034).
     falsifier = FakeFalsifier()
     run = AnalysisService(fresh_session, falsifier=falsifier).start_run(
         incident.id, AnalysisRunCreate()
@@ -315,8 +301,7 @@ def test_challenges_are_idempotent_across_stage_retry(fresh_session):
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # The retry cleared the first attempt's hypotheses (cascading their challenges
-    # and counterclaims away), so no duplicates remain (ADR 0029 / 0034).
+    # Retrying cascades deletion of the previous hypotheses to their challenges and counterclaims.
     assert len(_hypotheses(fresh_session, run.id)) == 2
     assert fresh_session.query(HypothesisChallenge).filter_by(run_id=run.id).count() == 2
     assert fresh_session.query(Counterclaim).count() == 2

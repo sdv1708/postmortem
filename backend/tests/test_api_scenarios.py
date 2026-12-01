@@ -36,14 +36,11 @@ def test_seed_scenario_populates_the_review_surface(client: TestClient, auth_hea
     ).json()
     assert len(artifacts) == 4
 
-    # The Review Surface endpoints serve a multi-hypothesis postmortem with
-    # exact, verified citations (the core differentiator, ADR 0002).
     hypotheses = client.get(
         f"/api/incidents/{incident_id}/analysis-runs/{run_id}/hypotheses",
         headers=auth_headers,
     ).json()
-    # Three builder hypotheses plus one falsifier-proposed alternative from the
-    # bounded expansion round (ADR 0036, PRD #30).
+    # The replay contributes three builder hypotheses and one falsifier alternative.
     assert len(hypotheses) == 4
     by_origin = {h["origin"] for h in hypotheses}
     assert by_origin == {"initial", "proposed"}

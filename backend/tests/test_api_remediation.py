@@ -16,19 +16,14 @@ from tests._fakes import (
 )
 
 
-# Evidence Gaps the fake falsifier stamps on every Hypothesis Challenge so the
-# evidence-gap link target exists (ADR 0034 / 0041).
+# Every challenge needs a gap so the test can link remediation to it.
 _EVIDENCE_GAPS = ["No DB pool saturation metrics were collected", "Deploy diff is missing"]
 
 
 def _seed_succeeded_run(
     app, client, auth_headers, *, titles=("Primary cause", "Alternative cause")
 ):
-    """Queue a run via HTTP, then execute it with seeded fakes.
-
-    Each hypothesis carries one generated Remediation Proposal, and every challenge
-    carries Evidence Gaps, so both accepted-link targets are available.
-    """
+    """Seed both possible remediation targets: a causal factor and a documented evidence gap."""
     app.state.run_scheduler = lambda background_tasks, session_factory, run_id: None
 
     incident_resp = client.post("/api/incidents", json={"title": "Rem"}, headers=auth_headers)
@@ -132,7 +127,6 @@ def test_generated_remediation_is_proposed(app, client: TestClient, auth_headers
     incident_id, run_id, _ = _seed_succeeded_run(app, client, auth_headers)
     proposals = _remediation(client, auth_headers, incident_id, run_id)
     assert len(proposals) == 2
-    # Generated remediation starts as a candidate, not committed work (ADR 0041).
     for proposal in proposals:
         assert proposal["review_status"] == "proposed"
         assert proposal["link"] is None
@@ -162,7 +156,6 @@ def test_accept_links_to_causal_factor(app, client: TestClient, auth_headers):
     assert body["link"]["kind"] == "causal_factor"
     assert body["link"]["causal_factor_id"] == factor_id
     assert body["link"]["hypothesis_title"] == "Primary cause"
-    # The generated text is never edited by a decision (ADR 0016).
     assert body["description"] == proposal["description"]
 
 

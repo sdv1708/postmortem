@@ -1,9 +1,3 @@
-// Typed client for the Postmortem backend.
-//
-// The web UI and the future CLI share the backend service layer (ADR 0004);
-// this module is the browser's thin transport over the same resource and
-// command endpoints. Auth is the single-user bearer-token gate (ADR 0017).
-
 export type Severity = "sev0" | "sev1" | "sev2" | "sev3" | "sev4";
 
 export type IncidentStatus =
@@ -32,9 +26,7 @@ export type RunStage =
 
 export type StageStatus = "running" | "succeeded" | "failed";
 
-// The six MVP stages in order, with status-page labels (ADR 0026 / 0005). The
-// UI renders all six up front so the pipeline is legible even before a run has
-// produced an event for a later stage.
+// Keep stages visible before the first progress event arrives.
 export const RUN_STAGES: ReadonlyArray<{ stage: RunStage; label: string }> = [
   { stage: "normalizing_evidence", label: "Normalizing evidence" },
   { stage: "extracting_incident_facts", label: "Extracting incident facts" },
@@ -83,8 +75,7 @@ export interface ExperimentMetadata {
   retrieval_strategy: string;
   chunking_strategy: string;
   verifier_version: string;
-  // The recorded Reasoning Budget the Causal Analysis Stage ran under (ADR 0043):
-  // per-role and stage limits for retrieval, tokens, and calls. Null on older runs.
+  // Older runs have no recorded budget.
   reasoning_budget: Record<string, number | string> | null;
 }
 
@@ -107,9 +98,7 @@ export interface AnalysisRun {
   incident_id: string;
   status: RunStatus;
   error: string | null;
-  // Controlled Causal Analysis Stage failure diagnostics (ADR 0043): a
-  // machine-readable code and the failed role/invocation, set only when stage 3
-  // fails through an exhausted Targeted Repair or Reasoning Budget.
+  // Set when the causal stage exhausts its repair allowance or budget.
   failure_code: string | null;
   failed_substep: string | null;
   experiment_metadata: ExperimentMetadata;
@@ -125,9 +114,7 @@ export function isTerminalRunStatus(status: RunStatus): boolean {
   return status === "succeeded" || status === "failed";
 }
 
-// Deterministic citation-integrity outcome stamped by the verifying_citations
-// stage (ADR 0014). `unverified` is the pre-verification default; the rest mirror
-// the backend CitationIntegrityStatus.
+// Integrity checks the stored line range and snippet.
 export type CitationVerifierStatus =
   | "unverified"
   | "verified"
@@ -148,8 +135,7 @@ export interface EvidenceRef {
 
 export type HypothesisReviewStatus = "proposed" | "accepted" | "rejected";
 
-// Semantic claim-support judgment on each Major Claim (ADR 0014). `unevaluated`
-// is the pre-flagging default; the rest are the verifier's verdict.
+// Support measures whether the cited lines back the claim.
 export type ClaimSupportStatus =
   | "unevaluated"
   | "supported"
@@ -166,15 +152,10 @@ export interface ImpactClaim {
   evidence_refs: EvidenceRef[];
 }
 
-// The review lifecycle of a generated Remediation Proposal (ADR 0041): the
-// generated default "proposed", then a human disposition. An accepted proposal
-// links to a Causal Factor or Evidence Gap; the others carry none.
 export type RemediationStatus = "proposed" | "accepted" | "rejected" | "deferred";
 
 export type RemediationLinkKind = "causal_factor" | "evidence_gap";
 
-// The Causal Factor or Evidence Gap an accepted proposal points at (ADR 0041),
-// resolved for display. `label` is a ready-to-render summary of the target.
 export interface RemediationLink {
   kind: RemediationLinkKind;
   label: string;
@@ -187,10 +168,7 @@ export interface RemediationLink {
   evidence_gap_text: string | null;
 }
 
-// A generated Remediation Proposal with its human decision overlay (ADR 0041).
-// The generated `description` and `evidence_refs` are immutable (ADR 0016); the
-// decision overlay records the human's disposition. `link` is present only on an
-// accepted proposal and points at why the work matters (PRD story 53).
+// Review decisions preserve the generated text and its citations.
 export interface ActionItem {
   id: string;
   sequence: number;
@@ -204,7 +182,7 @@ export interface ActionItem {
   link: RemediationLink | null;
 }
 
-// The link an accepted proposal must supply: exactly one target (ADR 0041).
+// Accepting a proposal requires exactly one link target.
 export interface RemediationLinkInput {
   kind: RemediationLinkKind;
   causal_factor_id?: string;
@@ -212,7 +190,6 @@ export interface RemediationLinkInput {
   evidence_gap_index?: number;
 }
 
-// Command payload to accept, reject, or defer a Remediation Proposal (ADR 0041).
 export interface RemediationDecisionInput {
   decision: RemediationStatus;
   rationale?: string;
@@ -227,12 +204,10 @@ export interface ReviewerNote {
   created_at: string;
 }
 
-// Challenge Severity advises causal-role suitability (ADR 0034): critical blocks
-// use as the failure mechanism, material limits the causal role, minor qualifies.
+// Using a critically challenged mechanism requires a reviewer override.
 export type ChallengeSeverity = "critical" | "material" | "minor";
 
-// A factual statement in a Hypothesis Challenge that weakens it (ADR 0034). A
-// Major Claim: cited EvidenceRefs or an explicit assumption marker.
+// A counterclaim cites evidence. A gap records what the reviewer still needs.
 export interface Counterclaim {
   id: string;
   sequence: number;
@@ -241,8 +216,6 @@ export interface Counterclaim {
   evidence_refs: EvidenceRef[];
 }
 
-// The bounded falsifier's challenge of one RCA Hypothesis (ADR 0034). Surfaces
-// the challenge's structured output — never hidden reasoning or chat history.
 export interface HypothesisChallenge {
   id: string;
   challenged_claim: string;
@@ -252,9 +225,6 @@ export interface HypothesisChallenge {
   falsification_tests: string[];
 }
 
-// Per-dimension explanation of a hypothesis's advisory rank (ADR 0037). The five
-// assessment dimensions plus a one-line summary; ordering is explained through
-// these, never as a probability.
 export interface RankingRationale {
   support_strength: string;
   counterevidence_severity: string;
@@ -267,19 +237,13 @@ export interface RankingRationale {
 export interface Hypothesis {
   id: string;
   run_id: string;
-  // Original builder/generation order, retained for audit (ADR 0037).
+  // Keep the original generation order for audit.
   rank: number;
-  // Post-challenge Advisory Hypothesis Ranking position; drives display order.
-  // Null only before the ranking substep runs (or on an older run).
+  // Use the post-challenge rank for display.
   advisory_rank: number | null;
   ranking_rationale: RankingRationale | null;
-  // The advisory leader carries this when its challenge is critical, so the rank
-  // is never mistaken for confidence (PRD #26 user stories 21-22).
   leading_but_critically_challenged: boolean;
-  // Provenance within the Causal Analysis Stage (ADR 0036): "initial" for a
-  // builder hypothesis, "proposed" for a falsifier-introduced missed alternative
-  // from the bounded expansion round. The Review Surface distinguishes the two
-  // without treating either as a Root Cause Conclusion (PRD #30).
+  // Expansion can add a candidate after the initial builder pass.
   origin: "initial" | "proposed";
   title: string;
   summary: string;
@@ -293,8 +257,6 @@ export interface Hypothesis {
   contradicting_evidence: EvidenceRef[];
   action_items: ActionItem[];
   reviewer_notes: ReviewerNote[];
-  // The bounded falsifier's challenge, present on every hypothesis in a
-  // successful run (ADR 0034).
   challenge: HypothesisChallenge | null;
 }
 
@@ -308,11 +270,6 @@ export interface TimelineEvent {
   evidence_refs: EvidenceRef[];
 }
 
-// The structured Postmortem composed by the drafting stage (ADR 0012). The
-// summary and lessons come from the Postmortem itself; timeline, run-level
-// impact, and hypotheses (with nested remediation) are composed from the run's
-// structured rows. Impact is a run-level incident fact shown once, independent
-// of hypothesis count (ADR 0033).
 export interface Postmortem {
   id: string;
   run_id: string;
@@ -320,36 +277,22 @@ export interface Postmortem {
   incident_severity: string | null;
   summary: string;
   lessons_learned: string[];
-  // Refusal assessment (ADR 0032 / 0015): on "insufficient" the Review Surface
-  // withholds a confident root cause and shows what is missing / what to collect.
+  // Insufficient evidence leaves the report provisional.
   evidence_sufficiency: "sufficient" | "insufficient";
   evidence_gaps: string[];
   next_validation_steps: string[];
-  // Lifecycle state (ADR 0035 / 0039 / 0040 / 0045, PRD #26): an automated run is
-  // "provisional" until a human finalizes a Root Cause Conclusion, then
-  // "finalized". "disputed" is derived: a finalized conclusion carrying an open
-  // Conclusion Discrepancy is no longer authoritative and review is unresolved.
-  // "superseded" is derived: this run's conclusion has been replaced by a
-  // Superseding Conclusion, so authority moved to the successor.
   conclusion_status: "provisional" | "finalized" | "disputed" | "superseded";
   composer_version: string;
   timeline: TimelineEvent[];
   impact_claims: ImpactClaim[];
   hypotheses: Hypothesis[];
-  // The finalized human Root Cause Conclusion (ADR 0039), present only once a
-  // reviewer finalizes one; null while the draft is provisional.
   conclusion: RootCauseConclusion | null;
   created_at: string;
 }
 
-// The causal role a Causal Factor plays in a finalized Root Cause Conclusion
-// (ADR 0039). Exactly one failure_mechanism; triggers/amplifying are optional and
-// repeatable.
+// Finalize one mechanism with optional triggers and amplifiers.
 export type CausalRole = "failure_mechanism" | "trigger" | "amplifying_condition";
 
-// A Causal Factor: an accepted hypothesis the reviewer assigned a causal role
-// (ADR 0039). Carries the hypothesis provenance and its verified supporting
-// citations so the conclusion is navigable to exact evidence.
 export interface CausalFactor {
   id: string;
   role: CausalRole;
@@ -359,29 +302,17 @@ export interface CausalFactor {
   support_status: ClaimSupportStatus;
   advisory_rank: number | null;
   supporting_evidence: EvidenceRef[];
-  // Reviewer qualifications preserved wherever the factor renders (ADR 0042, PRD
-  // #26 stories 38-41). A partially supported factor carries a Partial-Support
-  // Acknowledgment; a critically challenged failure mechanism carries a
-  // Critical-Challenge Override. `challenge` is the factor hypothesis's full
-  // persisted Hypothesis Challenge so the actual critical challenge stays visible
-  // and the override can be audited against the concern it addresses (story 41).
   partial_support_acknowledgment: string | null;
   critical_challenge_override: string | null;
   challenge: HypothesisChallenge | null;
 }
 
-// A labeled, unevidenced reviewer belief recorded with a conclusion (ADR 0042).
-// Stored separately from the evidence-backed Causal Factors and always rendered as
-// an explicit assumption, never as established fact (PRD #26 story 38).
 export interface HumanAssumption {
   id: string;
   statement: string;
   created_at: string;
 }
 
-// An append-only flag disputing a Root Cause Conclusion (ADR 0040). An open
-// discrepancy makes the conclusion a Disputed Conclusion — preserved for audit,
-// but no longer authoritative, with review returned to unresolved.
 export interface ConclusionDiscrepancy {
   id: string;
   conclusion_id: string;
@@ -392,10 +323,7 @@ export interface ConclusionDiscrepancy {
   created_at: string;
 }
 
-// A summary-level link to another conclusion in a supersession chain (ADR 0045):
-// the disputed predecessor a conclusion replaced, the successor that replaced it,
-// or an entry in the predecessor `history`. Summary-level so the chain renders
-// without unbounded nesting, while preserving provenance and discrepancies.
+// Keep historical conclusions navigable after a reviewer supersedes them.
 export interface SupersededLink {
   id: string;
   run_id: string;
@@ -408,10 +336,6 @@ export interface SupersededLink {
   discrepancies: ConclusionDiscrepancy[];
 }
 
-// The finalized human Root Cause Conclusion (ADR 0039). Distinct from the
-// Advisory Hypothesis Ranking: a ranking recommends candidates, this is the
-// human's decision. Immutable, with Conclusion Provenance. `disputed` is true
-// once an append-only Conclusion Discrepancy has been raised against it (ADR 0040).
 export interface RootCauseConclusion {
   id: string;
   run_id: string;
@@ -423,14 +347,9 @@ export interface RootCauseConclusion {
   failure_mechanism: CausalFactor;
   triggers: CausalFactor[];
   amplifying_conditions: CausalFactor[];
-  // Unevidenced reviewer beliefs, recorded separately from the factors (ADR 0042).
   human_assumptions: HumanAssumption[];
   disputed: boolean;
   discrepancies: ConclusionDiscrepancy[];
-  // Superseding-chain links (ADR 0045): the disputed predecessor this conclusion
-  // replaced, the successor that replaced it (null at the authoritative tail), the
-  // full predecessor chain oldest-first for audit, and whether this conclusion is
-  // the undisputed, un-superseded tail.
   supersedes: SupersededLink | null;
   superseded_by: SupersededLink | null;
   history: SupersededLink[];
@@ -438,9 +357,6 @@ export interface RootCauseConclusion {
   created_at: string;
 }
 
-// One factor the reviewer assigns when finalizing (ADR 0039 / 0042). A partially
-// supported factor must carry an acknowledgment; a critically challenged failure
-// mechanism must carry an override (the backend enforces when each is required).
 export interface CausalFactorInput {
   hypothesis_id: string;
   role: CausalRole;
@@ -448,8 +364,7 @@ export interface CausalFactorInput {
   critical_challenge_override?: string;
 }
 
-// How a Markdown export treats unsupported/assumption claims (ADR 0015): a clean
-// export omits them; an audit export retains them, labeled, for review.
+// Audit exports retain unsupported claims with their review labels.
 export type ExportMode = "clean" | "audit";
 
 export interface MarkdownExport {
@@ -459,7 +374,6 @@ export interface MarkdownExport {
   markdown: string;
 }
 
-// A file-based Incident Scenario the demo operator can seed (ADR 0006 / 0007).
 export interface ScenarioSummary {
   id: string;
   title: string;
@@ -471,7 +385,6 @@ export interface ScenarioSummary {
   evidence_count: number;
 }
 
-// Result of seeding a scenario: the created incident and its started run.
 export interface ScenarioSeedResult {
   scenario_id: string;
   incident_id: string;
@@ -479,36 +392,27 @@ export interface ScenarioSeedResult {
   run_status: RunStatus;
 }
 
-// One deterministic check outcome in an Evaluation Run (ADR 0010 trust floor).
 export interface EvaluationCheck {
   name: string;
   passed: boolean;
   detail: string;
 }
 
-// Semantic judge rubric scores. Never the citation-validity authority (ADR 0010).
+// Judge scores are advisory. Source integrity is checked independently.
 export interface JudgeScores {
   scores: Record<string, number>;
   overall: number;
   rationale: string;
 }
 
-// The configuration that produced an Evaluation Run (PRD #38): the product
-// "multi_pass" causal analysis, or the "builder_only" baseline that skips the
-// Falsification Round. The dashboard compares the two side by side.
 export type AnalysisMode = "multi_pass" | "builder_only" | "incident";
 
-// Whether an Evaluation Run graded a bundled demo *scenario* fixture (against
-// ground truth, with a judge) or a real product *incident* analysis run (the
-// ground-truth-free deterministic floor only, no judge).
 export type EvaluationKind = "scenario" | "incident";
 
-// A recorded Evaluation Run for the dev dashboard (ADR 0010 / 0025 / 0044).
 export interface EvaluationRun {
   id: string;
-  // "scenario" for a demo fixture, "incident" for a real incident's analysis run.
   evaluation_kind: EvaluationKind;
-  // Populated only for an incident evaluation; null for a scenario evaluation.
+  // Only real incident evaluations carry these IDs.
   incident_id: string | null;
   analysis_run_id: string | null;
   scenario_id: string;
@@ -522,8 +426,6 @@ export interface EvaluationRun {
   judge_version: string | null;
   citation_total: number;
   citation_verified: number;
-  // Cost metrics recorded beside quality so better reasoning is not bought with
-  // unbounded cost (PRD #38 stories 87).
   model_calls: number;
   total_tokens: number;
   latency_ms: number;
@@ -534,20 +436,13 @@ export interface EvaluationRun {
   created_at: string;
 }
 
-// Reasoning/retrieval provenance for one run (ADR 0038). A restricted
-// diagnostics view: it exposes component versions, ordered retrieved chunk
-// references, token usage, hashes, and structured outcomes — never prompts, raw
-// responses, or artifact text — so causal reasoning is diagnosable without
-// opening debug logs (PRD #26 user stories 69-73, 88-89).
 export interface RetrievalTraceChunk {
   chunk_id: string;
   artifact_id: string;
   sequence: number;
   line_start: number;
   line_end: number;
-  // Whether the role actually cited into this retrieved chunk. A retrieved-but-
-  // uncited chunk (cited=false) is the signal of a model omission, distinct from
-  // a chunk that was never retrieved at all (PRD user story 70).
+  // A retrieved chunk can remain uncited.
   cited: boolean;
 }
 
@@ -570,8 +465,7 @@ export interface ModelCallRecord {
   substep: string;
   prompt_version: string;
   schema_version: string;
-  // A deterministic role (e.g. the default advisory ranker) reports its own
-  // version here, with null usage/hashes.
+  // Deterministic roles record a version and have no provider token usage.
   model_identity: string;
   input_hash: string | null;
   output_hash: string | null;
@@ -593,8 +487,6 @@ export interface IncidentCreate {
   severity?: Severity | null;
 }
 
-// Partial update of a human-managed incident field set (status lifecycle, severity,
-// summary). Every field is optional; only the provided ones change.
 export interface IncidentUpdate {
   status?: IncidentStatus;
   severity?: Severity | null;
@@ -607,10 +499,7 @@ export interface ArtifactInput {
   body: string;
 }
 
-// Same-origin BFF proxy prefix. The browser sends NO token; the Next.js server
-// route at /bff/[...path] attaches the secret bearer token and forwards to the
-// FastAPI backend, so the secret never ships in the client bundle. Existing
-// method paths (/api/incidents, …) become /bff/api/incidents.
+// The server attaches the API token when forwarding these requests.
 const API_BASE = "/bff";
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -639,7 +528,7 @@ async function errorMessage(res: Response): Promise<string> {
       return data.detail[0].msg as string;
     }
   } catch {
-    // fall through to the status text
+    // Fall back to the HTTP status text for non-JSON errors.
   }
   return `Request failed (${res.status})`;
 }
@@ -674,8 +563,6 @@ export const api = {
     });
   },
 
-  // The latest deterministic floor evaluation of a real incident's analysis run,
-  // or null when it has not been evaluated yet (no ground truth, so no judge).
   getIncidentEvaluation(
     incidentId: string,
     runId: string,
@@ -837,9 +724,6 @@ export const api = {
     );
   },
 
-  // Disputed, not-yet-superseded conclusions across the incident (ADR 0045): the
-  // candidates a new run can supersede (the new-Evidence path). 404 if the incident
-  // is unknown; an empty list when nothing is disputed.
   listIncidentDisputedConclusions(incidentId: string): Promise<RootCauseConclusion[]> {
     return request<RootCauseConclusion[]>(
       `/api/incidents/${incidentId}/disputed-conclusions`,

@@ -58,8 +58,7 @@ class NoArtifactsError(ValueError):
     """Raised when a run is started with no Artifacts to analyze."""
 
 
-# Hypothesis review decisions a reviewer may record (ADR 0016). Accepting or
-# rejecting never edits the generated claims; it only sets this status.
+# A review decision changes the hypothesis status while preserving the generated claim.
 HYPOTHESIS_REVIEW_STATUSES: frozenset[str] = frozenset({"accepted", "rejected", "proposed"})
 logger = logging.getLogger("postmortem.analysis")
 
@@ -69,18 +68,7 @@ def _utcnow() -> datetime:
 
 
 class AnalysisService:
-    """Owns the Analysis Run lifecycle (ADR 0004 kept interface).
-
-    The web routes and the future CLI both call `start_run` rather than
-    duplicating orchestration in transport code. A run is created as durable,
-    pollable async product state (ADR 0003): it is persisted as ``queued``, its
-    included Artifacts are locked immutable (ADR 0018), then a RunExecutor
-    advances it through the six DB-persisted stages (ADR 0026), recording a Run
-    Stage Event per attempt before the next stage. Service callers can keep
-    inline execution for tests/CLI-style flows; the HTTP route creates the run
-    first and executes it in a background session so status polling can observe
-    progress.
-    """
+    """Create runs, lock their evidence, and manage pipeline execution and review."""
 
     def __init__(
         self,
@@ -98,14 +86,8 @@ class AnalysisService:
     ) -> None:
         self._session = session
         self._llm_client = llm_client
-        # Builder-Only Baseline switch (PRD #38, ADR 0044): forwarded to the stage
-        # runner so the Evaluation Run harness can drive a baseline configuration
-        # alongside the multi-pass one. The product API never disables falsification.
+        # The evaluation baseline disables falsification. Product runs enable it.
         self._falsification_enabled = falsification_enabled
-        # The Reasoning Budget the Causal Analysis Stage runs under (ADR 0043). It is
-        # both threaded into the stage runner (which enforces it) and recorded in the
-        # run's Experiment Metadata (ADR 0025) so a run documents the bounds it ran
-        # under. Tests inject a tighter budget to exercise budget exhaustion.
         self._reasoning_budget = reasoning_budget or DEFAULT_REASONING_BUDGET
         self._retrieval_strategy_version = (
             retrieval_strategy.version
@@ -117,12 +99,6 @@ class AnalysisService:
             if claim_support_verifier is not None
             else CLAIM_SUPPORT_VERIFIER_VERSION
         )
-        # Default to the real six-stage pipeline whose stage work (chunking,
-        # timeline extraction, RCA generation, verification, flagging) reads and
-        # writes through this session (ADR 0026). The RCA and claim-support stages
-        # use the injected LLMClient, or the offline default when none is
-        # configured (ADR 0011). Tests inject their own executor, client, and/or a
-        # fake claim-support verifier to exercise edge cases deterministically.
         self._executor = executor or StagedRunExecutor(
             stage_runner=PipelineStageRunner(
                 session,
@@ -156,13 +132,8 @@ class AnalysisService:
         IncidentService(self._session).get(incident_id)
         artifacts = self._resolve_artifacts(incident_id, payload.artifact_ids)
 
-        # Record which strategies actually ran (ADR 0025): the chunking version,
-        # the RCA prompt version, and the configured model behind the LLMClient
-        # (ADR 0011). When no client is injected the model defaults stay as the
-        # offline placeholder.
-        # The chunker and both verifier passes (deterministic citation integrity +
-        # semantic claim support) always run, so stamp their real versions; the
-        # model/prompt only when a provider is injected (ADR 0025).
+        # Snapshot each strategy version when the run is created so evaluations can compare
+        # like runs.
         metadata = {
             **DEFAULT_EXPERIMENT_METADATA,
             "chunking_strategy": CHUNKING_STRATEGY_VERSION,
@@ -175,16 +146,13 @@ class AnalysisService:
         run = AnalysisRun(
             incident_id=incident_id,
             status="queued",
-            # Record the Reasoning Budget the Causal Analysis Stage will run under
-            # so the bounds are part of comparable Experiment Metadata (ADR 0025/0043).
             reasoning_budget=self._reasoning_budget.as_metadata(),
             **metadata,
         )
         self._session.add(run)
         self._session.flush()
 
-        # Lock the included Artifacts before any execution so their bodies
-        # remain the citation source of truth for the life of the run.
+        # Lock artifact bodies before the first stage so cited lines remain stable.
         for artifact in artifacts:
             self._session.add(RunArtifact(run_id=run.id, artifact_id=artifact.id))
             artifact.included_in_analysis_run = True
@@ -241,11 +209,7 @@ class AnalysisService:
         return list(self._session.scalars(stmt))
 
     def list_timeline(self, incident_id: str, run_id: str) -> list[TimelineEvent]:
-        """Sorted Timeline Events for a run, with their EvidenceRefs (ADR 0019).
-
-        Validates the run belongs to the incident first so the endpoint cannot
-        leak another incident's timeline.
-        """
+        """Return timeline events and their citations in run order."""
         self.get_run(incident_id, run_id)
         stmt = (
             select(TimelineEvent)
@@ -255,12 +219,7 @@ class AnalysisService:
         return list(self._session.scalars(stmt))
 
     def list_impact_claims(self, incident_id: str, run_id: str) -> list[ImpactClaim]:
-        """Run-level Impact Claims for a run, with their EvidenceRefs (ADR 0033).
-
-        Impact is an incident fact owned by the run and shown once regardless of
-        hypothesis count (PRD user stories 1-2). Validates the run belongs to the
-        incident first so the endpoint cannot leak another incident's impact.
-        """
+        """Return impact claims once per run, with their source references."""
         self.get_run(incident_id, run_id)
         stmt = (
             select(ImpactClaim)
@@ -270,21 +229,12 @@ class AnalysisService:
         return list(self._session.scalars(stmt))
 
     def list_hypotheses(self, incident_id: str, run_id: str) -> list[Hypothesis]:
-        """Ranked RCA Hypotheses for a run, with their claims and citations.
-
-        Validates the run belongs to the incident first so the endpoint cannot
-        leak another incident's hypotheses.
-        """
+        """Return this run's hypotheses in review order with their citations."""
         self.get_run(incident_id, run_id)
         return list(self._session.scalars(_hypotheses_in_advisory_order(run_id)))
 
     def get_postmortem(self, incident_id: str, run_id: str) -> Postmortem:
-        """The structured Postmortem composed for a run (ADR 0012).
-
-        Validates the run belongs to the incident first so the endpoint cannot
-        leak another incident's postmortem. Raises if the run has not reached the
-        drafting stage (e.g. it failed earlier, or is still running).
-        """
+        """Return the run's draft, or raise if the drafting stage has not produced one."""
         self.get_run(incident_id, run_id)
         postmortem = self._session.scalar(
             select(Postmortem).where(Postmortem.run_id == run_id)
@@ -294,12 +244,8 @@ class AnalysisService:
         return postmortem
 
     def get_postmortem_document(self, incident_id: str, run_id: str) -> dict:
-        """Assemble the full structured Postmortem read model for a run.
-
-        Composes the persisted Postmortem row (summary + lessons) with the run's
-        timeline and ranked hypotheses (impact + remediation hang off each
-        hypothesis). The structured document is the single source of truth that
-        both the Review Surface and the Markdown export render from (ADR 0012).
+        """Assemble the draft, timeline, impact, hypotheses, and current conclusion for
+        display.
         """
         postmortem = self.get_postmortem(incident_id, run_id)
         timeline = list(
@@ -317,11 +263,7 @@ class AnalysisService:
             )
         )
         hypotheses = list(self._session.scalars(_hypotheses_in_advisory_order(run_id)))
-        # The run's representative Root Cause Conclusion, if a reviewer has finalized
-        # one (ADR 0039). A run can carry more than one once a same-run reinterpretation
-        # appends a Superseding Conclusion (ADR 0045); the shared helper picks the tail
-        # of the run's own chain. Null while the draft is provisional; rendered
-        # distinctly from the Advisory Hypothesis Ranking.
+        # After a reinterpretation, show the latest conclusion for this run.
         from .conclusions import representative_conclusion
 
         run_conclusions = list(
@@ -340,14 +282,7 @@ class AnalysisService:
         )
 
     def get_run_diagnostics(self, incident_id: str, run_id: str) -> dict:
-        """Restricted reasoning/retrieval provenance for a run (ADR 0038).
-
-        Validates the run belongs to the incident first so the diagnostics
-        endpoint cannot leak another incident's provenance. Returns every Model
-        Call Record and Retrieval Trace for the run in execution order — references
-        and hashes only, never prompts, raw responses, or Artifact text (PRD #26
-        user stories 69-73).
-        """
+        """Return ordered model-call records and retrieval traces for this incident's run."""
         self.get_run(incident_id, run_id)
         records = list(
             self._session.scalars(
@@ -368,7 +303,7 @@ class AnalysisService:
     def review_hypothesis(
         self, incident_id: str, run_id: str, hypothesis_id: str, decision: str
     ) -> Hypothesis:
-        """Record an accept/reject decision without rewriting the claim (ADR 0016)."""
+        """Record the reviewer's decision while preserving the generated claim."""
         self.get_run(incident_id, run_id)
         hypothesis = self._session.get(Hypothesis, hypothesis_id)
         if hypothesis is None or hypothesis.run_id != run_id:
@@ -391,7 +326,7 @@ class AnalysisService:
     def add_reviewer_note(
         self, incident_id: str, run_id: str, payload: ReviewerNoteCreate
     ) -> ReviewerNote:
-        """Record a human review note without rewriting generated claims (ADR 0016)."""
+        """Add a reviewer note without changing the generated claim."""
         self.get_run(incident_id, run_id)
         hypothesis = None
         if payload.hypothesis_id is not None:
@@ -458,12 +393,9 @@ class AnalysisService:
         recorder = StageRecorder(self._session, run, commit_on_change=commit_progress)
         try:
             self._executor.execute(run, recorder)
-        except Exception as exc:  # ADR 0029: a stage that fails its retry fails the run
-            # Prior stage events and the Artifact lock are left intact and
-            # inspectable; later stages were never started. A controlled Causal
-            # Analysis Stage failure (ADR 0043) also records its machine-readable
-            # code and the failed substep so failed-run diagnostics can explain the
-            # failure without exposing Sensitive Evidence (PRD #26 user story 68).
+        except Exception as exc:
+            # Preserve earlier stage events and evidence locks so a failed run remains
+            # inspectable.
             run.status = "failed"
             run.error = str(exc) or exc.__class__.__name__
             if isinstance(exc, StageFailedError):
@@ -507,14 +439,7 @@ def _elapsed_ms(start: datetime | None, end: datetime | None) -> int | None:
 
 
 def _hypotheses_in_advisory_order(run_id: str):
-    """Select a run's hypotheses in Advisory Hypothesis Ranking order (ADR 0037).
-
-    The post-challenge advisory ranking is the review aid, so it drives display
-    order: ranked candidates first by ``advisory_rank`` ascending, then any
-    not-yet-ranked hypotheses by their original builder ``rank``. ``advisory_rank``
-    is null only before stage 3's ranking substep runs (or on an older run), so
-    ``is_(None)`` sorts ranked rows ahead of unranked ones deterministically.
-    """
+    """Prefer advisory rank. Fall back to builder order for hypotheses without a ranking."""
     return (
         select(Hypothesis)
         .where(Hypothesis.run_id == run_id)
@@ -531,11 +456,7 @@ def run_artifact_ids(run: AnalysisRun) -> list[str]:
 
 
 def timeline_event_read(event: TimelineEvent) -> dict:
-    """Shape a TimelineEvent (with EvidenceRefs) for TimelineEventRead.
-
-    ``normalized_ts`` is stored naive UTC (see stages._as_naive_utc); re-attach
-    the UTC tz on the way out so the API emits an unambiguous ``...Z`` instant.
-    """
+    """Include the UTC offset when serializing timestamps stored as naive UTC."""
     normalized = event.normalized_ts
     if normalized is not None and normalized.tzinfo is None:
         normalized = normalized.replace(tzinfo=timezone.utc)
@@ -563,13 +484,7 @@ def impact_claim_read(claim) -> dict:
 
 
 def _remediation_link_read(item) -> dict | None:
-    """Resolve an accepted Remediation Proposal's link target for display (ADR 0041).
-
-    A ``causal_factor`` link surfaces the factor's causal role and the hypothesis it
-    came from; an ``evidence_gap`` link resolves the gap text from the immutable
-    challenge by its stored index. Returns None when the proposal carries no link
-    (it is not accepted, or the target was removed).
-    """
+    """Resolve a reviewed proposal's causal factor or evidence gap for display."""
     factor = item.causal_factor
     if factor is not None:
         title = factor.hypothesis.title if factor.hypothesis is not None else None
@@ -630,19 +545,11 @@ def reviewer_note_read(note: ReviewerNote) -> dict:
 
 
 def hypothesis_read(hypothesis: Hypothesis) -> dict:
-    """Shape a Hypothesis (with claims/citations) for HypothesisRead.
-
-    Supporting and contradicting evidence are split by ``role`` so the Review
-    Surface can render them separately (PRD stage 3) rather than the client
-    re-deriving the split from a flat list.
-    """
+    """Split supporting evidence from counterevidence so both are visible in review."""
     supporting = [ref for ref in hypothesis.evidence_refs if ref.role != "contradicting"]
     contradicting = [ref for ref in hypothesis.evidence_refs if ref.role == "contradicting"]
     challenge = hypothesis.challenge
-    # "Leading but critically challenged" (PRD #26 user stories 21-22): a derived
-    # rendering label, not stored state. The advisory leader (advisory_rank == 1)
-    # carries it when its persisted challenge is critical, so a top-ranked
-    # candidate is never shown as if the ranking were confidence.
+    # Compute the challenge label from the current leader and its persisted challenge.
     leading_but_critically_challenged = (
         hypothesis.advisory_rank == 1
         and challenge is not None
@@ -668,20 +575,12 @@ def hypothesis_read(hypothesis: Hypothesis) -> dict:
         "contradicting_evidence": contradicting,
         "action_items": [_action_item_read(item) for item in hypothesis.action_items],
         "reviewer_notes": [reviewer_note_read(note) for note in hypothesis.reviewer_notes],
-        # The bounded falsifier's persisted challenge (ADR 0034), or None until a
-        # run reaches stage 3. Structured Role Handoff output only — never hidden
-        # reasoning or chat history (PRD user story 75).
         "challenge": challenge_read(hypothesis.challenge) if hypothesis.challenge else None,
     }
 
 
 def counterclaim_read(counterclaim) -> dict:
-    """Shape a Counterclaim (with its citations) for CounterclaimRead.
-
-    A Counterclaim is a Major Claim: its EvidenceRefs are the citation source of
-    truth (ADR 0024), and ``assumption`` marks one normalized for lack of a
-    resolvable citation (ADR 0013).
-    """
+    """Return a counterclaim with its source references."""
     return {
         "id": counterclaim.id,
         "sequence": counterclaim.sequence,
@@ -692,12 +591,7 @@ def counterclaim_read(counterclaim) -> dict:
 
 
 def challenge_read(challenge) -> dict:
-    """Shape a HypothesisChallenge for HypothesisChallengeRead (ADR 0034).
-
-    Surfaces the falsifier's structured output — challenged claim, severity, cited
-    Counterclaims, Evidence Gaps, Falsification Tests — so the Review Surface can
-    show the analysis's work without exposing hidden reasoning (PRD user story 89).
-    """
+    """Return the challenged claim, severity, counterclaims, and evidence gaps."""
     return {
         "id": challenge.id,
         "challenged_claim": challenge.challenged_claim,
@@ -711,27 +605,15 @@ def challenge_read(challenge) -> dict:
 def postmortem_read(
     postmortem, incident, timeline_events, impact_claims, hypotheses, *, conclusion=None
 ) -> dict:
-    """Shape a Postmortem (with its run's timeline/impact/hypotheses) for PostmortemRead.
-
-    The factual sections are composed from the existing structured rows rather
-    than duplicated onto the Postmortem, so the citation source of truth stays
-    the EvidenceRefs (ADR 0024). Impact Claims are run-level incident facts shown
-    once, independent of hypothesis count (ADR 0033). ``incident`` provides the
-    title/severity header.
-
-    ``conclusion`` is the finalized human Root Cause Conclusion (ADR 0039) or None
-    while the draft is provisional.
+    """Assemble factual sections from the run's stored rows and include its current
+    conclusion.
     """
-    # Lazy import avoids an import cycle: conclusions.py imports this module's
-    # run/hypothesis errors, while this read helper only needs the shaping function.
+    # Import here because the conclusion service also uses the run and hypothesis
+    # exceptions.
     from .conclusions import conclusion_read
 
-    # Conclusion lifecycle is derived from the conclusion, never from mutating the
-    # immutable row (ADR 0040 / 0045). A conclusion superseded by a successor is no
-    # longer authoritative ("superseded"); an undisputed-but-superseded successor moved
-    # authority on. A Disputed Conclusion (open discrepancy) reports "disputed". Either
-    # way the run has returned to unresolved review, so the derived status overrides the
-    # stored lifecycle value.
+    # Derive the displayed status from the immutable conclusion's dispute and successor
+    # links.
     if conclusion is None:
         conclusion_status = postmortem.conclusion_status or "provisional"
     elif conclusion.superseded_by is not None:
@@ -762,11 +644,8 @@ def postmortem_read(
 
 
 def retrieval_trace_read(trace: RetrievalTrace) -> dict:
-    """Shape a RetrievalTrace for RetrievalTraceRead (ADR 0038).
-
-    Summarizes the ordered chunk references with cited/total counts so the
-    diagnostics view can surface retrieved-but-uncited evidence at a glance, while
-    still listing each chunk reference. Carries no chunk or Artifact text.
+    """Mark which retrieved line ranges the role cited. Diagnostics contain references
+    rather than artifact text.
     """
     chunk_refs = list(trace.chunk_refs or [])
     cited_count = sum(1 for chunk in chunk_refs if chunk.get("cited"))
@@ -794,11 +673,7 @@ def retrieval_trace_read(trace: RetrievalTrace) -> dict:
 
 
 def model_call_record_read(record: ModelCallRecord) -> dict:
-    """Shape a ModelCallRecord for ModelCallRecordRead (ADR 0038).
-
-    Surfaces reproducibility metadata and the validated structured output, never
-    prompts, raw responses, or duplicated Artifact text (PRD user stories 71, 73).
-    """
+    """Return model identity, versions, hashes, usage, and the sanitized role output."""
     created_at = record.created_at
     if created_at is not None and created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
@@ -824,7 +699,7 @@ def run_diagnostics_read(
     records: list[ModelCallRecord],
     traces: list[RetrievalTrace],
 ) -> dict:
-    """Assemble the restricted run-diagnostics read model (ADR 0038)."""
+    """Pair the run's role records with its retrieval traces."""
     return {
         "run_id": run_id,
         "model_call_records": [model_call_record_read(record) for record in records],
@@ -839,8 +714,6 @@ def analysis_run_read(run: AnalysisRun) -> dict:
         "incident_id": run.incident_id,
         "status": run.status,
         "error": run.error,
-        # Controlled Causal Analysis Stage failure diagnostics (ADR 0043); null on
-        # success and on generic stage failures.
         "failure_code": run.failure_code,
         "failed_substep": run.failed_substep,
         "experiment_metadata": run,

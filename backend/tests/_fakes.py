@@ -25,12 +25,7 @@ from postmortem.verification import (
 
 
 class FakePostmortemJudge:
-    """Deterministic LLM-as-judge for tests (ADR 0009 / 0010 swappability).
-
-    Proves the judge boundary is real without a live model. Records the inputs it
-    was handed so a test can assert what the evaluation runner fed it, and returns
-    fixed rubric scores by default.
-    """
+    """Record the judge input and return fixed rubric scores."""
 
     version = "fake-judge-0"
 
@@ -45,7 +40,6 @@ class FakePostmortemJudge:
             "root_cause_quality": 4,
             "evidence_grounding": 5,
             "uncertainty_honesty": 5,
-            # Causal-depth dimensions added for the multi-pass comparison (PRD #38).
             "explanatory_coverage": 4,
             "falsification_quality": 4,
         }
@@ -64,13 +58,7 @@ class FakePostmortemJudge:
 
 
 class FakeIncidentJudge:
-    """Deterministic reference-free incident judge for tests (ADR 0009 / 0010).
-
-    Proves the reference-free judge boundary is real without a live model. Records
-    the inputs it was handed so a test can assert what grounding the evaluation
-    runner fed it (the incident's own cited evidence, never a ground truth), and
-    returns fixed reference-free rubric scores by default.
-    """
+    """Capture the incident's cited evidence and return fixed reference-free scores."""
 
     version = "fake-incident-judge-0"
 
@@ -101,15 +89,7 @@ class FakeIncidentJudge:
 
 
 class FakeIncidentFactExtractor:
-    """Deterministic incident-facts extractor for tests (ADR 0009 / 0033).
-
-    Proves the stage-2 extractor boundary is real without a live model and,
-    crucially, lets RCA-focused pipeline tests run stage 2 without consuming the
-    LLM responses they seeded for the RCA stage. By default it extracts no impact
-    claims; pass ``impact_claims`` (a list of ``(description, [(source_name?,
-    artifact_id, line_start, line_end)])``)-shaped fixtures, or pre-built
-    ``FactsImpactClaim`` objects, to drive run-level impact.
-    """
+    """Supply impact claims without consuming model responses reserved for causal analysis."""
 
     version = "fake-incident-facts-0"
 
@@ -123,15 +103,8 @@ class FakeIncidentFactExtractor:
 
 
 class FakeFalsifier:
-    """Deterministic falsifier for tests (ADR 0009 / 0034 swappability).
-
-    Proves the falsifier boundary is real without a live model and lets
-    hypothesis-producing pipeline tests run stage 3's mandatory challenge substep
-    without seeding LLM responses for it. By default it returns a trivial
-    ``material`` challenge with no counterclaims. Pass ``challenge`` to drive a
-    per-hypothesis ``HypothesisChallengeOutput`` (e.g. keyed off
-    ``hypothesis.title``), or ``raise_for`` (a set of titles) to simulate a
-    falsifier that cannot challenge a hypothesis — the stage must then fail.
+    """Return a fixed challenge, or use a callback to challenge selected hypotheses
+    differently.
     """
 
     version = "fake-falsifier-0"
@@ -180,14 +153,7 @@ class FakeFalsifier:
 
 
 class FakeClaimSupportVerifier:
-    """Deterministic claim-support verifier for tests (ADR 0009 swappability).
-
-    Proves the semantic-verifier boundary is real without a live model. By
-    default every claim is judged SUPPORTED, which lets pipeline tests that do
-    not care about support classification run stage 6 without seeding LLM
-    responses. Pass ``judge`` to drive SUPPORTED / PARTIAL / UNSUPPORTED per
-    claim (e.g. keyed off ``claim.claim_text``).
-    """
+    """Mark claims supported by default. A callback can override the verdict for each claim."""
 
     version = "fake-claim-support-0"
 
@@ -222,15 +188,7 @@ def _trivial_rationale(candidate: RankingCandidate) -> RankingRationale:
 
 
 class FakeAdvisoryRanker:
-    """Deterministic advisory ranker for tests (ADR 0009 / 0037 swappability).
-
-    Proves the ranker boundary is real without a live model and lets stage-3 tests
-    drive ranking behavior precisely. By default it delegates ordering to the
-    production ``DeterministicAdvisoryRanker`` (so a pipeline test gets a sensible
-    ranking for free), but ``order`` can fix the output order by hypothesis title,
-    and ``drop`` can omit a candidate by title to exercise the missing-candidate
-    Runtime Reasoning Gate.
-    """
+    """Use the production ranker by default. Tests can reorder or omit candidates by title."""
 
     version = "fake-advisory-ranker-0"
 
@@ -281,12 +239,7 @@ class FakeAdvisoryRanker:
 
 
 class FakePostmortemComposer:
-    """Deterministic Postmortem composer for tests (ADR 0009 swappability).
-
-    Proves the drafting-stage template boundary is real without coupling tests to
-    the production composition. Records the contexts it was handed so a test can
-    assert what structured outputs drafting fed it.
-    """
+    """Capture the drafting context and return a fixed postmortem."""
 
     version = "fake-template-0"
 

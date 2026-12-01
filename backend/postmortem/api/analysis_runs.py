@@ -72,8 +72,7 @@ logger = logging.getLogger("postmortem.api.analysis_runs")
 router = APIRouter(
     prefix="/api/incidents/{incident_id}/analysis-runs",
     tags=["analysis-runs"],
-    # require_user gates auth; require_owned_incident enforces per-visitor tenancy so
-    # every run/diagnostics/conclusion route stays within the caller's workspace.
+    # The ownership check applies to every route under this incident.
     dependencies=[Depends(require_user), Depends(require_owned_incident)],
 )
 
@@ -81,9 +80,7 @@ router = APIRouter(
 def execute_analysis_run_background(
     session_factory: sessionmaker[Session], run_id: str, settings: Settings | None = None
 ) -> None:
-    # The RCA stage runs in this fresh background session, so build the configured
-    # generation provider here (ADR 0011). The optional fallback keeps direct
-    # invocations compatible with the offline environment default.
+    # Build the generation client inside the worker's own database session.
     settings = settings or Settings.from_env()
     client = build_llm_client(settings)
     session = session_factory()
@@ -124,22 +121,13 @@ def start_analysis_run(
     request: Request,
     db: Session = Depends(get_db),
 ) -> AnalysisRunRead:
-    """Command endpoint that starts an Analysis Run (ADR 0022).
-
-    The response is the durable, pollable run; clients fetch status afterward
-    rather than streaming (ADR 0003).
-    """
+    """Queue an analysis run and return its ID for status polling."""
     try:
-        # Stamp the configured provider/prompt onto the run's experiment metadata
-        # at creation (ADR 0025) so pollers see the real provider before the
-        # background session runs the RCA stage with the same client (ADR 0011).
         client = build_llm_client(request.app.state.settings)
         run = AnalysisService(db, llm_client=client).start_run(
             incident_id, payload, execute_inline=False
         )
-        # Commit the queued run and locked Artifact state before scheduling work
-        # in a fresh session. External pollers can then observe queued/running
-        # and stage-event transitions instead of waiting for the POST transaction.
+        # Commit the run and evidence locks before the background session reads them.
         db.commit()
         scheduler = getattr(request.app.state, "run_scheduler", None)
         if scheduler is None:
@@ -186,13 +174,8 @@ def get_analysis_run(
 
 
 def _resolve_incident_judge(request: Request) -> IncidentPostmortemJudge | None:
-    """Build the reference-free incident judge, or None when no model is configured.
-
-    Mirrors the scenario judge resolution (ADR 0011): a test/dev hook
-    (``app.state.incident_evaluation_judge``) takes precedence for deterministic
-    replay; otherwise the configured provider drives an ``LLMIncidentJudge``; an
-    offline environment scores no judge and the deterministic floor stands alone
-    (ADR 0010).
+    """Use the injected judge for replay, or build a reference-free judge when a model
+    is configured.
     """
     injected = getattr(request.app.state, "incident_evaluation_judge", None)
     if injected is not None:
@@ -207,11 +190,7 @@ def _resolve_incident_judge(request: Request) -> IncidentPostmortemJudge | None:
 def get_run_evaluation(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> EvaluationRunRead | None:
-    """The latest deterministic floor evaluation of this incident run, or null.
-
-    A real-incident evaluation grades only the ground-truth-free checks and never
-    runs a judge (ADR 0010). Returns null when the run has not been evaluated yet.
-    """
+    """Return the most recent evaluation of this run, or null if it has none."""
     try:
         AnalysisService(db).get_run(incident_id, run_id)
     except IncidentNotFoundError:
@@ -232,16 +211,9 @@ def get_run_evaluation(
 def run_run_evaluation(
     incident_id: str, run_id: str, request: Request, db: Session = Depends(get_db)
 ) -> EvaluationRunRead:
-    """Run the deterministic floor evaluation over this incident's Analysis Run.
-
-    Grades the run against the ground-truth-free trust floor (citations, required
-    sections, timeline ordering, hypothesis multiplicity, advisory-ranking
-    coverage, challenge coverage, supported leader). The expectation-driven checks
-    are not applicable — a real incident ships no reference postmortem. When a model
-    is configured, an additional *reference-free* judge scores the draft's
-    groundedness, consistency, and honesty against the incident's own cited evidence
-    (never a gold answer); offline, no judge runs and the floor stands alone (ADR
-    0010).
+    """Evaluate a completed run against its own evidence. The optional model judge
+    scores grounding, consistency, and honesty separately from the deterministic
+    checks.
     """
     try:
         AnalysisService(db).get_run(incident_id, run_id)
@@ -275,7 +247,7 @@ def list_run_timeline(
 def list_run_impact_claims(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> list[ImpactClaimRead]:
-    """Run-level Impact Claims for a run, shown once regardless of hypothesis count (ADR 0033)."""
+    """Return the impact claims extracted for the whole run."""
     try:
         claims = AnalysisService(db).list_impact_claims(incident_id, run_id)
     except IncidentNotFoundError:
@@ -289,7 +261,7 @@ def list_run_impact_claims(
 def list_run_hypotheses(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> list[HypothesisRead]:
-    """Ranked RCA Hypotheses for the Review Surface, with split evidence (PRD stage 3)."""
+    """Return the ranked hypotheses with supporting and contradicting evidence."""
     try:
         hypotheses = AnalysisService(db).list_hypotheses(incident_id, run_id)
     except IncidentNotFoundError:
@@ -303,11 +275,7 @@ def list_run_hypotheses(
 def get_run_postmortem(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> PostmortemRead:
-    """The structured Postmortem, the primary Review Surface artifact (ADR 0012).
-
-    404 until the run has reached the drafting stage; the timeline and hypotheses
-    are composed from the run's existing structured rows.
-    """
+    """Return the structured postmortem and its evidence, or 404 before drafting."""
     try:
         document = AnalysisService(db).get_postmortem_document(incident_id, run_id)
     except IncidentNotFoundError:
@@ -326,15 +294,7 @@ def get_run_postmortem(
 def get_run_diagnostics(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> RunDiagnosticsRead:
-    """Restricted reasoning/retrieval provenance for a run (ADR 0038).
-
-    Authenticated through the single-user gate (router-level ``require_user``) like
-    every other run resource. Exposes Model Call Records and Retrieval Traces —
-    component versions, ordered retrieved Chunk references, token usage, hashes,
-    and structured outcomes — so causal reasoning is diagnosable without opening
-    restricted debug logs (PRD #26 user stories 69-73, 88-89). It is a separate
-    resource, so the normal Review Surface workflow is unchanged.
-    """
+    """Return this run's role records and retrieval traces with line references and metadata."""
     try:
         diagnostics = AnalysisService(db).get_run_diagnostics(incident_id, run_id)
     except IncidentNotFoundError:
@@ -351,13 +311,7 @@ def export_run_postmortem(
     payload: MarkdownExportCreate,
     db: Session = Depends(get_db),
 ) -> MarkdownExportRead:
-    """Render Markdown from the structured Postmortem on request (ADR 0022).
-
-    Rendering is a command, not a resource read: the Markdown is derived from the
-    structured source of truth and is never parsed back into truth (ADR 0012). A
-    clean export omits unsupported claims and assumptions; an audit export retains
-    them, labeled, for review (ADR 0015).
-    """
+    """Render the current structured postmortem as Markdown."""
     try:
         document = AnalysisService(db).get_postmortem_document(incident_id, run_id)
     except IncidentNotFoundError:
@@ -387,7 +341,7 @@ def review_run_hypothesis(
     payload: HypothesisReviewCreate,
     db: Session = Depends(get_db),
 ) -> HypothesisRead:
-    """Record an accept/reject decision without rewriting the claim (ADR 0016)."""
+    """Record the reviewer's decision on a generated hypothesis."""
     try:
         hypothesis = AnalysisService(db).review_hypothesis(
             incident_id, run_id, hypothesis_id, payload.decision
@@ -408,7 +362,7 @@ def add_run_reviewer_note(
     payload: ReviewerNoteCreate,
     db: Session = Depends(get_db),
 ) -> ReviewerNoteRead:
-    """Record a Reviewer Note without editing generated claims (ADR 0016)."""
+    """Attach a reviewer note to the run."""
     try:
         note = AnalysisService(db).add_reviewer_note(incident_id, run_id, payload)
     except IncidentNotFoundError:
@@ -434,13 +388,8 @@ def finalize_run_conclusion(
     db: Session = Depends(get_db),
     principal: Principal = Depends(require_principal),
 ) -> RootCauseConclusionRead:
-    """Finalize a human Root Cause Conclusion (ADR 0039 / 0022).
-
-    Distinct from accepting a hypothesis: only this deliberate human action creates
-    a Root Cause Conclusion (PRD #26 stories 29-30). Requires exactly one Failure
-    Mechanism plus optional Triggers/Amplifying Conditions, each an accepted
-    hypothesis with verified citations and supported/partial support. Records
-    Conclusion Provenance and is immutable: a second finalization is a conflict.
+    """Finalize one accepted failure mechanism and any accepted triggers or amplifiers.
+    Each factor requires verified evidence.
     """
     try:
         conclusion = ConclusionService(db).finalize(incident_id, run_id, payload, principal)
@@ -469,11 +418,7 @@ def finalize_run_conclusion(
 def get_run_conclusion(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> RootCauseConclusionRead:
-    """The finalized human Root Cause Conclusion for a run (ADR 0039).
-
-    404 until a reviewer finalizes one — the run's Provisional Postmortem stands
-    until then. Rendered distinctly from the Advisory Hypothesis Ranking.
-    """
+    """Return the human conclusion, or 404 while the draft is provisional."""
     try:
         conclusion = ConclusionService(db).get_conclusion(incident_id, run_id)
     except IncidentNotFoundError:
@@ -500,12 +445,8 @@ def raise_run_conclusion_discrepancy(
     db: Session = Depends(get_db),
     principal: Principal = Depends(require_principal),
 ) -> ConclusionDiscrepancyRead:
-    """Flag a finalized Root Cause Conclusion as disputed (ADR 0040 / 0022).
-
-    Appends an immutable Conclusion Discrepancy without editing the conclusion (PRD
-    #26 stories 44-46). An open discrepancy makes the conclusion a Disputed
-    Conclusion — withheld from authoritative presentation, the incident returned to
-    unresolved review — while the conclusion itself is preserved for audit.
+    """Record a discrepancy and mark the conclusion disputed, preserving the original
+    for review.
     """
     try:
         discrepancy = ConclusionService(db).raise_discrepancy(
@@ -537,13 +478,8 @@ def supersede_run_conclusion(
     db: Session = Depends(get_db),
     principal: Principal = Depends(require_principal),
 ) -> RootCauseConclusionRead:
-    """Finalize a Superseding Conclusion that resolves a dispute (ADR 0045 / 0022).
-
-    Appends a new immutable conclusion linked to the disputed predecessor and the
-    discrepancy it answers; the predecessor is never edited (PRD #26 stories 47-48).
-    ``run_id`` is the run the successor is finalized against — the predecessor's own
-    run for reinterpretation, or a new Analysis Run when new Evidence is used (stories
-    49-50). Authority moves to the undisputed successor.
+    """Resolve a dispute by appending a successor. Reinterpreting existing evidence can
+    reuse the run. New evidence requires a new run.
     """
     try:
         conclusion = ConclusionService(db).supersede(incident_id, run_id, payload, principal)
@@ -574,13 +510,7 @@ def supersede_run_conclusion(
 def list_run_remediation(
     incident_id: str, run_id: str, db: Session = Depends(get_db)
 ) -> list[ActionItemRead]:
-    """Every Remediation Proposal for a run, with its decision state (ADR 0041).
-
-    Backs the Review Surface remediation panel: generated remediation presented as
-    proposed/accepted/rejected/deferred so a reviewer can dispose of each candidate
-    (PRD #26 stories 51-53). The same proposals also stay nested under their
-    hypothesis in the structured Postmortem.
-    """
+    """List remediation proposals with their current review decisions."""
     try:
         proposals = RemediationService(db).list_proposals(incident_id, run_id)
     except IncidentNotFoundError:
@@ -602,12 +532,8 @@ def decide_run_remediation(
     db: Session = Depends(get_db),
     principal: Principal = Depends(require_principal),
 ) -> ActionItemRead:
-    """Accept, reject, or defer a Remediation Proposal (ADR 0041 / 0022).
-
-    A deliberate human command that never edits the generated remediation text
-    (ADR 0016). Accepting requires a link to a Causal Factor or documented Evidence
-    Gap from the reviewed incident (PRD story 53); the other decisions carry none.
-    This review is separate from the bounded Falsification Round.
+    """Accept, reject, or defer a proposal. Acceptance requires a link to a causal
+    factor or documented evidence gap.
     """
     try:
         proposal = RemediationService(db).decide(

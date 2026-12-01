@@ -1,10 +1,4 @@
-"""Per-visitor data isolation (anonymous session workspaces, ADR 0017).
-
-The frontend BFF proxy sends an opaque ``X-Postmortem-Session`` header; the
-backend maps it to a private Workspace so one visitor never sees another's
-incidents. These tests drive the API with different session headers and assert
-the boundary holds across the incident surface and its nested resources.
-"""
+"""Exercise incident and nested-resource isolation across anonymous visitor sessions."""
 
 from __future__ import annotations
 

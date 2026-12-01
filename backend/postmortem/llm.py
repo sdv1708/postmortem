@@ -12,37 +12,18 @@ logger = logging.getLogger("postmortem.llm")
 
 
 def _is_reasoning_model(model: str) -> bool:
-    """True for OpenAI reasoning models with a divergent request contract.
-
-    The GPT-5 series and the o-series (o1/o3) reject two params the older chat
-    models accept: any ``temperature`` other than the default 1, and ``max_tokens``
-    (renamed ``max_completion_tokens``). Sending either returns HTTP 400, so the
-    client must shape the payload per family. Detection is prefix-based on the bare
-    model id (provider proxies may prepend a vendor segment, so we also match on a
-    trailing path component).
-    """
+    """Identify model IDs that need max_completion_tokens and the default temperature."""
     name = model.rsplit("/", 1)[-1].lower()
     return name.startswith("gpt-5") or name.startswith("o1") or name.startswith("o3")
 
 
 class LLMError(RuntimeError):
-    """A transport/protocol failure talking to the model provider.
-
-    Raised for network errors, non-2xx responses, or unparseable provider
-    envelopes. The RCA stage lets this propagate so the executor's single-retry
-    path (ADR 0029) can retry once before failing the run. It is distinct from a
-    schema-invalid *model output*, which the stage validates separately.
-    """
+    """A transport/protocol failure talking to the model provider."""
 
 
 @dataclass(frozen=True)
 class LLMResponse:
-    """The text a model returned plus optional usage for observability.
-
-    ``text`` is the raw completion the RCA stage parses and validates against a
-    strict JSON schema (ADR 0028); the client never interprets it. ``usage`` is
-    recorded on the Run Stage Event when the provider reports it (ADR 0021).
-    """
+    """The text a model returned plus optional usage for observability."""
 
     text: str
     usage: dict | None = None
@@ -50,13 +31,7 @@ class LLMResponse:
 
 @runtime_checkable
 class LLMClient(Protocol):
-    """One configured generation provider behind an interface (ADR 0011).
-
-    A kept MVP boundary (ADR 0009): the pipeline depends only on this surface,
-    and tests swap in fakes/replays instead of calling a live model. ``label``
-    feeds Experiment Metadata (ADR 0025) so a run records which model produced
-    its hypotheses.
-    """
+    """Return a model completion and any provider-reported usage."""
 
     @property
     def label(self) -> str: ...
@@ -67,13 +42,7 @@ class LLMClient(Protocol):
 
 
 class FakeLLMClient:
-    """Deterministic replay client for tests (ADR 0011 fakes/replay).
-
-    Seeded with the exact completions a real provider would return — a list of
-    strings popped per call, or a callable computing one from the prompt. This is
-    how the pipeline is tested without live model calls, including the
-    schema-invalid path: seed it with malformed JSON and the RCA stage must fail.
-    """
+    """Deterministic replay client for tests."""
 
     def __init__(
         self,
@@ -109,16 +78,7 @@ class FakeLLMClient:
 
 
 class OfflineLLMClient:
-    """Safe default when no provider is configured (no API key).
-
-    Returns an empty JSON object so a run still completes its six stages rather
-    than failing for lack of a model. ``{}`` validates as empty against every
-    strict stage contract whose collections default to empty (RCA hypotheses,
-    incident-facts impact claims), so neither the incident-facts stage nor the
-    RCA stage produces output. Real runs configure a provider and never hit this;
-    tests inject seeded fakes. It exists so local dev and the deterministic
-    timeline tests do not depend on a live model.
-    """
+    """Return empty structured output when no provider is configured. Timestamp extraction still runs."""
 
     @property
     def label(self) -> str:
@@ -132,14 +92,7 @@ class OfflineLLMClient:
 
 
 class OpenAICompatibleLLMClient:
-    """Provider-agnostic client for any OpenAI-compatible chat endpoint.
-
-    Switch providers/models by changing base URL, API key, and model name only
-    (OpenAI, OpenRouter, Together, a local gateway, an Anthropic-compatible
-    proxy, ...) — the wire contract is the shared ``/chat/completions`` shape, so
-    nothing in the pipeline is model-specific (ADR 0011). Uses the standard
-    library so the backend takes no new hard dependency.
-    """
+    """Provider-agnostic client for any OpenAI-compatible chat endpoint."""
 
     def __init__(
         self,
@@ -179,23 +132,15 @@ class OpenAICompatibleLLMClient:
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            # Ask compatible providers to constrain output to a JSON object so the
-            # strict schema parse (ADR 0028) has the best chance of succeeding;
-            # providers that ignore this still return text we validate ourselves.
+            # Compatible providers constrain responses to JSON. All responses still
+            # undergo local validation.
             "response_format": {"type": "json_object"},
         }
-        # The GPT-5/o-series reasoning models reject any non-default temperature
-        # (only 1 is supported) with HTTP 400, so send the low-variance temperature
-        # only to the older chat models that accept it. Omitting it lets the
-        # reasoning models run at their required default.
+        # Reasoning models accept only their default temperature.
         if not reasoning_model:
             payload["temperature"] = 0.2
-        # Bound the completion length per role to cut output tokens (the role caps
-        # are sized above observed output with headroom so a valid JSON answer is
-        # never truncated into a schema-invalid result, which would cost a repair
-        # retry). A provider that ignores the cap still returns text we validate.
-        # Reasoning models renamed ``max_tokens`` to ``max_completion_tokens`` and
-        # 400 on the old key, so pick the parameter name per family.
+        # Reasoning models use max_completion_tokens. Older chat models accept
+        # max_tokens.
         if max_output_tokens and max_output_tokens > 0:
             token_param = "max_completion_tokens" if reasoning_model else "max_tokens"
             payload[token_param] = max_output_tokens
@@ -232,12 +177,7 @@ class OpenAICompatibleLLMClient:
 
 
 def build_llm_client(settings) -> LLMClient:
-    """Resolve the configured generation provider for real runs (ADR 0011).
-
-    With an API key set, returns the provider-agnostic OpenAI-compatible client
-    driven entirely by config. Without one, returns the offline client and logs a
-    warning so runs still complete without silently looking configured.
-    """
+    """Use the offline client when no provider key is configured."""
     if settings.llm_api_key:
         return OpenAICompatibleLLMClient(
             base_url=settings.llm_base_url,

@@ -13,36 +13,17 @@ from .reasoning import append_repair_feedback
 
 logger = logging.getLogger("postmortem.falsification")
 
-# The bounded alternative-expansion cap (ADR 0036, PRD #26 / #30): across one
-# The upper bound the expansion machinery and the offline scenario-replay
-# validator support: a bundled replay may introduce at most this many Proposed RCA
-# Hypotheses. This is the machinery ceiling, NOT the shipped live policy — the
-# live Causal Analysis Stage reads ``ReasoningBudget.max_proposed_hypotheses``,
-# whose default is 0 (expansion off), so real runs propose no alternatives while
-# offline demos that seed proposals still validate against this cap.
+# Replay fixtures may include up to two proposed alternatives. Live runs follow their
+# configured reasoning budget.
 MAX_PROPOSED_HYPOTHESES: Final[int] = 2
 
-# Versioned prompt/role identity for the falsifier (ADR 0025 / 0034). Bump when
-# the prompt or the expected output contract changes so runs stay comparable.
-# The falsifier is a separate Reasoning Role from RCA generation and incident-
-# facts extraction (PRD #26 / #28): it has its own prompt, schema, and version,
-# even when it is backed by the same configured model.
 FALSIFICATION_PROMPT_VERSION: Final[str] = "falsification-2"
 FALSIFIER_VERSION: Final[str] = "llm-falsifier-1"
-# Versioned identity of the falsifier's strict output schema (ADR 0028 / 0038),
-# recorded on each falsifier Model Call Record. Bump when
-# ``HypothesisChallengeOutput`` changes.
 FALSIFICATION_SCHEMA_VERSION: Final[str] = "falsification-output-1"
 
 
-# --- Strict structured model-output contract (ADR 0028) ---------------------
-#
-# The falsifier challenges one RCA Hypothesis per call and must return JSON
-# matching this schema. Parsing/validation happens before any of it becomes
-# pipeline state; invalid JSON or a schema violation raises, which the stage
-# turns into a stage failure with one retry (ADR 0029). A Counterclaim cites
-# Artifact line ranges (ADR 0024); the stage resolves the exact snippet from the
-# stored lines, so the model is never trusted to reproduce snippet text.
+# A challenge cites artifact line ranges. The stage resolves the source text before
+# storing the counterclaim.
 
 
 class StrictFalsificationModel(BaseModel):
@@ -50,58 +31,31 @@ class StrictFalsificationModel(BaseModel):
 
 
 class FalsificationCounterclaim(StrictFalsificationModel):
-    """A factual statement that weakens the hypothesis (a Major Claim).
-
-    Reuses the shared cite shape so the stage's existing ref-resolution path
-    applies unchanged. A Counterclaim with no resolvable citation is normalized
-    to an assumption and flagged, exactly like an uncited hypothesis (ADR 0013).
-    """
+    """A factual statement that weakens the hypothesis (a Major Claim)."""
 
     statement: str = Field(min_length=1)
     evidence: list[RcaEvidenceRef] = Field(default_factory=list)
 
 
 class HypothesisChallengeOutput(StrictFalsificationModel):
-    """One falsifier pass over a single RCA Hypothesis.
-
-    ``challenged_claim`` and ``severity`` are required so an empty object (the
-    offline client's ``{}``) does NOT validate: a hypothesis cannot be honestly
-    challenged without a configured model, so the offline path produces no
-    hypotheses to challenge in the first place. ``counterclaims``,
-    ``evidence_gaps``, and ``falsification_tests`` default to empty.
-    """
+    """Structured counterclaims, gaps, tests and optional alternatives for one hypothesis."""
 
     challenged_claim: str = Field(min_length=1)
-    # Causal-role impact of the challenge (ADR 0034, domain glossary):
-    # - critical: if valid, the hypothesis cannot serve as the Failure Mechanism.
-    # - material: reduces plausibility or limits it to Trigger / Amplifying Condition.
-    # - minor: adds qualification without changing causal-role suitability.
+    # Critical challenges contest a failure mechanism. Material challenges limit the
+    # role it can play, and minor challenges qualify it.
     severity: Literal["critical", "material", "minor"]
     counterclaims: list[FalsificationCounterclaim] = Field(default_factory=list)
-    # Procedural guidance only — not new factual incident claims, so no citations
-    # (CONTEXT "Counterclaim vs Evidence Gap vs Falsification Test").
+    # Evidence gaps and tests describe follow-up work and carry no factual citations.
     evidence_gaps: list[str] = Field(default_factory=list)
     falsification_tests: list[str] = Field(default_factory=list)
-    # Optional Proposed RCA Hypotheses the falsifier surfaced while reviewing this
-    # hypothesis (ADR 0036, PRD #26 / #30). A proposed alternative reuses the exact
-    # RCA hypothesis shape so it can enter the normal citation, support, challenge,
-    # and review path. It is NOT trusted output here: the stage persists it as an
-    # ``origin='proposed'`` hypothesis and runs it through that path once. The
-    # falsifier may only propose while challenging an initial hypothesis; a
-    # second-round challenge of a proposed hypothesis must leave this empty (no
-    # recursive expansion), which the stage enforces.
+    # Proposed alternatives enter the same citation, support and challenge checks as
+    # builder hypotheses.
     proposed_hypotheses: list[RcaHypothesis] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class HypothesisToChallenge:
-    """The persisted, structured handoff a falsifier receives for one hypothesis.
-
-    A Role Handoff (ADR 0034): downstream roles consume persisted hypotheses,
-    citations, and evidence rather than another role's hidden chain-of-thought or
-    chat history. ORM-free so the falsifier boundary stays swappable and
-    unit-testable.
-    """
+    """Persisted hypothesis fields and citations available to the falsifier."""
 
     title: str
     summary: str
@@ -143,8 +97,7 @@ Rules:
   - "minor": a qualification that does not change its causal role.
 """
 
-# Appended when the falsifier is reviewing an INITIAL hypothesis and is therefore
-# permitted to surface a missed alternative (ADR 0036, PRD #30 user stories 14-16).
+# Initial hypotheses can propose alternatives when the budget permits.
 _SYSTEM_PROMPT_PROPOSALS_ALLOWED = """\
 - You MAY surface a missed alternative explanation the original analysis
   overlooked, in "proposed_hypotheses", using the SAME shape as an RCA hypothesis.
@@ -163,8 +116,7 @@ _SYSTEM_PROMPT_PROPOSALS_ALLOWED = """\
   challenged like an initial hypothesis — so propose sparingly and cite it.
 """
 
-# Appended when challenging a PROPOSED hypothesis: the single expansion round is
-# already spent, so no further alternatives may be introduced (no recursion).
+# Proposed hypotheses cannot start another expansion round.
 _SYSTEM_PROMPT_PROPOSALS_FORBIDDEN = """\
 - Do NOT propose new hypotheses. "proposed_hypotheses" must be empty: this
   hypothesis is itself a proposed alternative and the expansion round is closed.
@@ -207,19 +159,7 @@ def build_falsification_prompt(
     allow_proposals: bool = True,
     repair_feedback: tuple[str, ...] = (),
 ) -> tuple[str, str]:
-    """Assemble the (system, user) prompt to challenge one hypothesis.
-
-    Every run Artifact is rendered with its id and 1-based line numbers so the
-    falsifier can cite counterevidence from lines the builder never selected
-    (Falsification Retrieval across all artifacts, PRD user story 13).
-    ``allow_proposals`` controls whether the falsifier may surface a missed
-    alternative: True while challenging an initial hypothesis, False during the
-    second-round challenge of a proposed alternative (ADR 0036).
-
-    ``repair_feedback`` carries the deterministic Runtime Reasoning Gate errors from
-    a rejected first attempt so the single Targeted Repair re-invocation is informed
-    rather than a blind replay of the same prompt (ADR 0043, issue #37).
-    """
+    """Assemble the (system, user) prompt to challenge one hypothesis."""
     evidence = "\n\n".join(
         _render_artifact(a.id, a.source_type, a.source_name, a.body) for a in artifacts
     )
@@ -234,12 +174,8 @@ def build_falsification_prompt(
     cited = "\n".join(f"- {snippet}" for snippet in hypothesis.supporting_snippets) or "(none)"
     against = "\n".join(f"- {snippet}" for snippet in hypothesis.contradicting_snippets) or "(none)"
 
-    # Stable evidence first, the per-hypothesis challenge and instruction last. The
-    # falsifier challenges each hypothesis with the *same* system prompt and the same
-    # full evidence, so leading with that shared block lets a prefix-caching provider
-    # reuse it across the per-hypothesis calls (ADR 0021 usage). Only the hypothesis
-    # and the closing instruction vary, so they trail; this matches the builder and
-    # incident-facts prompts, which are already evidence-first.
+    # Keep shared evidence and timeline before the variable hypothesis so repeated
+    # calls can reuse the provider's prefix cache.
     user = (
         "ALL EVIDENCE (cite artifact_id + line numbers shown):\n"
         f"{evidence}\n\n"
@@ -259,12 +195,7 @@ def build_falsification_prompt(
 
 
 class Falsifier(Protocol):
-    """Swappable boundary that challenges one RCA Hypothesis (ADR 0009 / 0034).
-
-    A separate Reasoning Role from RCA generation and incident-facts extraction
-    (PRD #26): its own prompt, schema, and version. ``version`` feeds Experiment
-    Metadata so a challenged run is never mistaken for a builder-only run.
-    """
+    """Challenge one hypothesis against the incident evidence."""
 
     @property
     def version(self) -> str: ...
@@ -281,17 +212,7 @@ class Falsifier(Protocol):
 
 
 class LLMFalsifier:
-    """Default falsifier: one configured-model call per hypothesis (ADR 0011).
-
-    Builds a strict prompt, calls the LLMClient, and validates the completion
-    against ``HypothesisChallengeOutput`` (ADR 0028). Schema-invalid or non-JSON
-    output raises, which the Causal Analysis Stage turns into a stage failure
-    with one retry (ADR 0029) rather than persisting an unchallengeable verdict.
-
-    There is no offline shortcut: a hypothesis cannot be honestly challenged
-    without a model. In the offline configuration the builder produces no
-    hypotheses, so the falsifier is never invoked and the run still completes.
-    """
+    """Request one structured challenge from the configured model."""
 
     version: Final[str] = FALSIFIER_VERSION
 
@@ -320,8 +241,6 @@ class LLMFalsifier:
         try:
             output = HypothesisChallengeOutput.model_validate_json(response.text)
         except ValidationError as exc:
-            # Schema-invalid (or non-JSON) model output fails the stage rather
-            # than persisting an incomplete challenge (ADR 0028 / 0034).
             raise ValueError(
                 f"falsification output failed schema validation: {exc}"
             ) from exc

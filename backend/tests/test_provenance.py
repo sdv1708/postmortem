@@ -1,9 +1,5 @@
-"""Unit tests for the reasoning-provenance recording layer (ADR 0038).
-
-The RecordingLLMClient is the transparent decorator that captures each model
-completion's reproducibility metadata for Model Call Records. These tests assert
-its core discipline: it returns the inner completion unchanged, captures hashes
-and usage, never retains prompt or response text, and drains per role boundary.
+"""Verify that the recording client captures usage and hashes and discards prompt and response
+text.
 """
 
 from __future__ import annotations

@@ -9,28 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .llm import LLMClient
 from .provenance import ROLE_SUPPORT_VERIFIER, output_token_cap_for
 
-# Versioned verifier identity recorded in Experiment Metadata (ADR 0025). Bump
-# when the integrity contract or its outcomes change so runs stay comparable.
 CITATION_VERIFIER_VERSION: Final[str] = "citation-integrity-1"
-# Versioned identity for the semantic claim-support pass (ADR 0014 / 0025). Bump
-# when its prompt or output contract changes so runs stay comparable.
 CLAIM_SUPPORT_VERIFIER_VERSION: Final[str] = "claim-support-1"
-# Versioned prompt/schema identity of the semantic claim-support pass (ADR 0028 /
-# 0038), recorded on each support-verifier Model Call Record. Bump when the prompt
-# or ``ClaimSupportOutput`` changes so judgments stay comparable.
 CLAIM_SUPPORT_PROMPT_VERSION: Final[str] = "claim-support-prompt-1"
 CLAIM_SUPPORT_SCHEMA_VERSION: Final[str] = "claim-support-output-1"
 
 
 class CitationIntegrityStatus(str, Enum):
-    """Deterministic citation-integrity outcomes (ADR 0014).
-
-    Citation integrity is the mechanical trust floor for the core differentiator
-    (ADR 0002 / 0010): a citation must address existing immutable Artifact lines
-    and its stored snippet must equal those exact lines, character for character.
-    This is distinct from semantic Claim Support (SUPPORTED/PARTIAL/UNSUPPORTED),
-    which is a later, LLM-assisted concern (ADR 0014).
-    """
+    """Result of checking an artifact, an inclusive line range and the exact stored snippet."""
 
     VERIFIED = "verified"
     ARTIFACT_MISSING = "artifact_missing"
@@ -44,12 +30,7 @@ class CitationIntegrityStatus(str, Enum):
 
 @dataclass(frozen=True)
 class CitationTarget:
-    """The minimal, immutable evidence address a verifier checks.
-
-    Decoupled from the ORM so the deterministic check is trivially unit-testable
-    and the verifier boundary stays swappable (ADR 0009 / 0014). Line numbers are
-    1-based and inclusive, matching how EvidenceRefs cite Artifact lines.
-    """
+    """Immutable source address and snippet. Line numbers are one-based and inclusive."""
 
     artifact_id: str
     line_start: int
@@ -58,13 +39,7 @@ class CitationTarget:
 
 
 class CitationVerifier(Protocol):
-    """Swappable citation verifier boundary (ADR 0014, client brief).
-
-    The MVP ships only the deterministic integrity pass; a semantic
-    ClaimSupportVerifier is a separate, later implementation behind this same
-    boundary. ``artifact_bodies`` maps artifact id to canonical body text for the
-    evidence in scope — the verifier never reads the database itself.
-    """
+    """Check a citation against the canonical artifact bodies in scope."""
 
     @property
     def version(self) -> str: ...
@@ -75,14 +50,7 @@ class CitationVerifier(Protocol):
 
 
 class DeterministicCitationIntegrityVerifier:
-    """Checks Artifact existence, line-range existence, and exact snippet match.
-
-    Each check is deterministic and order-sensitive: an absent artifact short-
-    circuits before line math, and an out-of-range range short-circuits before
-    the snippet compare. The snippet is rebuilt from the cited lines exactly as
-    the timeline and RCA stages resolve it (``"\\n".join`` of the 1-based
-    inclusive range), so a verified citation is provably the source of truth.
-    """
+    """Check artifact existence, line bounds and exact snippet text, in that order."""
 
     version: Final[str] = CITATION_VERIFIER_VERSION
 
@@ -105,18 +73,12 @@ class DeterministicCitationIntegrityVerifier:
         return CitationIntegrityStatus.VERIFIED
 
 
-# --- Semantic claim-support verification (ADR 0014) -------------------------
-#
-# The second verification pass. Where citation integrity is a deterministic
-# address check, claim support is an LLM judgment about whether the cited
-# evidence actually backs a Major Claim. It is honest by construction: it judges
-# the stored citation snippets (already the source of truth) and is allowed to
-# say PARTIAL or UNSUPPORTED rather than overstate. Unsupported claims are
-# flagged, never deleted, and never fail the run (ADR 0015).
+# Semantic verification judges how well the cited snippets support a claim. Partial
+# and unsupported judgments are retained for review.
 
 
 class ClaimSupportStatus(str, Enum):
-    """How well the cited evidence supports a Major Claim (ADR 0014)."""
+    """How well the cited evidence supports a Major Claim."""
 
     SUPPORTED = "supported"
     PARTIAL = "partial"
@@ -125,12 +87,7 @@ class ClaimSupportStatus(str, Enum):
 
 @dataclass(frozen=True)
 class ClaimToVerify:
-    """A Major Claim and the exact cited snippets that should back it.
-
-    ORM-free so the verifier boundary stays swappable and unit-testable
-    (ADR 0009 / 0014); ``evidence`` holds the stored citation snippets, which are
-    the citation source of truth (ADR 0024), never model-invented text.
-    """
+    """A claim and the exact stored source snippets used to judge its support."""
 
     claim_text: str
     evidence: tuple[str, ...]
@@ -143,11 +100,7 @@ class ClaimSupportJudgment:
 
 
 class ClaimSupportVerifier(Protocol):
-    """Swappable semantic claim-support boundary (ADR 0014 / 0009, client brief).
-
-    The MVP implementation is LLM-backed; tests inject fakes/replays so support
-    classification is exercised without a live model.
-    """
+    """Judge how well the cited evidence supports a claim."""
 
     @property
     def version(self) -> str: ...
@@ -156,11 +109,7 @@ class ClaimSupportVerifier(Protocol):
 
 
 class ClaimSupportOutput(BaseModel):
-    """Strict structured output contract for the claim-support pass (ADR 0028).
-
-    Free-form prose is not pipeline truth; the model must return exactly this
-    JSON, which is validated before becoming claim state.
-    """
+    """Strict structured output contract for the claim-support pass."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -205,12 +154,8 @@ def build_claim_support_prompt(claim: ClaimToVerify) -> tuple[str, str]:
 
 
 class LLMClaimSupportVerifier:
-    """Default claim-support verifier: one configured LLM behind the interface.
-
-    Builds a strict prompt, calls the LLMClient (ADR 0011), and validates the
-    completion against ``ClaimSupportOutput`` (ADR 0028). Schema-invalid or
-    non-JSON output raises, which the flagging stage turns into a stage failure
-    with one retry (ADR 0029) rather than persisting an unverifiable verdict.
+    """Validate the model's support judgment before storing it. A malformed response
+    fails the stage.
     """
 
     version: Final[str] = CLAIM_SUPPORT_VERIFIER_VERSION

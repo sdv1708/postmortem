@@ -7,14 +7,7 @@ from datetime import datetime, timezone
 
 @dataclass(frozen=True)
 class ParsedTimestamp:
-    """A timestamp extracted from a line of evidence (ADR 0019).
-
-    ``normalized`` is UTC when a real datetime could be parsed, else None. The
-    ``original_text`` always preserves exactly what appeared in the evidence so
-    timeline claims stay auditable. ``inferred`` marks timestamps that are
-    relative/partial (e.g. "14:32" with no date, or "~5 min later"), which the
-    UI must label as uncertain rather than present as equally precise.
-    """
+    """A timestamp extracted from a line of evidence."""
 
     original_text: str
     normalized: datetime | None
@@ -38,10 +31,10 @@ _OFFSET_PATTERN = re.compile(
     r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})(?:\.\d+)?([+-]\d{2}:?\d{2})"
 )
 
-# Time-only, no date: real clock time but missing the day, so it is anchored
-# only relative to other evidence. Inferred/uncertain (ADR 0019). The full
-# match (incl. any surrounding brackets) is the original text so it can be
-# stripped verbatim from the cited line; group(1) is the bare clock time.
+# Time-only, no date: real clock time but missing the day, so it is anchored only
+# relative to other evidence. Inferred/uncertain. The full match (incl. any
+# surrounding brackets) is the original text so it can be stripped verbatim from the
+# cited line; group(1) is the bare clock time.
 _TIME_ONLY_PATTERN = re.compile(r"^\[?\d{2}:\d{2}(?::\d{2})?\]?(?=\s|$)")
 
 # Relative/vague human phrasing: explicitly uncertain.

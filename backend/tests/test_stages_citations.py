@@ -40,9 +40,7 @@ def _add(session, incident_id):
 
 
 def _hypotheses_json(artifact_id: str) -> str:
-    # Cites supporting + contradicting + remediation evidence; combined with the
-    # run-level impact claim below, the verification stage exercises all four
-    # EvidenceRef owner types (timeline, hypothesis, impact claim, action item).
+    # This fixture covers timeline, hypothesis, impact and action-item citations.
     return json.dumps(
         {
             "hypotheses": [
@@ -95,7 +93,7 @@ def _verify_event(session, run_id):
 
 
 class _FakeVerifier:
-    """A swappable stand-in proving the verifier boundary is real (ADR 0009)."""
+    """Return a fixed integrity result for every citation."""
 
     version = "fake-verifier-9"
 
@@ -125,7 +123,6 @@ def test_pipeline_stamps_every_citation_verified(fresh_session):
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # Both verifier passes (integrity + claim support) are stamped (ADR 0025).
     assert run.verifier_version == f"{CITATION_VERIFIER_VERSION}+{claim_support.version}"
 
     refs = _all_refs(fresh_session, run.id)
@@ -166,8 +163,7 @@ def test_reverification_flags_a_tampered_snippet_without_failing_the_run(fresh_s
 
     fresh_session.refresh(target)
     assert target.verifier_status == "snippet_mismatch"
-    # The broken citation is flagged, not deleted and not a run failure
-    # (ADR 0015 / CONTEXT "flagged, not deleted"). The warning is deduped.
+    # A failed integrity check flags the citation and preserves it for review.
     assert outcome == {"warning_codes": ["citation_integrity_failure"]}
     # Untampered citations re-verify cleanly.
     intact = [r for r in _all_refs(fresh_session, run.id) if r.id != target.id]

@@ -50,22 +50,17 @@ from .scenarios import ScenarioSeedService
 
 logger = logging.getLogger("postmortem.evaluation")
 
-# The two Evaluation Run configurations compared under matched scenario, model,
-# prompt family, and retrieval constraints (PRD #38, ADR 0044). The multi-pass run
-# is the product configuration; the Builder-Only Baseline skips the Falsification
-# Round so the value of multi-pass causal analysis is measured rather than assumed.
+# The baseline skips falsification while using the same scenario, model, prompts, and
+# retrieval settings.
 ANALYSIS_MODE_MULTI_PASS: str = "multi_pass"
 ANALYSIS_MODE_BUILDER_ONLY: str = "builder_only"
 ANALYSIS_MODES: tuple[str, ...] = (ANALYSIS_MODE_MULTI_PASS, ANALYSIS_MODE_BUILDER_ONLY)
 
-# Evaluation kinds (EvaluationRun.evaluation_kind): a bundled demo scenario graded
-# against ground truth, or a real product incident's Analysis Run graded only on
-# the ground-truth-free deterministic floor (no judge, no expectation checks).
+# Scenario evaluations have reference answers. Incident evaluations use the run's own
+# evidence.
 EVALUATION_KIND_SCENARIO: str = "scenario"
 EVALUATION_KIND_INCIDENT: str = "incident"
 
-# The analysis_mode recorded for a real-incident evaluation: it is not one of the
-# scenario A/B configurations, so it stands on its own.
 ANALYSIS_MODE_INCIDENT: str = "incident"
 
 
@@ -80,7 +75,6 @@ class EvaluationResult:
     scenario_id: str
     scenario_title: str
     analysis_run_status: str
-    # "multi_pass" or "builder_only" (PRD #38): which configuration produced this.
     analysis_mode: str
     metadata: dict
     checks: tuple[CheckResult, ...]
@@ -88,9 +82,7 @@ class EvaluationResult:
     citation_total: int
     citation_verified: int
     judge: JudgeResult | None
-    # Cost metrics recorded beside the quality results so improvement is never
-    # achieved through unbounded cost (PRD stories 87): persisted Model Call
-    # Records, summed model token usage, and total stage latency (ms).
+    # Compare quality alongside role invocations, recorded tokens, and elapsed stage time.
     model_calls: int
     total_tokens: int
     latency_ms: int
@@ -101,13 +93,8 @@ class EvaluationResult:
 
 
 class EvaluationRunner:
-    """Runs scenario fixtures through the deterministic floor + judge (ADR 0010).
-
-    Each scenario is materialized in an ephemeral in-memory database and run with
-    its bundled replay, so evaluation loads file-based scenarios independently of
-    any product-created Incident data. Only the ``EvaluationRun`` result is
-    persisted into the real session; the scratch incident/run never touch product
-    data. The judge is optional and never decides citation validity (ADR 0010).
+    """Replay fixtures in isolated databases and persist deterministic checks and
+    optional judge scores.
     """
 
     def __init__(
@@ -120,19 +107,11 @@ class EvaluationRunner:
         self._session = session
         self._judge = judge
         self._base_dir = base_dir
-        # The reference-free judge used only for real-incident evaluation (no
-        # ground truth). Optional: an offline environment configures none and the
-        # incident evaluation stands on its deterministic floor alone (ADR 0010).
         self._incident_judge = incident_judge
 
     def list_recorded(self, workspace_id: str | None = None) -> list[EvaluationRun]:
-        """Recorded Evaluation Runs, newest first.
-
-        When ``workspace_id`` is given (request path), scope to that visitor:
-        scenario benchmarks (``incident_id`` null) stay visible to everyone since
-        they grade bundled demos in ephemeral DBs and carry no user data, but
-        incident evaluations are limited to incidents in the caller's workspace.
-        Unscoped callers (tests) see everything.
+        """Return recent evaluations. Workspace-scoped callers see shared scenarios and
+        their own incident results.
         """
         stmt = select(EvaluationRun).order_by(EvaluationRun.created_at.desc())
         if workspace_id is not None:
@@ -144,11 +123,7 @@ class EvaluationRunner:
         return list(self._session.scalars(stmt))
 
     def run_all(self) -> list[EvaluationRun]:
-        """Record both configurations for every scenario (PRD #38).
-
-        Each scenario runs under the multi-pass *and* the Builder-Only Baseline
-        configuration so the dashboard can compare quality and cost side by side.
-        """
+        """Run both configurations for each bundled scenario and persist their results."""
         scenarios = list_scenarios(self._base_dir)
         log_event(logger, logging.INFO, "evaluation_run_all_started", scenario_count=len(scenarios))
         rows: list[EvaluationRun] = []
@@ -158,11 +133,7 @@ class EvaluationRunner:
         return rows
 
     def run_and_record(self, scenario_id: str) -> list[EvaluationRun]:
-        """Evaluate and record one scenario under both configurations (PRD #38).
-
-        Returns the multi-pass row first, then the Builder-Only Baseline row, both
-        run under matched scenario, model, prompt family, and retrieval constraints.
-        """
+        """Return the multi-pass result first, followed by the builder-only baseline."""
         log_event(logger, logging.INFO, "evaluation_record_started", scenario_id=scenario_id)
         return [self._record_mode(scenario_id, mode) for mode in ANALYSIS_MODES]
 
@@ -181,17 +152,9 @@ class EvaluationRunner:
         ).first()
 
     def evaluate_incident_run(self, incident_id: str, analysis_run_id: str) -> EvaluationRun:
-        """Evaluate a real product incident's Analysis Run on the deterministic floor.
-
-        Unlike scenario evaluation, this reads the *product* session directly — the
-        run already exists with persisted outputs — and grades only the
-        ground-truth-free checks (``run_floor_checks``). A real incident ships no
-        reference postmortem, so no judge runs and the expectation-driven checks are
-        not applicable; recording them as passes would be a misleading green (ADR
-        0010). The result is persisted as an ``evaluation_kind='incident'`` row.
-
-        Raises ``IncidentEvaluationError`` when the run does not exist under the
-        incident or has not finished successfully (no outputs to evaluate).
+        """Evaluate a successful incident run against its cited evidence.
+        Reference-based checks require fixtures. An optional judge grades the draft
+        separately.
         """
         run = self._session.scalar(
             select(AnalysisRun).where(
@@ -216,9 +179,8 @@ class EvaluationRunner:
             incident_id=incident_id,
             analysis_run_id=analysis_run_id,
         )
-        # A genuine refusal run carries no evidence-backed hypotheses; deriving the
-        # refusal expectation from the run's own sufficiency keeps the multiplicity
-        # and citation floor checks correct for both confident and refused runs.
+        # For an incident without a reference answer, use the draft's sufficiency verdict
+        # to choose the applicable checks.
         run_postmortem = self._session.scalar(
             select(Postmortem).where(Postmortem.run_id == run.id)
         )
@@ -239,16 +201,8 @@ class EvaluationRunner:
         model_calls, total_tokens, latency_ms = self._cost_metrics(self._session, run)
         passed = all(check.passed for check in checks)
 
-        # Reference-free judge (optional): grades the draft's groundedness,
-        # consistency, and honesty against the incident's own cited evidence — never
-        # against a ground-truth reference, which a real incident does not have. It
-        # never decides the deterministic floor (ADR 0010).
-        #
-        # Skip the judge when the floor already failed: the floor is the trust
-        # authority, so a floor-failed run is already rejected and an advisory score
-        # on it cannot change that outcome — spending a model call to grade it is
-        # waste. A correctly-refused run (insufficient evidence) still *passes* the
-        # floor, so it is judged like any other passing run.
+        # Skip model judging when the deterministic checks already rule out a trustworthy
+        # result.
         judge = None
         if passed and self._incident_judge is not None:
             judge = self._incident_judge.judge_incident(
@@ -259,8 +213,7 @@ class EvaluationRunner:
             evaluation_kind=EVALUATION_KIND_INCIDENT,
             incident_id=incident_id,
             analysis_run_id=analysis_run_id,
-            # Mirror the incident id/title into the scenario columns so the existing
-            # grouping and dashboard read paths work unchanged for incident rows.
+            # Reuse the dashboard's grouping keys for incident evaluations.
             scenario_id=incident_id,
             scenario_title=incident.title,
             status="succeeded",
@@ -307,12 +260,7 @@ class EvaluationRunner:
         )
         return row
 
-    # Cap the cited evidence fed to the reference-free judge so a large incident
-    # cannot blow up the prompt; the floor's groundedness signal does not need every
-    # snippet, only a representative sample. Bounded tighter than the original 40 to
-    # trim judge input tokens on large incidents — typical incidents cite far fewer
-    # than this, so the cap only bites on outliers (the floor, not the judge, remains
-    # the citation authority — ADR 0010).
+    # Bound the judge prompt when an incident has many citations.
     _MAX_JUDGE_EVIDENCE: Final[int] = 24
 
     def _build_incident_judge_input(
@@ -322,12 +270,7 @@ class EvaluationRunner:
         hypotheses: list[Hypothesis],
         incident_id: str,
     ) -> IncidentJudgeInput:
-        """Assemble the reference-free judge input from a real run's own outputs.
-
-        The grounding is the exact text of the lines the analysis cited — there is
-        no ground-truth reference — plus the run's own honesty signals (declared
-        evidence sufficiency and gaps).
-        """
+        """Build judge input from the incident's cited lines, draft, and hypotheses."""
         snippets = [
             ref.snippet
             for ref in self._run_evidence_refs(self._session, run)
@@ -410,11 +353,8 @@ class EvaluationRunner:
     def evaluate(
         self, scenario_id: str, *, analysis_mode: str = ANALYSIS_MODE_MULTI_PASS
     ) -> EvaluationResult:
-        """Materialize a scenario run in an ephemeral DB and compute its results.
-
-        ``analysis_mode`` selects the multi-pass product configuration or the
-        Builder-Only Baseline (PRD #38). Raises ``ScenarioNotFoundError`` /
-        ``ScenarioValidationError`` for a bad scenario id before anything is recorded.
+        """Run one scenario configuration in an isolated database and collect checks and
+        optional judge scores.
         """
         log_event(
             logger,
@@ -486,14 +426,8 @@ class EvaluationRunner:
 
     @staticmethod
     def _cost_metrics(session: Session, run: AnalysisRun) -> tuple[int, int, int]:
-        """Cost signals for one run: model calls, token usage, and latency (PRD #38).
-
-        ``model_calls`` is the count of persisted Model Call Records — one per
-        Reasoning Role invocation (builder, each falsifier challenge, each support
-        judgment, ranker) — so it falls naturally for the Builder-Only Baseline.
-        ``total_tokens`` sums each call's provider usage (zero on an offline replay,
-        which is honest — the plumbing populates with a real model). ``latency_ms``
-        sums the persisted Run Stage Event durations.
+        """Count role records, sum their reported tokens, and sum elapsed stage
+        durations. Offline replays report zero tokens.
         """
         records = list(
             session.scalars(select(ModelCallRecord).where(ModelCallRecord.run_id == run.id))
@@ -517,12 +451,8 @@ class EvaluationRunner:
         expected_hypothesis_count: int,
         insufficient_evidence_expected: bool,
     ) -> tuple[RunOutputSnapshot, Postmortem | None, list[Hypothesis]]:
-        """Reduce a run's persisted outputs to the ORM-free deterministic snapshot.
-
-        Shared by scenario evaluation (which supplies the scenario's expectations)
-        and real-incident evaluation (which has none). Also returns the run's
-        Postmortem and ordered Hypotheses so the caller can build a judge input
-        without re-querying when a ground-truth reference is available.
+        """Collect persisted analysis outputs for deterministic evaluation with or
+        without fixture expectations.
         """
         postmortem = session.scalar(select(Postmortem).where(Postmortem.run_id == run.id))
         timeline = list(
@@ -545,14 +475,13 @@ class EvaluationRunner:
             HypothesisView(
                 rank=h.rank,
                 support_status=h.support_status,
-                # Impact Claims are run-level now (ADR 0033), so a hypothesis's
-                # citation count is its own supporting/contradicting evidence plus
-                # its remediation items.
+                # Count impact citations separately because impact belongs to the whole
+                # run.
                 citation_count=len(h.evidence_refs)
                 + sum(len(item.evidence_refs) for item in h.action_items),
                 advisory_rank=h.advisory_rank,
-                # Falsification coverage signal (PRD #38): a Builder-Only Baseline
-                # hypothesis carries no challenge, which fails challenge coverage.
+                # The builder-only baseline has no challenges, which the coverage check
+                # must see.
                 has_challenge=h.challenge is not None,
                 origin=h.origin or "initial",
                 title=h.title,
@@ -566,10 +495,8 @@ class EvaluationRunner:
         ):
             warning_codes.extend(event.warning_codes or [])
 
-        # Every Counterclaim citation the run's challenges raised (source + lines),
-        # so the counterevidence-coverage check can match declared known
-        # counterevidence by line overlap (PRD #38). A Builder-Only Baseline has no
-        # challenges, so this is empty and it cannot surface known counterevidence.
+        # Keep counterclaim line ranges for matching against the scenario's known
+        # counterevidence.
         counterclaim_citations = tuple(
             CitationRange(
                 source_name=ref.source_name,
@@ -636,8 +563,6 @@ class EvaluationRunner:
                 for h in hypotheses
             ),
             ground_truth_postmortem=scenario.ground_truth_postmortem,
-            # Reference signals for the falsification_quality / explanatory_coverage
-            # judge dimensions (PRD #38); empty when the scenario declares no block.
             known_counterevidence=tuple(
                 item.description for item in expectations.known_counterevidence
             )
@@ -699,11 +624,7 @@ def _usage_tokens(usage: dict | None) -> int:
 def _causal_expectations_view(
     expectations: CausalEvaluationExpectations | None,
 ) -> CausalExpectationsView | None:
-    """Distill a scenario's Causal Evaluation Expectations into the ORM-free view.
-
-    Keeps the deterministic checks free of the scenario-loading types (PRD #38),
-    mirroring how the run outputs are reduced to ``RunOutputSnapshot``.
-    """
+    """Translate fixture expectations into the deterministic evaluator's input."""
     if expectations is None:
         return None
     return CausalExpectationsView(
@@ -728,7 +649,7 @@ def _causal_expectations_view(
 
 
 def evaluation_run_read(row: EvaluationRun) -> dict:
-    """Shape an EvaluationRun for the EvaluationRunRead schema (ADR 0025)."""
+    """Serialize one evaluation result for the dashboard."""
     return {
         "id": row.id,
         "evaluation_kind": row.evaluation_kind,

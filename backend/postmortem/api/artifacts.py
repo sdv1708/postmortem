@@ -18,8 +18,7 @@ from .deps import get_db, require_owned_incident
 router = APIRouter(
     prefix="/api/incidents/{incident_id}/artifacts",
     tags=["artifacts"],
-    # require_user gates auth; require_owned_incident enforces per-visitor tenancy so
-    # every artifact route only touches an incident in the caller's workspace.
+    # All artifact routes inherit the incident ownership check.
     dependencies=[Depends(require_user), Depends(require_owned_incident)],
 )
 

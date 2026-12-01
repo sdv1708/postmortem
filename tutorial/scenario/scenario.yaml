@@ -1,10 +1,4 @@
-# Tutorial scenario — a deliberately LAYERED incident used to tune reasoning depth.
-#
-# The obvious explanations (a deploy, a traffic surge, an Elasticsearch fault) are
-# all present as red herrings. A shallow run picks one and stops. A deep run must
-# separate the failure MECHANISM from its TRIGGER and its AMPLIFYING CONDITIONS,
-# reject the red herrings with specific counter-evidence, and name the evidence it
-# still lacks. See ../EXPECTED_REASONING.md for the depth bar this encodes.
+# See ../EXPECTED_REASONING.md for the reference analysis.
 id: search-pool-cascade
 title: Search 503s during a flash sale from connection-pool exhaustion
 severity: sev2
@@ -58,10 +52,7 @@ evidence:
     source_name: oncall-slack.md
     path: evidence/oncall-slack.md
 
-# Machine-checkable "expected reasoning": the causal roles a sound run must land,
-# the alternatives it must consider and rank DOWN, the evidence it must admit it
-# lacks, and the confident-but-shallow claims it must NOT make. Deterministic
-# causal checks read these (never a judge, ADR 0010/0044).
+# The evaluator checks roles, rejected alternatives, and evidence gaps.
 causal_evaluation:
   expected_factors:
     - family: pool-exhaustion

@@ -22,8 +22,7 @@ from .incidents import IncidentService
 
 logger = logging.getLogger("postmortem.remediation")
 
-# The four Remediation Proposal review states (ADR 0041). 'proposed' is the
-# generated default; the rest are human dispositions.
+# Generated proposals start in the proposed state until a reviewer decides.
 _REMEDIATION_STATUSES: frozenset[str] = frozenset(
     {"proposed", "accepted", "rejected", "deferred"}
 )
@@ -34,7 +33,7 @@ class RemediationProposalNotFoundError(LookupError):
 
 
 class RemediationValidationError(ValueError):
-    """Raised when a remediation decision violates the proposal contract (ADR 0041)."""
+    """Raised when a decision violates the proposal's review rules."""
 
 
 class RemediationLinkNotFoundError(LookupError):
@@ -42,15 +41,8 @@ class RemediationLinkNotFoundError(LookupError):
 
 
 class RemediationService:
-    """Owns the human Remediation Proposal review path (ADR 0041).
-
-    Generated remediation is a candidate, not committed work: a reviewer accepts,
-    rejects, or defers each proposal after the Analysis Run completes. The decision
-    never edits the generated text (ADR 0016). An accepted proposal must link to a
-    Causal Factor or documented Evidence Gap from the reviewed incident (PRD #26
-    story 53). This review is entirely separate from the bounded Falsification
-    Round, which never touches remediation (CONTEXT "Causal Falsification vs
-    Remediation Review").
+    """Review generated actions and link accepted proposals to a factor or evidence gap
+    in this incident.
     """
 
     def __init__(self, session: Session) -> None:
@@ -83,13 +75,7 @@ class RemediationService:
         payload: RemediationDecisionCreate,
         principal: Principal,
     ) -> ActionItem:
-        """Record an accept/reject/defer decision on a Remediation Proposal (ADR 0041).
-
-        Validates the proposal belongs to this run (cross-run/incident proposals are
-        rejected as not-found), the decision is a known state, and — when accepting —
-        that exactly one valid link to a Causal Factor or Evidence Gap from this
-        incident is supplied. The generated ``description`` is never modified.
-        """
+        """Record the review decision and validate any link required for acceptance."""
         self._get_run(incident_id, run_id)
 
         proposal = self._session.get(ActionItem, action_item_id)
@@ -109,8 +95,7 @@ class RemediationService:
                 raise RemediationValidationError(
                     f"a '{decision}' remediation proposal cannot carry a link"
                 )
-            # Clear any link from a prior acceptance so a re-decision stays consistent
-            # with the accepted-link contract (ADR 0041).
+            # Clear a previous acceptance link if the reviewer changes the decision.
             proposal.causal_factor_id = None
             proposal.evidence_gap_challenge_id = None
             proposal.evidence_gap_index = None
@@ -141,7 +126,7 @@ class RemediationService:
         proposal: ActionItem,
         payload: RemediationDecisionCreate,
     ) -> None:
-        """Validate and set the link target of an accepted proposal (ADR 0041)."""
+        """Validate and attach the causal factor or evidence gap for an accepted action."""
         link = payload.link
         if link is None:
             raise RemediationValidationError(
@@ -155,8 +140,7 @@ class RemediationService:
                     "a causal_factor link requires a causal_factor_id"
                 )
             factor = self._session.get(CausalFactor, link.causal_factor_id)
-            # Cross-incident links are rejected: the factor's conclusion must belong
-            # to a run in the reviewed incident (PRD story 53).
+            # Reject a factor from a different incident, even if its ID exists.
             if factor is None or factor.conclusion.run.incident_id != incident_id:
                 raise RemediationLinkNotFoundError(link.causal_factor_id or "")
             proposal.causal_factor_id = factor.id
@@ -186,5 +170,5 @@ class RemediationService:
 
 
 def remediation_proposal_read(item: ActionItem) -> dict:
-    """Shape an ActionItem as a Remediation Proposal for ActionItemRead (ADR 0041)."""
+    """Serialize the generated action and its review decision."""
     return _action_item_read(item)

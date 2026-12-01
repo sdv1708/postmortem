@@ -64,8 +64,6 @@ def test_timeline_events_built_from_timestamped_lines_with_citations(fresh_sessi
     assert _utc(events[1].normalized_ts) == datetime(2026, 5, 9, 14, 32, 2, tzinfo=timezone.utc)
     assert events[0].uncertain is False
 
-    # Each event cites the exact artifact line, and the snippet matches the
-    # stored line (citation source of truth, ADR 0024).
     ref = events[0].evidence_refs[0]
     assert ref.artifact_id == artifact.id
     assert ref.source_name == "api.log"
@@ -160,8 +158,7 @@ def test_normalized_events_sort_before_inferred_ones(fresh_session):
 
 
 def test_timeline_extraction_is_idempotent_across_retry(fresh_session):
-    # Regression: a timeline stage that fails after writing events, then
-    # succeeds on its one retry (ADR 0029), must not duplicate events.
+    # A retry after a partial write must replace the first attempt's timeline events.
     from postmortem.services import StagedRunExecutor
     from postmortem.services.stages import PipelineStageRunner
 

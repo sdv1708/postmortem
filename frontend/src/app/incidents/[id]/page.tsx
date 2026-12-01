@@ -327,9 +327,7 @@ export default function IncidentOverviewPage() {
   );
 }
 
-// The incident lifecycle a reviewer manages by hand (ADR-independent of the
-// analysis pipeline). An incident no longer auto-sticks on "open": finalizing a
-// conclusion or making any progress, the reviewer advances it here.
+// Reviewers advance incident status independently of analysis runs.
 const INCIDENT_STATUS_OPTIONS: IncidentStatus[] = [
   "open",
   "investigating",
@@ -494,12 +492,12 @@ function EvidenceManager({
 
   async function handleFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
-    // Reset the input so re-picking the same file(s) fires onChange again.
+    // Clearing the input lets the user select the same file again.
     event.target.value = "";
     if (files.length === 0) {
       return;
     }
-    // One file drops into the form so its type/name can be tweaked before adding.
+    // Let the reviewer edit a single file before adding it.
     if (files.length === 1) {
       const file = files[0];
       const text = await file.text();
@@ -508,8 +506,7 @@ function EvidenceManager({
       setSourceType(inferSourceType(file.name));
       return;
     }
-    // Several files upload straight away, one artifact each — source type inferred
-    // from the filename — so a whole evidence bundle lands in one action.
+    // For a batch, infer each file’s type from its name.
     setBulkBusy(true);
     setBulkStatus({ done: 0, total: files.length, failed: [] });
     const failed: string[] = [];
@@ -886,8 +883,6 @@ function AnalysisRuns({
   const queryClient = useQueryClient();
   const runsKey = ["analysis-runs", incidentId];
 
-  // Poll the run list while any run is still in flight (ADR 0001 / 0005). Once
-  // every run is terminal, polling stops until the next mutation.
   const runsQuery = useQuery<AnalysisRun[]>({
     queryKey: runsKey,
     queryFn: () => api.listAnalysisRuns(incidentId),
@@ -902,9 +897,7 @@ function AnalysisRuns({
   const startMutation = useMutation({
     mutationFn: () => api.startAnalysisRun(incidentId),
     onSuccess: async () => {
-      // Refetch the authoritative list (which includes the new run) and let the
-      // parent reflect the now-locked evidence. No optimistic insert: the
-      // refetched server state is the single source of truth.
+      // Refetch after starting a run so the evidence lock is visible too.
       await queryClient.invalidateQueries({ queryKey: runsKey });
       await onRunStarted();
     },
@@ -988,8 +981,7 @@ function RunStatusCard({
   onFocusEvidence: (ref: EvidenceRef) => void;
 }) {
   const eventsByStage = new Map<RunStage, RunStageEvent>();
-  // Keep the highest-sequence event per stage so a retried stage shows its
-  // final attempt regardless of the array's delivery order.
+  // Sequence numbers identify the latest attempt even if events arrive out of order.
   for (const event of run.stage_events) {
     const current = eventsByStage.get(event.stage);
     if (!current || event.sequence > current.sequence) {
@@ -998,7 +990,6 @@ function RunStatusCard({
   }
   const isPolling = !isTerminalRunStatus(run.status);
 
-  // Drive Expand-all / Collapse-all across every collapsible review section below.
   const [toggleCommand, setToggleCommand] = useState<ToggleCommand>(null);
   const toggleNonce = useRef(0);
   const setAllSections = (open: boolean) => {
@@ -1020,8 +1011,6 @@ function RunStatusCard({
             </Tip>
           </span>
           {run.experiment_metadata.reasoning_budget && (
-            // The recorded Reasoning Budget the Causal Analysis Stage ran under
-            // (ADR 0043): a visible, comparable bound even on a successful run.
             <Tip text="A safety cap on how much work the causal-analysis step may do — at most this many model calls per role, so a run's cost stays predictable.">
               <span className="badge cursor-help bg-slate-100 text-slate-600 ring-slate-200">
                 budget ≤{run.experiment_metadata.reasoning_budget.max_calls_per_role} calls/role
@@ -1042,9 +1031,6 @@ function RunStatusCard({
       {run.error && (
         <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-2.5 text-xs text-rose-700">
           {run.failure_code && (
-            // A controlled Causal Analysis Stage failure (ADR 0043): show the
-            // machine-readable code and the failed substep so the failure is
-            // explainable without exposing Sensitive Evidence (PRD #26 story 68).
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <span className="badge bg-rose-100 text-rose-800 ring-rose-300">
                 {failureCodeLabel(run.failure_code)}
@@ -1296,17 +1282,7 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
   );
 }
 
-// Restricted reasoning/retrieval provenance for one run (ADR 0038). Collapsed by
-// default and lazily loaded so it never changes the normal Review Surface
-// workflow; opening it shows how the causal analysis reasoned and what evidence
-// each role saw — component versions, token usage, hashes, and ordered retrieved
-// chunk references including retrieved-but-uncited ones — without exposing any
-// prompt, raw response, or artifact text (PRD #26 user stories 69-73, 88-89).
-// Deterministic floor evaluation of this incident's analysis run (ADR 0010). A
-// real incident has no ground-truth reference, so this grades the ground-truth-free
-// checks and, when a model is configured, a reference-free judge scored against the
-// incident's own evidence — never a gold answer. The panel says so explicitly so a
-// green result is never mistaken for full, correctness-graded evaluation.
+// Real incident evaluations have no reference answer. The judge uses the incident evidence.
 function RunEvaluationPanel({ incidentId, runId }: { incidentId: string; runId: string }) {
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
@@ -1750,8 +1726,6 @@ function RunHypotheses({
       setReviewError(null);
     },
     onSuccess: (updated) => {
-      // The accept/reject decision never rewrites claims (ADR 0016); patch only
-      // the reviewed hypothesis's status into the cached list.
       queryClient.setQueryData<Hypothesis[]>(hypothesesKey, (current) =>
         current?.map((h) => (h.id === updated.id ? updated : h)),
       );
@@ -1814,9 +1788,7 @@ function RunHypotheses({
     );
   }
 
-  // Separate the authoritative narrative (supported + partially-supported) from
-  // unsupported claims, which stay visible as auditable Review Findings rather
-  // than being presented as fact (ADR 0014 / 0015).
+  // Keep unsupported hypotheses visible among the review findings.
   const authoritative = hypotheses.filter((h) => h.support_status !== "unsupported");
   const findings = hypotheses.filter((h) => h.support_status === "unsupported");
 
@@ -2087,12 +2059,6 @@ function HypothesisCard({
   );
 }
 
-// The human Root Cause Conclusion (ADR 0039). The system never declares a root
-// cause — it ranks hypotheses; only a human finalizes a conclusion (PRD #26
-// stories 30, 90). This panel renders the finalized conclusion when one exists,
-// distinct from the advisory ranking above, or a finalization form over the
-// accepted, evidence-backed hypotheses otherwise. Acceptance and finalization are
-// deliberately separate actions.
 const CAUSAL_ROLE_OPTIONS: Array<{ value: CausalRole | "none"; label: string }> = [
   { value: "none", label: "Not a cause" },
   { value: "failure_mechanism", label: "Failure mechanism" },
@@ -2101,8 +2067,6 @@ const CAUSAL_ROLE_OPTIONS: Array<{ value: CausalRole | "none"; label: string }> 
 ];
 
 function hypothesisIsFinalizable(hypothesis: Hypothesis): boolean {
-  // The trust floor mirrors the backend: an accepted hypothesis with supported or
-  // partial claim support and at least one verified supporting citation.
   return (
     hypothesis.review_status === "accepted" &&
     (hypothesis.support_status === "supported" ||
@@ -2123,7 +2087,7 @@ function RunConclusion({
   const queryClient = useQueryClient();
   const conclusionQuery = useQuery<RootCauseConclusion | null>({
     queryKey: ["run-conclusion", incidentId, runId],
-    // A 404 means "not finalized yet", not an error — surface the form instead.
+    // A 404 means this run is awaiting its first conclusion.
     queryFn: async () => {
       try {
         return await api.getRunConclusion(incidentId, runId);
@@ -2136,9 +2100,6 @@ function RunConclusion({
     queryKey: ["run-hypotheses", incidentId, runId],
     queryFn: () => api.listRunHypotheses(incidentId, runId),
   });
-  // Disputed conclusions elsewhere in the incident can be superseded from this run
-  // (the new-Evidence path, ADR 0045). Only relevant while this run has no conclusion
-  // of its own; the finalize form offers them as supersede targets.
   const disputedQuery = useQuery<RootCauseConclusion[]>({
     queryKey: ["incident-disputed-conclusions", incidentId],
     queryFn: () => api.listIncidentDisputedConclusions(incidentId),
@@ -2181,13 +2142,11 @@ function RunConclusion({
       incidentId={incidentId}
       runId={runId}
       hypotheses={hypothesesQuery.data ?? []}
-      // Cross-run supersede targets: other runs' disputed conclusions (ADR 0045).
       supersedeCandidates={(disputedQuery.data ?? []).filter((c) => c.run_id !== runId)}
       onFinalized={() => {
         void queryClient.invalidateQueries({ queryKey: ["run-conclusion", incidentId, runId] });
         void queryClient.invalidateQueries({ queryKey: ["run-postmortem", incidentId, runId] });
-        // A cross-run supersede resolves another run's dispute, so refresh both the
-        // incident candidate list and the predecessor run's conclusion/postmortem.
+        // A cross-run decision also changes the predecessor’s review status.
         void queryClient.invalidateQueries({
           queryKey: ["incident-disputed-conclusions", incidentId],
         });
@@ -2198,11 +2157,6 @@ function RunConclusion({
   );
 }
 
-// Review of generated Remediation Proposals (ADR 0041). Generated remediation is a
-// candidate, not committed work (CONTEXT "Remediation Proposal vs Committed
-// Action"): a reviewer accepts, rejects, or defers each proposal after the run, and
-// an accepted one must link to a finalized Causal Factor or a documented Evidence
-// Gap (PRD #26 stories 51-53). This review is separate from the falsification round.
 type RemediationLinkOption = {
   value: string;
   label: string;
@@ -2225,8 +2179,7 @@ function RunRemediation({
     queryKey: remediationKey,
     queryFn: () => api.listRunRemediation(incidentId, runId),
   });
-  // The finalized conclusion (if any) supplies Causal Factor link targets; a 404
-  // means none is finalized yet, which is fine — Evidence Gaps may still be linked.
+  // A run without a conclusion can still link remediation to an evidence gap.
   const conclusionQuery = useQuery<RootCauseConclusion | null>({
     queryKey: ["run-conclusion", incidentId, runId],
     queryFn: async () => {
@@ -2237,8 +2190,6 @@ function RunRemediation({
       }
     },
   });
-  // Hypotheses carry the falsifier's Evidence Gaps (via their challenge), the other
-  // accepted-link target.
   const hypothesesQuery = useQuery<Hypothesis[]>({
     queryKey: ["run-hypotheses", incidentId, runId],
     queryFn: () => api.listRunHypotheses(incidentId, runId),
@@ -2257,7 +2208,6 @@ function RunRemediation({
       queryClient.setQueryData<ActionItem[]>(remediationKey, (current) =>
         current?.map((p) => (p.id === updated.id ? updated : p)),
       );
-      // Keep the inline badges under each hypothesis and the export in sync.
       void queryClient.invalidateQueries({ queryKey: ["run-hypotheses", incidentId, runId] });
       void queryClient.invalidateQueries({ queryKey: ["run-postmortem", incidentId, runId] });
     },
@@ -2482,9 +2432,7 @@ function ConclusionPanel({
   onDisputed: () => void;
 }) {
   const who = conclusion.finalized_by_display || conclusion.finalized_by;
-  // This conclusion has been replaced by a Superseding Conclusion (ADR 0045):
-  // authority moved to the successor, so it is no longer authoritative even though
-  // its own discrepancy is now resolved. Distinct from "disputed" (still open).
+  // A resolved dispute can still belong to a superseded conclusion.
   const superseded = conclusion.superseded_by !== null;
   const disputed = conclusion.disputed && !superseded;
   const headingTone = superseded
@@ -2566,9 +2514,7 @@ function ConclusionPanel({
               A reviewer resolved the dispute by finalizing a Superseding Conclusion.
               This conclusion is preserved for audit but is no longer authoritative.{" "}
               {conclusion.superseded_by.disputed ? (
-                // The successor is itself disputed (or further superseded): authority
-                // is the undisputed tail, so there is currently no authoritative
-                // conclusion (ADR 0045).
+                // Only an undisputed successor at the end of the chain is authoritative.
                 <>
                   The replacement conclusion is itself disputed, so the incident has no
                   authoritative conclusion and is under unresolved review.
@@ -2635,9 +2581,6 @@ function ConclusionPanel({
           </div>
         )}
 
-        {/* The complete superseding chain for audit (ADR 0045, PRD #26 story 48):
-            the predecessors this conclusion replaced, and the successor that replaced
-            it (when this run's conclusion was the one superseded). */}
         {(conclusion.history.length > 0 || conclusion.superseded_by) && (
           <SupersedingChain
             history={conclusion.history}
@@ -2645,9 +2588,6 @@ function ConclusionPanel({
           />
         )}
 
-        {/* A disputed conclusion can be disputed further (append-only) or resolved by
-            superseding it. A superseded conclusion is already resolved — neither form
-            applies; review continues on the authoritative successor. */}
         {!superseded && (
           <DiscrepancyForm
             incidentId={incidentId}
@@ -2666,8 +2606,7 @@ function ConclusionPanel({
           onFinalized={onDisputed}
           supersede={{
             conclusionId: conclusion.id,
-            // Resolve the most recent open discrepancy; any of the predecessor's own
-            // discrepancies is a valid link, and the latest reflects the live concern.
+            // Default to the most recent unresolved discrepancy.
             discrepancyId:
               conclusion.discrepancies[conclusion.discrepancies.length - 1].id,
           }}
@@ -2677,8 +2616,6 @@ function ConclusionPanel({
   );
 }
 
-// The superseding chain for audit (ADR 0045): predecessors this conclusion replaced,
-// oldest first, and the authoritative successor when this conclusion was superseded.
 function SupersedingChain({
   history,
   supersededBy,
@@ -2722,10 +2659,6 @@ function SupersedingChain({
   );
 }
 
-// Flag an immutable conclusion as disputed (ADR 0040). Raising a discrepancy never
-// edits the conclusion — it appends an audit-preserved flag that returns review to
-// unresolved (PRD #26 stories 44-46). Always available because discrepancies are
-// append-only; a reviewer may record more than one concern.
 function DiscrepancyForm({
   incidentId,
   runId,
@@ -2820,8 +2753,6 @@ function CausalFactorGroup({
               )}
             </div>
             <p className="mt-1 text-sm leading-relaxed text-slate-700">{factor.summary}</p>
-            {/* Partial-Support Acknowledgment kept visible so the uncertainty is never
-                hidden (ADR 0042, PRD #26 stories 38-39). */}
             {factor.partial_support_acknowledgment && (
               <div className="mt-2 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
                 <p className="text-xs font-medium text-amber-800">Partial support</p>
@@ -2830,9 +2761,6 @@ function CausalFactorGroup({
                 </p>
               </div>
             )}
-            {/* Preserve the actual critical challenge (challenged claim, counterclaims,
-                evidence gaps, falsification tests) so the override can be audited
-                against the concern it addresses (ADR 0042, PRD #26 story 41). */}
             {factor.challenge?.severity === "critical" && (
               <div className="mt-2">
                 <ChallengePanel
@@ -2841,8 +2769,6 @@ function CausalFactorGroup({
                 />
               </div>
             )}
-            {/* Critical-Challenge Override, shown with non-definitive wording — the
-                unresolved challenge is acknowledged, not erased (stories 40-41). */}
             {factor.critical_challenge_override && (
               <div className="mt-2 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 py-1.5">
                 <p className="text-xs font-medium text-rose-800">
@@ -2866,9 +2792,6 @@ function CausalFactorGroup({
   );
 }
 
-// Unevidenced reviewer beliefs, rendered separately from the evidence-backed
-// factors and always labeled as assumptions so they never read as established fact
-// (ADR 0042, PRD #26 story 38).
 function HumanAssumptionList({ assumptions }: { assumptions: HumanAssumption[] }) {
   return (
     <div className="space-y-2">
@@ -2904,11 +2827,8 @@ function ConclusionForm({
   runId: string;
   hypotheses: Hypothesis[];
   onFinalized: () => void;
-  // When present, the form always finalizes a Superseding Conclusion resolving the
-  // named discrepancy on the predecessor (the same-run panel forces this) (ADR 0045).
+  // Same-run supersession fixes the predecessor and discrepancy.
   supersede?: { conclusionId: string; discrepancyId: string };
-  // Disputed conclusions elsewhere in the incident this run may supersede instead of
-  // finalizing an original — the new-Evidence path. Ignored when `supersede` is forced.
   supersedeCandidates?: RootCauseConclusion[];
 }) {
   const [roles, setRoles] = useState<Record<string, CausalRole | "none">>({});
@@ -2917,13 +2837,10 @@ function ConclusionForm({
   const [summary, setSummary] = useState("");
   const [assumptionsText, setAssumptionsText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // Cross-run supersede target chosen by the reviewer (empty = finalize an original).
   const [selectedPredecessorId, setSelectedPredecessorId] = useState("");
 
   const candidates = supersede === undefined ? (supersedeCandidates ?? []) : [];
   const selectedCandidate = candidates.find((c) => c.id === selectedPredecessorId) ?? null;
-  // The effective supersede target: forced (same-run panel) or the chosen cross-run
-  // predecessor, resolving the latest open discrepancy on it.
   const effectiveSupersede =
     supersede ??
     (selectedCandidate
@@ -2937,10 +2854,7 @@ function ConclusionForm({
   const eligible = hypotheses.filter(hypothesisIsFinalizable);
   const byId = new Map(eligible.map((h) => [h.id, h]));
 
-  // A partially supported factor needs a Partial-Support Acknowledgment; a
-  // critically challenged failure mechanism needs a Critical-Challenge Override
-  // (ADR 0042, PRD #26 stories 38-41). These mirror the backend trust floor so the
-  // reviewer cannot submit an unqualified conclusion.
+  // Mirror the API rules so the reviewer can qualify weak or critically challenged evidence.
   const needsAcknowledgment = (h: Hypothesis) => h.support_status === "partial";
   const needsOverride = (h: Hypothesis, role: CausalRole | "none") =>
     role === "failure_mechanism" && h.challenge?.severity === "critical";
@@ -2981,7 +2895,6 @@ function ConclusionForm({
     failureMechanismCount === 1 &&
     summary.trim().length > 0 &&
     qualificationsComplete &&
-    // A chosen supersede target must carry a discrepancy to resolve.
     (!isSupersede || (effectiveSupersede?.discrepancyId ?? "").length > 0);
 
   const finalizeMutation = useMutation({
@@ -3360,11 +3273,6 @@ function BulletGroup({ label, items, tip }: { label: string; items: string[]; ti
   );
 }
 
-// The post-challenge Advisory Hypothesis Ranking rationale (ADR 0037). Shows WHY
-// this hypothesis ranks where it does, across the five assessment dimensions, so
-// the product visibly shows its work and ranking is never mistaken for a Root
-// Cause Conclusion (PRD user stories 19, 88). Plausibility is ordinal and
-// explained, never a probability (PRD user story 18).
 const RANKING_DIMENSION_LABELS: Array<{ key: keyof RankingRationale; label: string }> = [
   { key: "support_strength", label: "Support strength" },
   { key: "counterevidence_severity", label: "Counterevidence severity" },
@@ -3416,11 +3324,6 @@ function RankingRationalePanel({
   );
 }
 
-// The bounded falsifier's challenge of one hypothesis (ADR 0034): severity, the
-// challenged claim, cited counterclaims (navigable to exact evidence), and the
-// procedural evidence gaps and falsification tests. This is how the Review
-// Surface shows the analysis's work — contradicting evidence and critical
-// challenges are visible without opening debug logs (PRD user stories 88-89).
 function ChallengePanel({
   challenge,
   onFocusEvidence,
@@ -3480,8 +3383,6 @@ function ChallengePanel({
   );
 }
 
-// Severity advises causal-role suitability (ADR 0034). A critical challenge, if
-// valid, blocks the hypothesis from being the failure mechanism.
 const CHALLENGE_SEVERITY_BADGE: Record<ChallengeSeverity, { label: string; cls: string }> = {
   critical: { label: "critical challenge", cls: "bg-rose-50 text-rose-700 ring-rose-200" },
   material: { label: "material challenge", cls: "bg-amber-50 text-amber-700 ring-amber-200" },
@@ -3529,8 +3430,6 @@ function ReviewStatusBadge({ status }: { status: HypothesisReviewStatus }) {
   );
 }
 
-// The decision state of a Remediation Proposal (ADR 0041): generated 'proposed'
-// until a human accepts, rejects, or defers it.
 const REMEDIATION_STATUS_BADGE: Record<RemediationStatus, { label: string; cls: string }> = {
   proposed: { label: "proposed", cls: "bg-slate-100 text-slate-600 ring-slate-200" },
   accepted: { label: "accepted", cls: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
@@ -3543,8 +3442,6 @@ function RemediationStatusBadge({ status }: { status: RemediationStatus }) {
   return <span className={`badge ${config.cls}`}>{config.label}</span>;
 }
 
-// Semantic claim-support verdict (ADR 0014). `unevaluated` shows nothing — the
-// claim has not reached the flagging stage yet.
 const CLAIM_SUPPORT_BADGE: Record<
   ClaimSupportStatus,
   { label: string; cls: string } | null
@@ -3581,7 +3478,6 @@ function SupportRationale({
   status: ClaimSupportStatus;
   rationale: string | null;
 }) {
-  // Caution context only matters when support is less than full (AC #3).
   if (!rationale || status === "supported" || status === "unevaluated") {
     return null;
   }
@@ -3684,8 +3580,6 @@ function RunImpact({
   runId: string;
   onFocusEvidence: (ref: EvidenceRef) => void;
 }) {
-  // Impact is a run-level incident fact shown once, independent of how many RCA
-  // hypotheses the run produced (ADR 0033 / PRD user stories 1-2).
   const impactQuery = useQuery<ImpactClaim[]>({
     queryKey: ["run-impact", incidentId, runId],
     queryFn: () => api.listRunImpactClaims(incidentId, runId),
@@ -3747,9 +3641,6 @@ function RunImpact({
   );
 }
 
-// Human-readable labels for the controlled Causal Analysis Stage failure codes
-// (ADR 0043). The raw code is still shown verbatim for an unmapped value so a new
-// backend code never renders blank.
 function failureCodeLabel(code: string): string {
   const map: Record<string, string> = {
     repair_exhausted: "Repair exhausted",
@@ -3759,10 +3650,6 @@ function failureCodeLabel(code: string): string {
   return map[code] ?? code;
 }
 
-// A run stage can flag warnings (ADR 0021). The raw codes (uncited_claim,
-// partial_claim_support, …) mean nothing to a first-time reader, so each gets a
-// plain-language label and a hover explanation; unknown codes fall back to the
-// de-underscored code with a generic note rather than showing a bare token.
 const STAGE_WARNING: Record<string, { label: string; tip: string }> = {
   uncited_claim: {
     label: "uncited claim",
@@ -3836,17 +3723,13 @@ function StageTiming({ event }: { event: RunStageEvent | undefined }) {
   if (event.status === "running") {
     return <>running…</>;
   }
-  // Both succeeded and failed terminal events carry a measured duration; show
-  // it whenever it was recorded so observability is not lost on failure.
   if (event.duration_ms !== null) {
     return <>{event.duration_ms} ms</>;
   }
   return <>{event.status}</>;
 }
 
-// Broadcast an Expand-all / Collapse-all command to every CollapsibleSection below a
-// provider. The nonce makes each click a fresh command even when the target state is
-// unchanged, so a section the user toggled by hand still snaps back on the next "all".
+// A new nonce reapplies expand-all after an individual section was toggled.
 type ToggleCommand = { open: boolean; nonce: number } | null;
 const SectionToggleContext = createContext<ToggleCommand>(null);
 
@@ -3869,10 +3752,6 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-// A disclosure that declutters the long Review Surface: each heavy block collapses
-// behind its own header so a reviewer can fold away what they're not reading. The
-// full count stays in the single-node `title` so it remains scannable while
-// collapsed. Subscribes to SectionToggleContext for Expand-all / Collapse-all.
 function CollapsibleSection({
   title,
   defaultOpen = true,

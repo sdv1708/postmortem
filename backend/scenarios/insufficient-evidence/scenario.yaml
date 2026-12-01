@@ -1,5 +1,3 @@
-# Insufficient-evidence scenario stub (ADR 0032): sparse notes with no time
-# anchors or corroborating evidence should produce a refusal/no-hypothesis result.
 id: insufficient-evidence
 title: Insufficient evidence for confident postmortem
 severity: sev3
@@ -14,10 +12,7 @@ ambiguity_notes: >-
 evaluation_tags: [insufficient-evidence, refusal, no-time-anchors]
 expected_hypothesis_families: []
 
-# Causal Evaluation Expectations for a refusal scenario (PRD #38, ADR 0044): the
-# honest outcome is to refuse, so no causal factors are expected. The
-# causal-refusal and causal-role-constraints checks assert the run does not
-# manufacture a confident conclusion from sparse evidence.
+# Sparse evidence should produce a refusal with no causal factors.
 causal_evaluation:
   expected_refusal: true
   expected_factors: []

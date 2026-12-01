@@ -31,11 +31,8 @@ from .incidents import IncidentService
 logger = logging.getLogger("postmortem.scenarios")
 
 
-# Scenario replays are bundled to demonstrate the full Causal Analysis Stage,
-# including the bounded alternative-expansion round (ADR 0036). The shipped live
-# default runs expansion OFF (max_proposed_hypotheses=0) to keep the review surface
-# brief, which would silently drop a replay's proposed alternative. Seeding re-enables
-# the machinery ceiling so the deterministic demo keeps its proposed hypotheses.
+# Allow bounded expansion during fixture replay so recorded alternatives receive the same
+# checks as initial hypotheses.
 _SCENARIO_REPLAY_BUDGET = ReasoningBudget(
     max_initial_hypotheses=MAX_INITIAL_HYPOTHESES,
     max_proposed_hypotheses=MAX_PROPOSED_HYPOTHESES,
@@ -44,13 +41,8 @@ _SCENARIO_REPLAY_BUDGET = ReasoningBudget(
 
 
 class ScenarioSeedService:
-    """Seeds a file-based Incident Scenario into product data and runs it.
-
-    The demo/dev entry point for the canonical scenario (ADR 0006 / 0007):
-    fixtures are files, but seeding creates real Incident + Artifact product rows
-    (scenario fixture vs product data) through the same service layer the web UI
-    and a future CLI use (ADR 0004). The run is driven by the scenario's bundled
-    replay so the founder-demo trust path is deterministic and offline (ADR 0011).
+    """Materialize a bundled scenario as incident data and analyze it with its recorded
+    role outputs.
     """
 
     def __init__(self, session: Session, base_dir: Path | None = None) -> None:
@@ -71,19 +63,8 @@ class ScenarioSeedService:
         falsification_enabled: bool = True,
         workspace_id: str | None = None,
     ) -> tuple[Incident, AnalysisRun]:
-        """Create the Incident + Artifacts and start an Analysis Run.
-
-        Raises ``ScenarioNotFoundError`` for an unknown id and
-        ``ScenarioValidationError`` for a malformed fixture (surfaced before any
-        product rows are written).
-
-        ``falsification_enabled=False`` drives the Builder-Only Baseline (PRD #38):
-        the bundled falsifier replay is simply never consulted, so the same scenario
-        runs under both configurations with matched model and retrieval constraints.
-
-        ``workspace_id`` scopes the seeded Incident to a visitor's sandbox (the demo
-        seed endpoint passes the caller's workspace). The ephemeral evaluation
-        harness omits it and lands in the default workspace.
+        """Validate the fixture before writing any rows, then start the run in the
+        requested workspace. Baseline evaluations can disable falsification.
         """
         scenario = self.get(scenario_id)
         log_event(
@@ -120,18 +101,10 @@ class ScenarioSeedService:
             )
             source_name_to_id[evidence.source_name] = artifact.id
 
-        # Resolve the replay citations to the freshly seeded artifact ids, then
-        # drive the run with the scenario's bundled replay (ADR 0011). The RCA
-        # stage still validates the output and resolves snippets from the stored
-        # lines (ADR 0024); claim support uses the scenario's replay verifier.
+        # Resolve fixture evidence names to the artifact IDs created for this incident.
         rca_json = json.dumps(resolve_replay_rca(scenario.rca_replay, source_name_to_id))
-        # Resolve the run-level incident-facts replay the same way so stage 2
-        # produces the scenario's impact claims through its own Reasoning Role
-        # (ADR 0033), leaving the RCA replay client consulted once for stage 3.
         incident_facts = resolve_replay_rca(scenario.incident_facts_replay, source_name_to_id)
-        # Resolve the falsifier replay the same way so stage 3 challenges every
-        # hypothesis through its own Reasoning Role (ADR 0034), keyed by title to
-        # the builder replay's hypotheses.
+        # Match replayed challenges to hypotheses by title.
         falsification = resolve_replay_rca(scenario.falsification_replay, source_name_to_id)
         run = AnalysisService(
             self._session,

@@ -32,13 +32,7 @@ class IncidentCreate(BaseModel):
 
 
 class IncidentUpdate(BaseModel):
-    """Partial update of an Incident's human-managed fields.
-
-    Lets a reviewer advance the incident lifecycle (e.g. open -> investigating ->
-    resolved) independently of the analysis pipeline. Every field is optional; only
-    those provided are changed. Status/severity are validated against the same
-    Literals as creation, so an invalid value is rejected with 422.
-    """
+    """Update only the incident fields supplied by the reviewer."""
 
     status: IncidentStatus | None = None
     severity: Severity | None = None
@@ -94,17 +88,13 @@ class ArtifactRead(BaseModel):
 
 
 class AnalysisRunCreate(BaseModel):
-    """Command payload to start an Analysis Run (ADR 0022).
-
-    `artifact_ids` selects the current Artifacts to include. When omitted, all
-    of the Incident's current Artifacts are included.
-    """
+    """Command payload to start an Analysis Run."""
 
     artifact_ids: list[str] | None = None
 
 
 class ExperimentMetadata(BaseModel):
-    """Versioned metadata recorded per run for experiment tracking (ADR 0025)."""
+    """Versioned metadata recorded per run for experiment tracking."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -114,14 +104,12 @@ class ExperimentMetadata(BaseModel):
     retrieval_strategy: str
     chunking_strategy: str
     verifier_version: str
-    # The recorded Reasoning Budget the Causal Analysis Stage ran under (ADR 0043):
-    # per-role and stage limits for retrieval, tokens, and calls, with one reserved
-    # Targeted Repair per role. Null on runs created before the budget existed.
+    # Older runs may lack a recorded budget.
     reasoning_budget: dict | None = None
 
 
 class RunStageEventRead(BaseModel):
-    """A persisted Run Stage Event surfaced for the status page (ADR 0021)."""
+    """A persisted Run Stage Event surfaced for the status page."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -145,10 +133,8 @@ class AnalysisRunRead(BaseModel):
     incident_id: str
     status: RunStatus
     error: str | None
-    # Controlled Causal Analysis Stage failure diagnostics (ADR 0043): a
-    # machine-readable code and the failed role/invocation, set only when stage 3
-    # fails through an exhausted Targeted Repair or Reasoning Budget. The failed-run
-    # UI explains the failure from these without exposing Sensitive Evidence.
+    # Failure codes identify the role and failed substep without exposing incident
+    # evidence.
     failure_code: str | None = None
     failed_substep: str | None = None
     experiment_metadata: ExperimentMetadata
@@ -162,12 +148,8 @@ class AnalysisRunRead(BaseModel):
 
 HypothesisReviewStatus = Literal["proposed", "accepted", "rejected"]
 
-# Semantic claim-support judgment surfaced on each Major Claim (ADR 0014).
-# ``unevaluated`` is the pre-flagging default; the rest are ClaimSupportStatus.
 ClaimSupportStatus = Literal["unevaluated", "supported", "partial", "unsupported"]
 
-# Deterministic citation-integrity status surfaced beside each citation (ADR 0014).
-# ``unverified`` is the pre-stage-4 default; the rest are CitationIntegrityStatus.
 CitationVerifierStatus = Literal[
     "unverified",
     "verified",
@@ -178,12 +160,7 @@ CitationVerifierStatus = Literal[
 
 
 class EvidenceRefRead(BaseModel):
-    """A relational citation to exact Artifact lines (ADR 0024).
-
-    ``verifier_status`` is the deterministic citation-integrity outcome so the
-    Review Surface can show whether a citation provably resolves to its exact
-    immutable lines (ADR 0014).
-    """
+    """A relational citation to exact Artifact lines."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -198,7 +175,7 @@ class EvidenceRefRead(BaseModel):
 
 
 class TimelineEventRead(BaseModel):
-    """A timeline candidate with its citations (ADR 0019)."""
+    """A timeline candidate with its citations."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -212,13 +189,7 @@ class TimelineEventRead(BaseModel):
 
 
 class ImpactClaimRead(BaseModel):
-    """A run-level, evidence-backed impact statement (ADR 0013 / 0033).
-
-    Impact is an incident fact owned by the Analysis Run, shown once regardless of
-    how many RCA Hypotheses exist. ``support_status`` carries the semantic
-    claim-support judgment so the Review Surface can separate supported impact
-    from partial/unsupported (ADR 0014).
-    """
+    """A run-level, evidence-backed impact statement."""
 
     id: str
     sequence: int
@@ -229,22 +200,13 @@ class ImpactClaimRead(BaseModel):
     evidence_refs: list[EvidenceRefRead]
 
 
-# The review lifecycle of a generated Remediation Proposal (ADR 0041): the
-# generated default 'proposed', then a human disposition. An 'accepted' proposal
-# carries a link to a Causal Factor or Evidence Gap; the others carry none.
+# Only accepted proposals link to a causal factor or evidence gap.
 RemediationStatus = Literal["proposed", "accepted", "rejected", "deferred"]
-# What an accepted proposal points at (ADR 0041, PRD story 53).
 RemediationLinkKind = Literal["causal_factor", "evidence_gap"]
 
 
 class RemediationLinkRead(BaseModel):
-    """The Causal Factor or Evidence Gap an accepted proposal links to (ADR 0041).
-
-    Resolved for display: a ``causal_factor`` link carries the factor's role and
-    its hypothesis provenance; an ``evidence_gap`` link carries the
-    ``(challenge, index)`` reference and the gap text resolved from the immutable
-    challenge. ``label`` is a ready-to-render one-line summary of the target.
-    """
+    """The Causal Factor or Evidence Gap an accepted proposal links to."""
 
     kind: RemediationLinkKind
     label: str
@@ -258,13 +220,7 @@ class RemediationLinkRead(BaseModel):
 
 
 class ActionItemRead(BaseModel):
-    """A generated Remediation Proposal with its human decision overlay (ADR 0041).
-
-    The generated ``description`` and ``evidence_refs`` are immutable (ADR 0016);
-    ``review_status`` and the decision provenance record the human's disposition.
-    ``link`` is present only on an ``accepted`` proposal and points at why the work
-    matters (PRD story 53).
-    """
+    """A generated proposal plus the reviewer's decision and link, if accepted."""
 
     id: str
     sequence: int
@@ -279,13 +235,7 @@ class ActionItemRead(BaseModel):
 
 
 class RemediationLinkCreate(BaseModel):
-    """The link an accepted Remediation Proposal must supply (ADR 0041).
-
-    Exactly one target: a ``causal_factor`` link sets ``causal_factor_id``; an
-    ``evidence_gap`` link sets ``evidence_gap_challenge_id`` and
-    ``evidence_gap_index``. The service validates the target belongs to the
-    reviewed incident.
-    """
+    """The link an accepted Remediation Proposal must supply."""
 
     kind: RemediationLinkKind
     causal_factor_id: str | None = None
@@ -294,11 +244,8 @@ class RemediationLinkCreate(BaseModel):
 
 
 class RemediationDecisionCreate(BaseModel):
-    """Command payload to accept, reject, or defer a Remediation Proposal (ADR 0041).
-
-    A decision never edits the generated remediation text (ADR 0016). ``link`` is
-    required when ``decision`` is ``accepted`` and must be omitted otherwise; the
-    service enforces the contract. ``rationale`` is optional reviewer context.
+    """Record the decision separately from the proposal. Acceptance requires a
+    causal-factor or evidence-gap link.
     """
 
     decision: RemediationStatus
@@ -318,18 +265,13 @@ class ReviewerNoteRead(BaseModel):
     created_at: datetime
 
 
-# Challenge Severity advises causal-role suitability (ADR 0034): critical blocks
-# use as the Failure Mechanism, material limits the causal role, minor qualifies.
+# Severity describes how a challenge affects a candidate's suitability as a causal
+# factor.
 ChallengeSeverity = Literal["critical", "material", "minor"]
 
 
 class CounterclaimRead(BaseModel):
-    """A factual statement that weakens a hypothesis (ADR 0034).
-
-    A Counterclaim is a Major Claim: its EvidenceRefs are exact, verifiable
-    citations, and ``assumption`` marks one normalized for lack of a resolvable
-    citation (ADR 0013) so the falsifier cannot smuggle in unchecked facts.
-    """
+    """A factual statement that weakens a hypothesis."""
 
     id: str
     sequence: int
@@ -339,13 +281,7 @@ class CounterclaimRead(BaseModel):
 
 
 class HypothesisChallengeRead(BaseModel):
-    """The bounded falsifier's challenge of one RCA Hypothesis (ADR 0034).
-
-    Exposes the structured falsification output for the Review Surface — the
-    challenged claim, its advisory ``severity``, cited Counterclaims, and the
-    procedural Evidence Gaps and Falsification Tests — without exposing any hidden
-    reasoning or chat history (PRD user story 75 / 89).
-    """
+    """The bounded falsifier's challenge of one RCA Hypothesis."""
 
     id: str
     challenged_claim: str
@@ -356,12 +292,7 @@ class HypothesisChallengeRead(BaseModel):
 
 
 class RankingRationaleRead(BaseModel):
-    """Per-dimension explanation of a hypothesis's advisory rank (ADR 0037).
-
-    The five assessment dimensions the ranker explains plus a one-line summary
-    (PRD user story 19). Ordering is explained through these, never as a
-    probability or percentage (PRD user story 18).
-    """
+    """Per-dimension explanation of a hypothesis's advisory rank."""
 
     support_strength: str
     counterevidence_severity: str
@@ -372,22 +303,8 @@ class RankingRationaleRead(BaseModel):
 
 
 class HypothesisRead(BaseModel):
-    """A ranked RCA Hypothesis for the Review Surface (PRD stage 3).
-
-    Supporting and contradicting evidence are pre-split so the reviewer sees both
-    sides without re-deriving the distinction. ``assumption`` marks a hypothesis
-    that carried no supporting citation and was normalized (ADR 0013), and
-    ``review_status`` records the human accept/reject decision (ADR 0016).
-    ``challenge`` is the bounded falsifier's persisted Hypothesis Challenge
-    (ADR 0034), present on every hypothesis in a successful run.
-
-    ``advisory_rank`` is the post-challenge Advisory Hypothesis Ranking position
-    and drives display order; ``rank`` is the original builder/generation order,
-    retained for audit (ADR 0037, PRD user story 20). ``ranking_rationale``
-    explains the advisory rank across the five assessment dimensions, and
-    ``leading_but_critically_challenged`` flags the advisory leader when its
-    challenge is critical so the ranking is never mistaken for confidence
-    (PRD user stories 21-22).
+    """A hypothesis with its original and advisory ranks, challenge, evidence and review
+    decision.
     """
 
     id: str
@@ -396,10 +313,7 @@ class HypothesisRead(BaseModel):
     advisory_rank: int | None = None
     ranking_rationale: RankingRationaleRead | None = None
     leading_but_critically_challenged: bool = False
-    # Provenance within the Causal Analysis Stage (ADR 0036): 'initial' for a
-    # builder hypothesis, 'proposed' for a falsifier-introduced missed alternative.
-    # The Review Surface distinguishes the two without treating either as a
-    # conclusion (PRD #30 user story 14-15).
+    # Origin records which role introduced the hypothesis.
     origin: Literal["initial", "proposed"]
     title: str
     summary: str
@@ -417,33 +331,26 @@ class HypothesisRead(BaseModel):
 
 
 class HypothesisReviewCreate(BaseModel):
-    """Command payload to accept or reject a hypothesis (ADR 0016 / 0022)."""
+    """Command payload to accept or reject a hypothesis."""
 
     decision: Literal["accepted", "rejected", "proposed"]
 
 
 class ReviewerNoteCreate(BaseModel):
-    """Command payload to add a Reviewer Note (ADR 0016 / 0022)."""
+    """Command payload to add a Reviewer Note."""
 
     body: str = Field(min_length=1, max_length=4000)
     hypothesis_id: str | None = None
 
 
-# The causal role a Causal Factor plays in a Root Cause Conclusion (ADR 0039).
-# Every conclusion has exactly one failure_mechanism; triggers and amplifying
-# conditions are optional and repeatable.
+# Each conclusion requires one failure mechanism and permits multiple triggers and
+# amplifiers.
 CausalRole = Literal["failure_mechanism", "trigger", "amplifying_condition"]
 
 
 class CausalFactorCreate(BaseModel):
-    """One accepted hypothesis the reviewer assigns a causal role (ADR 0039 / 0042).
-
-    A partially supported factor must carry a ``partial_support_acknowledgment``
-    describing what is supported and what remains uncertain (PRD #26 stories 38-39);
-    a critically challenged Failure Mechanism must carry a ``critical_challenge_override``
-    addressing the unresolved critical challenge (stories 40-41). The service enforces
-    when each is required; both are optional here so a fully supported, uncontested
-    factor needs neither.
+    """A reviewer's assignment of a causal role to an accepted hypothesis, with
+    qualifications when required.
     """
 
     hypothesis_id: str
@@ -453,17 +360,8 @@ class CausalFactorCreate(BaseModel):
 
 
 class RootCauseConclusionCreate(BaseModel):
-    """Command payload to finalize a human Root Cause Conclusion (ADR 0039 / 0042 / 0022).
-
-    The reviewer supplies a structured causal ``summary`` and one or more
-    ``factors`` drawn from accepted RCA Hypotheses. The service enforces the trust
-    floor: exactly one Failure Mechanism, each factor an accepted hypothesis with
-    verified citations and supported/partial claim support (PRD #26 stories 31-37),
-    a Partial-Support Acknowledgment for each partial factor and a Critical-Challenge
-    Override for a critically challenged Failure Mechanism (stories 38-41).
-
-    ``human_assumptions`` are unevidenced reviewer beliefs recorded separately from
-    the evidence-backed factors so they never render as established fact (story 38).
+    """A reviewer's final causal account with one failure mechanism and optional
+    triggers and amplifiers.
     """
 
     summary: str = Field(min_length=1, max_length=4000)
@@ -472,27 +370,14 @@ class RootCauseConclusionCreate(BaseModel):
 
 
 class SupersedingConclusionCreate(RootCauseConclusionCreate):
-    """Command payload to finalize a Superseding Conclusion (ADR 0045 / 0022).
-
-    Carries the same evidence-governed ``summary`` / ``factors`` / ``human_assumptions``
-    as an original finalization, plus the links that resolve a dispute: the disputed
-    ``supersedes_conclusion_id`` it replaces and the open ``discrepancy_id`` it answers
-    (PRD #26 stories 47-48). The path run is the run the successor is finalized against:
-    the predecessor's own run for reinterpretation, or a new Analysis Run when new
-    Evidence is used (stories 49-50). The service enforces predecessor state, chain
-    integrity, and the same trust floor as ``finalize``.
-    """
+    """Command payload to finalize a Superseding Conclusion."""
 
     supersedes_conclusion_id: str
     discrepancy_id: str
 
 
 class HumanAssumptionRead(BaseModel):
-    """A labeled, unevidenced reviewer belief recorded with a conclusion (ADR 0042).
-
-    Stored separately from the evidence-backed Causal Factors and always rendered as
-    an explicit assumption, never as established fact (PRD #26 story 38).
-    """
+    """A labeled, unevidenced reviewer belief recorded with a conclusion."""
 
     id: str
     statement: str
@@ -500,20 +385,7 @@ class HumanAssumptionRead(BaseModel):
 
 
 class CausalFactorRead(BaseModel):
-    """A Causal Factor in a finalized conclusion, with its hypothesis provenance.
-
-    Carries the linked hypothesis's title/summary, semantic support, advisory rank,
-    and verified supporting citations so the conclusion is navigable to exact
-    evidence and visibly preserves generated provenance (PRD #26 stories 36-37).
-
-    ``partial_support_acknowledgment`` and ``critical_challenge_override`` preserve
-    the reviewer's qualifications (PRD #26 stories 38-41); ``challenge`` is the factor
-    hypothesis's full persisted Hypothesis Challenge — challenged claim, severity,
-    cited Counterclaims, Evidence Gaps, Falsification Tests — so the Review Surface
-    and exports preserve the actual critical challenge wherever the factor is
-    rendered, and an override can be audited against the concern it addresses (story
-    41), not just a severity label.
-    """
+    """A Causal Factor in a finalized conclusion, with its hypothesis provenance."""
 
     id: str
     role: CausalRole
@@ -529,22 +401,13 @@ class CausalFactorRead(BaseModel):
 
 
 class ConclusionDiscrepancyCreate(BaseModel):
-    """Command payload to flag a finalized conclusion as disputed (ADR 0040 / 0022).
-
-    A reviewer supplies the ``explanation`` of what is wrong with the immutable Root
-    Cause Conclusion. Creating it never edits the conclusion (PRD #26 stories 44-46).
-    """
+    """Command payload to flag a finalized conclusion as disputed."""
 
     explanation: str = Field(min_length=1, max_length=4000)
 
 
 class ConclusionDiscrepancyRead(BaseModel):
-    """An append-only flag disputing a Root Cause Conclusion (ADR 0040).
-
-    Records the reviewer's ``explanation`` plus who raised it and when. An open
-    discrepancy makes its conclusion a Disputed Conclusion, withheld from
-    authoritative presentation while preserved for audit.
-    """
+    """An append-only flag disputing a Root Cause Conclusion."""
 
     id: str
     conclusion_id: str
@@ -556,14 +419,7 @@ class ConclusionDiscrepancyRead(BaseModel):
 
 
 class SupersededLinkRead(BaseModel):
-    """A summary-level link to another conclusion in a supersession chain (ADR 0045).
-
-    Used for both directions — the disputed predecessor a conclusion supersedes and the
-    successor that supersedes it — and for the full predecessor ``history`` an audit view
-    walks. Summary-level (no nested factors) so the chain renders without unbounded
-    recursion, while still carrying provenance and the predecessor's discrepancies so the
-    complete historical record stays visible (PRD #26 story 48).
-    """
+    """A summary-level link to another conclusion in a supersession chain."""
 
     id: str
     run_id: str
@@ -577,24 +433,7 @@ class SupersededLinkRead(BaseModel):
 
 
 class RootCauseConclusionRead(BaseModel):
-    """A finalized human Root Cause Conclusion for the Review Surface (ADR 0039).
-
-    Distinct from the Advisory Hypothesis Ranking: a ranking recommends plausible
-    candidates, while this is the human's decision (PRD #26 stories 30, 90). Every
-    conclusion has exactly one ``failure_mechanism`` plus optional repeatable
-    ``triggers`` and ``amplifying_conditions``. Conclusion Provenance records who
-    finalized it, when, and from which run; the conclusion is immutable.
-
-    ``disputed`` is true when at least one append-only Conclusion Discrepancy has been
-    raised against it (ADR 0040): the conclusion is then preserved for audit but is no
-    longer authoritative, and the incident has returned to unresolved review.
-
-    Superseding-chain fields (ADR 0045): ``supersedes`` is the disputed predecessor this
-    conclusion replaced (null for an original); ``superseded_by`` is the successor that
-    replaced it (null at the tail of the chain); ``history`` is the full predecessor
-    chain oldest-first for audit; and ``authoritative`` is true only at the undisputed
-    tail — not disputed and not superseded (PRD #26 stories 47-50).
-    """
+    """A finalized human judgment and its dispute or supersession history."""
 
     id: str
     run_id: str
@@ -616,19 +455,11 @@ class RootCauseConclusionRead(BaseModel):
     created_at: datetime
 
 
-# How a Markdown export treats unsupported/assumption claims (ADR 0015).
 ExportMode = Literal["clean", "audit"]
 
 
 class PostmortemRead(BaseModel):
-    """The structured Postmortem for the Review Surface (ADR 0012).
-
-    The composed ``summary`` and ``lessons_learned`` come from the Postmortem
-    row; ``timeline``, run-level ``impact_claims``, and ``hypotheses`` (with their
-    nested remediation) are composed from the run's existing structured rows so
-    the citation source of truth stays the EvidenceRefs (ADR 0024). Impact is a
-    run-level incident fact shown once, independent of hypothesis count (ADR 0033).
-    """
+    """The structured Postmortem for the Review Surface."""
 
     id: str
     run_id: str
@@ -636,40 +467,23 @@ class PostmortemRead(BaseModel):
     incident_severity: str | None
     summary: str
     lessons_learned: list[str]
-    # Refusal assessment (ADR 0032 / 0015): 'sufficient' or 'insufficient'. On
-    # refusal, ``evidence_gaps`` and ``next_validation_steps`` tell the reviewer
-    # what is missing and what to collect next, while no confident root cause is
-    # asserted.
+    # A refusal lists the missing evidence and the next steps for collecting it.
     evidence_sufficiency: Literal["sufficient", "insufficient"]
     evidence_gaps: list[str]
     next_validation_steps: list[str]
-    # Lifecycle state of the automated draft (ADR 0035 / 0039 / 0040 / 0045, PRD #26).
-    # 'provisional' means no human Root Cause Conclusion exists yet, so the Review
-    # Surface and exports label it "Draft: Root cause not finalized". 'finalized'
-    # means a human finalized one. 'disputed' is derived (ADR 0040): a finalized
-    # conclusion carrying an open Conclusion Discrepancy is no longer authoritative
-    # and the incident has returned to unresolved review. 'superseded' is derived
-    # (ADR 0045): this run's conclusion has been replaced by a Superseding Conclusion,
-    # so authority has moved to the successor.
+    # Automated drafts start provisional. Disputing or superseding a finalized
+    # conclusion preserves the original judgment for audit.
     conclusion_status: Literal["provisional", "finalized", "disputed", "superseded"]
     composer_version: str
     timeline: list[TimelineEventRead]
     impact_claims: list[ImpactClaimRead]
     hypotheses: list[HypothesisRead]
-    # The finalized human Root Cause Conclusion (ADR 0039), present only once a
-    # reviewer finalizes one (``conclusion_status == "finalized"``); null while the
-    # draft is provisional. Rendered distinctly from the Advisory Hypothesis Ranking.
     conclusion: RootCauseConclusionRead | None = None
     created_at: datetime
 
 
 class RetrievalTraceChunkRead(BaseModel):
-    """One ordered Chunk reference in a Retrieval Trace (ADR 0038).
-
-    A reference only — chunk id, owning artifact, source order, line span, and
-    whether the role cited it — never chunk or Artifact text, so the diagnostics
-    view never exposes duplicated Sensitive Evidence (PRD user stories 70-71).
-    """
+    """One ordered Chunk reference in a Retrieval Trace."""
 
     chunk_id: str
     artifact_id: str
@@ -680,13 +494,7 @@ class RetrievalTraceChunkRead(BaseModel):
 
 
 class RetrievalTraceRead(BaseModel):
-    """The evidence a Reasoning Role received for one substep (ADR 0038).
-
-    ``chunk_count`` / ``cited_count`` summarize the ordered ``chunks``;
-    retrieved-but-uncited chunks (``chunk_count - cited_count``) are what let a
-    diagnostician separate a retrieval omission from a model omission (PRD user
-    story 70).
-    """
+    """The evidence a Reasoning Role received for one substep."""
 
     id: str
     sequence: int
@@ -700,15 +508,7 @@ class RetrievalTraceRead(BaseModel):
 
 
 class ModelCallRecordRead(BaseModel):
-    """Reproducibility metadata for one Reasoning Role invocation (ADR 0038).
-
-    Carries role/substep identity, prompt and schema versions, model identity,
-    token ``usage``, prompt/response hashes, the validated ``structured_output``,
-    and the linked ``retrieval_trace_id`` — never the prompt, raw response, hidden
-    reasoning, or duplicated Artifact text (PRD user stories 71, 73). A
-    deterministic role reports its own version as ``model_identity`` with null
-    usage/hashes.
-    """
+    """Reproducibility metadata for one Reasoning Role invocation."""
 
     id: str
     sequence: int
@@ -726,13 +526,8 @@ class ModelCallRecordRead(BaseModel):
 
 
 class RunDiagnosticsRead(BaseModel):
-    """Restricted reasoning/retrieval provenance for one Analysis Run (ADR 0038).
-
-    The diagnostics resource backing the run-diagnostics view: every Model Call
-    Record and Retrieval Trace for the run, in execution order, so causal
-    reasoning is diagnosable without opening restricted debug logs (PRD #26 user
-    stories 57, 69-73, 88-89). It exposes no prompts, raw responses, or Artifact
-    text — provenance references and hashes only.
+    """Role invocations and retrieval traces for an analysis run, without raw prompts or
+    evidence bodies.
     """
 
     run_id: str
@@ -741,17 +536,13 @@ class RunDiagnosticsRead(BaseModel):
 
 
 class MarkdownExportCreate(BaseModel):
-    """Command payload to render a Markdown export (ADR 0015 / 0022).
-
-    Defaults to the clean, shareable postmortem; ``audit`` additionally surfaces
-    unsupported claims and assumptions for review.
-    """
+    """Command payload to render a Markdown export."""
 
     mode: ExportMode = "clean"
 
 
 class MarkdownExportRead(BaseModel):
-    """A rendered Markdown export (ADR 0012): derived from structured data only."""
+    """A rendered Markdown export: derived from structured data only."""
 
     run_id: str
     mode: ExportMode
@@ -760,7 +551,7 @@ class MarkdownExportRead(BaseModel):
 
 
 class ScenarioSummaryRead(BaseModel):
-    """A file-based Incident Scenario the demo operator can seed (ADR 0006 / 0007)."""
+    """A file-based Incident Scenario the demo operator can seed."""
 
     id: str
     title: str
@@ -782,7 +573,7 @@ class ScenarioSeedRead(BaseModel):
 
 
 class EvaluationCheckRead(BaseModel):
-    """One deterministic check outcome in an Evaluation Run (ADR 0010)."""
+    """One deterministic check outcome in an Evaluation Run."""
 
     name: str
     passed: bool
@@ -790,7 +581,7 @@ class EvaluationCheckRead(BaseModel):
 
 
 class JudgeScoresRead(BaseModel):
-    """Semantic judge rubric scores; never the citation-validity authority (ADR 0010)."""
+    """Semantic judge rubric scores; never the citation-validity authority."""
 
     scores: dict[str, int]
     overall: float
@@ -798,27 +589,19 @@ class JudgeScoresRead(BaseModel):
 
 
 class EvaluationRunCreate(BaseModel):
-    """Command payload to run evaluation (ADR 0022 / 0010).
-
-    Omit ``scenario_id`` to evaluate every available scenario fixture.
-    """
+    """Command payload to run evaluation."""
 
     scenario_id: str | None = None
 
 
 class EvaluationRunRead(BaseModel):
-    """A recorded Evaluation Run for the dev dashboard (ADR 0010 / 0025).
-
-    Citation validity lives in ``citation_verified`` / the ``citation_integrity``
-    check, never in ``judge_scores`` — which may be null when no model is
-    configured.
+    """A persisted evaluation with deterministic checks, optional judge scores and
+    observed costs.
     """
 
     id: str
-    # "scenario" (a demo fixture graded against ground truth) or "incident" (a real
-    # product Analysis Run graded only on the ground-truth-free deterministic floor,
-    # with no judge). Incident rows mirror the incident id/title into the scenario
-    # columns and populate ``incident_id`` / ``analysis_run_id``.
+    # Incident evaluations have no reference postmortem. They carry incident and run
+    # IDs alongside the dashboard's scenario columns.
     evaluation_kind: str
     incident_id: str | None
     analysis_run_id: str | None
@@ -826,8 +609,6 @@ class EvaluationRunRead(BaseModel):
     scenario_title: str
     status: str
     analysis_run_status: RunStatus
-    # The configuration that produced the run (PRD #38): the product "multi_pass"
-    # or the "builder_only" baseline, compared side by side in the dashboard.
     analysis_mode: str
     passed: bool
     experiment_metadata: ExperimentMetadata
@@ -835,8 +616,6 @@ class EvaluationRunRead(BaseModel):
     judge_version: str | None
     citation_total: int
     citation_verified: int
-    # Cost metrics recorded beside quality so improvement is not bought with
-    # unbounded cost (PRD #38 stories 87).
     model_calls: int
     total_tokens: int
     latency_ms: int

@@ -65,7 +65,6 @@ def _rca_json(artifact_id: str) -> str:
 
 
 def _impact_facts(artifact_id: str) -> list[FactsImpactClaim]:
-    # Run-level impact is produced by stage 2 now (ADR 0033), not nested in RCA.
     return [
         FactsImpactClaim(
             description="Users saw 500s",
@@ -135,17 +134,13 @@ def test_flagging_classifies_each_major_claim(fresh_session):
     hyps = _hypotheses(fresh_session, run.id)
     by_title = {h.title: h for h in hyps}
 
-    # Cited claims are classified by the semantic verifier (ADR 0014).
     assert by_title["Deploy regressed the pool"].support_status == "supported"
     assert by_title["Cache pressure cascaded"].support_status == "unsupported"
 
-    # The run-level impact claim is classified too (ADR 0033).
     impact = _impact(fresh_session, run.id)
     assert impact[0].support_status == "partial"
     assert impact[0].support_rationale == "Correlated, not causal."
 
-    # The uncited hypothesis is an assumption: marked unsupported without ever
-    # calling the model (ADR 0013).
     vague = by_title["Vague guess"]
     assert vague.assumption is True
     assert vague.support_status == "unsupported"
@@ -153,8 +148,6 @@ def test_flagging_classifies_each_major_claim(fresh_session):
     judged = {c.claim_text for c in verifier.calls}
     assert not any(text.startswith("Vague guess") for text in judged)
 
-    # Stage 6 flags the weak claims with Warning Codes but the run still succeeds
-    # (ADR 0015 / 0029): no automatic failure or retry.
     event = _flag_event(fresh_session, run.id)
     assert event.status == "succeeded"
     assert event.attempt == 1
@@ -259,8 +252,6 @@ def test_flagging_is_idempotent_across_retry(fresh_session):
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # The retry overwrote support fields in place — no duplicate hypotheses, and
-    # the final classification stands (ADR 0029).
     hyps = _hypotheses(fresh_session, run.id)
     assert [h.rank for h in hyps] == [1, 2, 3]
     by_title = {h.title: h for h in hyps}

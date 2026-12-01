@@ -28,8 +28,7 @@ from ..models import (
 from ..schemas import IncidentCreate, IncidentUpdate
 from .workspaces import ensure_default_workspace
 
-# Lifecycle states that mean the incident is no longer active; entering one stamps
-# resolved_at, leaving one clears it, so the column always reflects the status.
+# Entering a terminal state sets resolved_at. Reopening the incident clears it.
 _RESOLVED_STATUSES = frozenset({"resolved", "closed"})
 
 
@@ -42,20 +41,11 @@ class IncidentHasFinalizedConclusionsError(RuntimeError):
 
 
 class IncidentService:
-    """Owns Incident creation, fetch, and listing.
-
-    Routes and the future CLI both call this — never the ORM directly (ADR 0004).
-    """
+    """Manage incident records in the caller's workspace."""
 
     def __init__(self, session: Session, workspace_id: str | None = None) -> None:
-        """``workspace_id`` scopes this service to one visitor's sandbox.
-
-        Request handlers pass the caller's workspace so create/list/get are
-        isolated per visitor (ADR 0017). Internal callers (nested-resource
-        existence checks, the ephemeral evaluation harness, tests) omit it and get
-        the prior unscoped behavior: create lands in the default workspace, list
-        returns every incident, and get is an existence check only. Tenancy for
-        nested routes is enforced separately by ``require_owned_incident``.
+        """Scope request handlers to the visitor's workspace. Internal callers may omit
+        the workspace filter.
         """
         self._session = session
         self._workspace_id = workspace_id
@@ -80,18 +70,14 @@ class IncidentService:
         incident = self._session.get(Incident, incident_id)
         if incident is None:
             raise IncidentNotFoundError(incident_id)
-        # When scoped to a workspace, an incident in another sandbox is treated as
-        # not-found (no existence leak). Unscoped callers get an existence check.
+        # Return the same error for a missing incident and one in another workspace.
         if self._workspace_id is not None and incident.workspace_id != self._workspace_id:
             raise IncidentNotFoundError(incident_id)
         return incident
 
     def update(self, incident_id: str, payload: IncidentUpdate) -> Incident:
-        """Apply a partial update to a human-managed Incident field set.
-
-        Only the fields present on ``payload`` change. Moving the status into a
-        resolved/closed state stamps ``resolved_at``; moving back out clears it,
-        so the timestamp never contradicts the status.
+        """Update only supplied fields and synchronize resolved_at when the incident
+        enters or leaves a terminal state.
         """
         incident = self.get(incident_id)
         if payload.status is not None and payload.status != incident.status:

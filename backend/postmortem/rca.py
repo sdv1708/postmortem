@@ -4,37 +4,20 @@ from typing import Final
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-# Versioned prompt identity recorded in Experiment Metadata (ADR 0025). Bump when
-# the prompt or the expected output contract changes so runs stay comparable.
 PROMPT_VERSION: Final[str] = "rca-5"
 
-# Versioned identity of the builder's strict output schema (ADR 0028 / 0038),
-# recorded on each builder Model Call Record. Bump when ``RcaGenerationOutput``
-# changes so a run records which contract validated its hypotheses.
 RCA_SCHEMA_VERSION: Final[str] = "rca-output-1"
 
-# The bounded builder cardinality (ADR 0036, PRD #26 / #30 user story 65, Hypothesis
-# Budget): the builder may generate at most this many initial RCA Hypotheses. More
-# than this fails the Runtime Reasoning Gate rather than persisting an unbounded
-# candidate set, keeping the review and token surface predictable. With
-# ``MAX_PROPOSED_HYPOTHESES`` at zero (expansion off) this also caps the final
-# advisory list.
+# The reasoning gate rejects excess hypotheses before they can fan out into falsifier
+# calls.
 MAX_INITIAL_HYPOTHESES: Final[int] = 5
 
-# Cap on the total Remediation Proposals persisted across a run's hypotheses.
-# Allocated in hypothesis-rank order, so the leading causal layers keep their
-# remediation and lower-ranked/red-herring hypotheses are trimmed first — the
-# builder is also prompted to keep remediation to the few highest-value actions.
+# Allocate remediation slots in rank order so leading hypotheses keep their actions.
 MAX_REMEDIATION_ITEMS: Final[int] = 6
 
 
-# --- Strict structured model-output contract (ADR 0028) ---------------------
-#
-# The model must return JSON matching these schemas. Parsing/validation happens
-# before any of it becomes pipeline state; invalid JSON or a schema violation
-# fails the stage (ADR 0029) rather than persisting corrupt output. The model
-# cites Artifact line ranges (ADR 0024); the stage resolves the exact snippet
-# from the stored lines, so the model is not trusted to reproduce snippet text.
+# The model supplies artifact IDs and line ranges. The stage resolves the
+# corresponding source text.
 
 
 class StrictRcaModel(BaseModel):
@@ -73,13 +56,7 @@ class RcaHypothesis(StrictRcaModel):
 
 
 class RcaGenerationOutput(StrictRcaModel):
-    """Top-level RCA stage output: ranked hypotheses (highest support first).
-
-    ``hypotheses`` defaults to empty so the offline/no-provider client (which
-    returns ``{}``) validates as "no hypotheses generated" rather than failing
-    the stage. Impact Claims are no longer part of this contract — they are
-    run-level incident facts produced by the earlier stage (ADR 0033).
-    """
+    """Top-level RCA stage output: ranked hypotheses (highest support first)."""
 
     hypotheses: list[RcaHypothesis] = Field(default_factory=list)
 
@@ -172,13 +149,7 @@ def _render_artifact(artifact_id: str, source_type: str, source_name: str, body:
 
 
 def build_rca_prompt(artifacts, timeline_events) -> tuple[str, str]:
-    """Assemble the (system, user) prompt from a run's normalized evidence.
-
-    Each artifact is rendered with its id and 1-based line numbers so the model
-    can cite exact lines (ADR 0024). Already-extracted timeline candidates are
-    included as chronological context so the RCA reasons over the same anchored
-    events the timeline stage found.
-    """
+    """Assemble the (system, user) prompt from a run's normalized evidence."""
     evidence = "\n\n".join(
         _render_artifact(a.id, a.source_type, a.source_name, a.body) for a in artifacts
     )

@@ -1,8 +1,4 @@
-"""Unit tests for the falsifier contract (ADR 0034 / 0036).
-
-These cover the strict structured-output schema and the prompt toggle directly,
-without the deep stage, so the Reasoning Role's contract is pinned independently.
-"""
+"""Validate the falsifier's output schema and expansion prompt in isolation."""
 
 from __future__ import annotations
 
@@ -56,9 +52,8 @@ def test_output_schema_round_trips_proposed_hypotheses():
 
 
 def test_remediation_item_accepts_item_alias_for_description():
-    # The GPT-5 family sometimes emits remediation text under "item"; accept it as
-    # an alias so a proposed hypothesis does not fail strict validation, while
-    # keeping "description" canonical on output.
+    # Some GPT-5 responses use “item”. Accept it on input and emit the canonical “description”
+    # field.
     aliased = RcaRemediationItem.model_validate({"item": "index the facet field"})
     assert aliased.description == "index the facet field"
     assert aliased.model_dump()["description"] == "index the facet field"

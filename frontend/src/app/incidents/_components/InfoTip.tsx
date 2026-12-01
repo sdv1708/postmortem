@@ -1,9 +1,5 @@
 import type { ReactNode } from "react";
 
-// Plain-language explanations for the product's domain terms. The Review Surface
-// is dense with analysis vocabulary (advisory rank, falsification, claim support);
-// these definitions let a non-expert reader hover any term and learn what it means
-// AND why it is useful, instead of guessing. Keep each one short and jargon-free.
 export const GLOSSARY = {
   advisoryRank:
     "The agent's plausibility order, set after it challenged every hypothesis. It's a ranking to guide your review — not a probability, and not the confirmed root cause until a human decides.",
@@ -47,9 +43,7 @@ export const GLOSSARY = {
   validationSteps: "How to confirm this hypothesis before you act on it.",
 } as const;
 
-// A hover/focus tooltip. CSS-only (no positioning library): the bubble is absolutely
-// positioned and revealed by the group's hover/focus-within state, so it works on
-// mouse AND keyboard. The wrapper is focusable so keyboard users reach the same help.
+// The focusable wrapper exposes the same help to keyboard users.
 export function Tip({
   text,
   children,
@@ -72,8 +66,6 @@ export function Tip({
   );
 }
 
-// A small "?" marker that carries an explanation. Use it next to a section heading
-// or label where there is no existing word to attach the tooltip to.
 export function InfoTip({ text, className = "" }: { text: string; className?: string }) {
   return (
     <Tip text={text}>

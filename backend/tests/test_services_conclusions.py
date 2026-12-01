@@ -332,9 +332,8 @@ def test_finalize_is_immutable_second_attempt_conflicts(fresh_session):
 
 
 def test_finalize_rejects_failed_run_even_with_postmortem(fresh_session):
-    # Drafting (stage 5) runs before the final audit (stage 6), so a later stage
-    # failure can leave a failed run with a Postmortem present. Finalization must
-    # still refuse it: the run has not cleared its final trust checkpoint (#26/#33).
+    # Drafting can succeed before the final audit fails. A stored draft alone cannot authorize
+    # finalization.
     service, incident, run = _succeeded_run(fresh_session)
     hyps = _by_title(service, incident, run)
     target = hyps["Primary cause"]
@@ -355,9 +354,8 @@ def test_finalize_rejects_failed_run_even_with_postmortem(fresh_session):
 
 
 def test_run_id_is_unique_so_concurrent_finalization_cannot_double(fresh_session):
-    # Backstop for the check-then-insert race: even bypassing the service's
-    # existence pre-check, the DB rejects a second conclusion for the same run, so
-    # two immutable conclusions can never exist for one run (ADR 0039).
+    # Bypass the service pre-check to exercise the unique constraint that protects concurrent
+    # finalization.
     from sqlalchemy.exc import IntegrityError
 
     from postmortem.models import RootCauseConclusion
@@ -456,9 +454,7 @@ def _finalized_conclusion(session):
 
 
 def test_raise_discrepancy_disputes_without_editing_conclusion(fresh_session):
-    # Flagging appends an immutable discrepancy and never edits the conclusion: the
-    # conclusion's own fields are untouched and it becomes disputed by derivation
-    # (ADR 0040, PRD #26 stories 44-45).
+    # Disputed status is derived from a separate discrepancy record.
     service, incident, run, conclusion = _finalized_conclusion(fresh_session)
     original_summary = conclusion.summary
 
@@ -483,8 +479,6 @@ def test_raise_discrepancy_disputes_without_editing_conclusion(fresh_session):
 
 
 def test_disputed_conclusion_returns_review_to_unresolved(fresh_session):
-    # A disputed conclusion returns the run to unresolved review: the postmortem
-    # read model reports "disputed", no longer "finalized" (PRD #26 story 46).
     service, incident, run, _conclusion = _finalized_conclusion(fresh_session)
     assert service.get_postmortem_document(incident.id, run.id)["conclusion_status"] == "finalized"
 
@@ -502,8 +496,6 @@ def test_disputed_conclusion_returns_review_to_unresolved(fresh_session):
 
 
 def test_discrepancies_are_append_only_and_accumulate(fresh_session):
-    # Append-only history: flagging an already-disputed conclusion adds another
-    # discrepancy rather than replacing the first (ADR 0040).
     service, incident, run, conclusion = _finalized_conclusion(fresh_session)
     svc = ConclusionService(fresh_session)
     svc.raise_discrepancy(
@@ -521,8 +513,7 @@ def test_discrepancies_are_append_only_and_accumulate(fresh_session):
 
 
 def test_raise_discrepancy_is_idempotent_for_identical_explanation(fresh_session):
-    # Append-only + DB-irreversible: a lost-response retry that re-sends the same
-    # explanation must not append a permanent duplicate (ADR 0040 retry-safety).
+    # Repeating a request after a lost response must not append a second permanent discrepancy.
     service, incident, run, conclusion = _finalized_conclusion(fresh_session)
     svc = ConclusionService(fresh_session)
     payload = ConclusionDiscrepancyCreate(explanation="The cited deploy postdates the spike.")
@@ -570,9 +561,6 @@ def _partial_verifier(*titles):
 
 
 def test_finalize_requires_partial_support_acknowledgment(fresh_session):
-    # A partially supported Causal Factor cannot be finalized without an
-    # acknowledgment describing supported and uncertain portions (PRD #26 stories
-    # 38-39).
     service, incident, run = _succeeded_run(
         fresh_session, verifier=_partial_verifier("Primary cause")
     )
@@ -680,8 +668,6 @@ def test_supported_factor_does_not_store_acknowledgment(fresh_session):
 
 
 def test_finalize_requires_critical_challenge_override_for_failure_mechanism(fresh_session):
-    # A critically challenged hypothesis cannot be the Failure Mechanism without an
-    # override addressing the unresolved critical challenge (PRD #26 stories 40-41).
     service, incident, run = _succeeded_run(
         fresh_session, falsifier=FakeFalsifier(severity="critical")
     )
@@ -732,9 +718,8 @@ def test_finalize_persists_critical_challenge_override_and_preserves_challenge(f
     fresh_session.commit()
 
     shaped = conclusion_read(conclusion)["failure_mechanism"]
-    # The override is recorded and the actual critical challenge is preserved, never
-    # erased: the read model carries the full challenge, not just a severity label, so
-    # the override can be audited against the concern it addresses (story 41).
+    # Keep the original challenge alongside the reviewer's override so the decision can be
+    # audited.
     assert "rollback log" in shaped["critical_challenge_override"]
     assert shaped["challenge"]["severity"] == "critical"
     assert shaped["challenge"]["challenged_claim"] == "Challenge of: Primary cause"
@@ -777,8 +762,6 @@ def test_critically_challenged_hypothesis_allowed_as_trigger_without_override(fr
 
 
 def test_finalize_records_human_assumptions_separately(fresh_session):
-    # Unevidenced beliefs are stored separately from factors and never become
-    # Causal Factors (PRD #26 story 38).
     service, incident, run = _succeeded_run(fresh_session)
     hyps = _by_title(service, incident, run)
     target = hyps["Primary cause"]
@@ -823,7 +806,7 @@ def test_raise_discrepancy_rejects_cross_incident_run(fresh_session):
         )
 
 
-# --- Superseding Conclusions (ADR 0045, PRD #26 stories 47-50) ---------------
+# Superseding conclusions
 
 
 def _dispute(session, incident, run, explanation="The cited deploy postdates the spike."):
@@ -890,8 +873,7 @@ def _supersede(session, incident, run, conclusion_id, discrepancy_id, hypothesis
 
 
 def test_supersede_same_run_reinterpretation_transfers_authority(fresh_session):
-    # Reinterpretation of unchanged Evidence reuses the original run (PRD story 50) and
-    # moves authority to the successor while preserving the chain.
+    # A reinterpretation reuses the evidence and run that supported the original conclusion.
     service, incident, run = _succeeded_run(fresh_session)
     hyps = _by_title(service, incident, run)
     _accept(service, incident, run, hyps["Primary cause"], hyps["Alternative cause"])
@@ -929,8 +911,7 @@ def test_supersede_same_run_reinterpretation_transfers_authority(fresh_session):
 
 
 def test_supersede_new_evidence_uses_new_run_and_transfers_authority(fresh_session):
-    # New Evidence requires a new Analysis Run (PRD story 49); authority moves to the
-    # successor in that run while the predecessor's run is rendered superseded.
+    # A successor based on new evidence belongs to a new analysis run.
     service, incident, run1 = _succeeded_run(fresh_session)
     hyps = _by_title(service, incident, run1)
     _accept(service, incident, run1, hyps["Primary cause"])
@@ -1030,8 +1011,6 @@ def test_supersede_reinterpretation_rejects_foreign_run_hypothesis(fresh_session
 
 
 def test_supersede_cross_run_rejects_run_with_existing_conclusion(fresh_session):
-    # A cross-run successor must target a run with no conclusion of its own, so each
-    # run's conclusion story stays unambiguous.
     service, incident, run1 = _succeeded_run(fresh_session)
     hyps = _by_title(service, incident, run1)
     _accept(service, incident, run1, hyps["Primary cause"])

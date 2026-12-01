@@ -90,8 +90,6 @@ def test_list_hypotheses_returns_ranked_with_split_evidence(fresh_session):
     assert [h.rank for h in hyps] == [1, 2]
 
     shaped = hypothesis_read(hyps[0])
-    # hypothesis_read splits the flat evidence list by role so the Review Surface
-    # renders supporting and contradicting separately (PRD stage 3).
     assert len(shaped["supporting_evidence"]) == 1
     assert len(shaped["contradicting_evidence"]) == 1
     assert shaped["supporting_evidence"][0].role == "supporting"
@@ -99,7 +97,6 @@ def test_list_hypotheses_returns_ranked_with_split_evidence(fresh_session):
     assert shaped["action_items"][0]["description"] == "Roll back"
     assert shaped["review_status"] == "proposed"
     assert shaped["reviewer_notes"] == []
-    # Impact is run-level now (ADR 0033): it is not nested under the hypothesis.
     assert "impact_claims" not in shaped
     impact = service.list_impact_claims(incident.id, run.id)
     assert [c.description for c in impact] == ["Customers saw errors"]
@@ -121,8 +118,6 @@ def test_review_records_decision_without_rewriting_claims(fresh_session):
     fresh_session.commit()
     assert rejected.review_status == "rejected"
 
-    # Accept/reject only flips review_status; the generated claim and its
-    # citations are untouched (ADR 0016).
     after = hypothesis_read(
         service.list_hypotheses(incident.id, run.id)[0]
     )
@@ -131,8 +126,6 @@ def test_review_records_decision_without_rewriting_claims(fresh_session):
     assert [r.id for r in after["supporting_evidence"]] == [
         r.id for r in before["supporting_evidence"]
     ]
-    # Run-level impact is independent of hypothesis review decisions (ADR 0033 /
-    # PRD user stories 1-2): the same impact claims remain after accept/reject.
     impact_after = [
         (c.id, c.description) for c in service.list_impact_claims(incident.id, run.id)
     ]
@@ -202,7 +195,6 @@ def test_metadata_records_configured_provider_and_prompt(fresh_session):
     )
     fresh_session.commit()
 
-    # The run records which model produced its hypotheses (ADR 0025).
     assert run.model_provider == "my-model"
     assert run.prompt_version == PROMPT_VERSION
 
@@ -221,7 +213,6 @@ def test_offline_default_metadata_when_no_client(fresh_session):
 
 
 def test_build_llm_client_is_provider_agnostic():
-    # No key → safe offline default so runs still complete (ADR 0011).
     offline = build_llm_client(
         Settings(database_url="sqlite://", api_token=None, dev_bypass=True, cors_origins=())
     )

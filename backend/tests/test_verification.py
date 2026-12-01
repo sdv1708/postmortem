@@ -23,8 +23,6 @@ def test_exact_single_line_citation_is_verified():
 
 
 def test_multi_line_citation_matches_joined_lines():
-    # Snippet must equal the 1-based inclusive range joined with newlines, the
-    # same way the timeline and RCA stages resolve it (ADR 0024).
     status = _verify(CitationTarget("art-1", 1, 2, "first line\nsecond line"))
     assert status is CitationIntegrityStatus.VERIFIED
 
@@ -50,8 +48,6 @@ def test_zero_and_inverted_line_ranges_are_flagged():
 
 
 def test_snippet_that_does_not_match_stored_lines_is_flagged():
-    # The line range exists, but the stored snippet has drifted from the cited
-    # text — exactly the tampering the integrity pass must catch (ADR 0002).
     status = _verify(CitationTarget("art-1", 2, 2, "SECOND line"))
     assert status is CitationIntegrityStatus.SNIPPET_MISMATCH
 

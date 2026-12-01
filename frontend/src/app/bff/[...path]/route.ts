@@ -1,16 +1,7 @@
-// Backend-for-Frontend proxy: the browser calls this same-origin route with NO
-// token; the server attaches the single-user bearer token and forwards to the
-// FastAPI backend. This keeps the secret out of the shipped JS bundle — unlike a
-// NEXT_PUBLIC_* value, which is inlined at build time and readable by anyone.
-//
-// Env is server-only (never NEXT_PUBLIC_):
-//   POSTMORTEM_API_ORIGIN  — FastAPI base URL (e.g. http://localhost:8000)
-//   POSTMORTEM_API_TOKEN   — the bearer secret; empty is allowed so the
-//                            dev-bypass backend still works in e2e.
+// Forward same-origin requests with the server-side API token.
 
 import { NextRequest } from "next/server";
 
-// Never cache; run on Node so we can read process env and use fetch freely.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -20,10 +11,7 @@ const API_ORIGIN = (process.env.POSTMORTEM_API_ORIGIN ?? "http://localhost:8000"
 );
 const API_TOKEN = process.env.POSTMORTEM_API_TOKEN ?? "";
 
-// Cost-abuse backstop (NOT access control): a fixed-window per-IP limit on
-// mutating requests, since those are what trigger LLM runs. In-memory, so it is
-// per-instance and only meaningful on a single-instance deploy; a determined
-// abuser across many IPs is not stopped. The real fix for that is a login gate.
+// Each server instance keeps its own mutation limit per IP.
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_MUTATIONS = 30;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -54,10 +42,7 @@ function jsonError(status: number, detail: string): Response {
   });
 }
 
-// Per-visitor session: an opaque id in an HttpOnly cookie the browser can't read,
-// forwarded to the backend so it isolates each visitor's incidents to their own
-// workspace. Minted here (server-side) on first visit. Secure only in production
-// so local dev/e2e over http still receives the cookie.
+// The backend uses this opaque cookie ID to scope a visitor’s workspace.
 const SESSION_COOKIE = "pm_sid";
 
 function sessionCookie(sid: string): string {
@@ -68,7 +53,6 @@ function sessionCookie(sid: string): string {
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const method = req.method.toUpperCase();
 
-  // Read or mint the visitor session id; a new one is set on the response below.
   const existing = req.cookies.get(SESSION_COOKIE)?.value;
   const sid = existing ?? crypto.randomUUID();
   const finalize = (resp: Response): Response => {
@@ -78,7 +62,6 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     return resp;
   };
 
-  // GETs are read-only and cheap; only meter the mutating, cost-bearing calls.
   if (method !== "GET" && rateLimited(clientIp(req))) {
     return finalize(jsonError(429, "rate limit exceeded, retry shortly"));
   }
@@ -93,7 +76,6 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     headers.set("authorization", `Bearer ${API_TOKEN}`);
   }
 
-  // GET/HEAD carry no body; everything else forwards the raw request body.
   const body = method === "GET" || method === "HEAD" ? undefined : await req.text();
 
   let upstream: Response;
@@ -108,8 +90,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     return finalize(jsonError(502, "upstream backend unreachable"));
   }
 
-  // Pass the upstream response through verbatim — same status and body — so the
-  // client's error parser still reads FastAPI's `detail`, and 204s stay empty.
+  // Preserve the upstream status and error body for the browser client.
   const outHeaders = new Headers();
   const contentType = upstream.headers.get("content-type");
   if (contentType) {

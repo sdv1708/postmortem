@@ -38,7 +38,7 @@ def _seed_succeeded_run(
     verifier=None,
     falsifier=None,
 ):
-    """Queue a run via HTTP, then execute it with seeded fakes (mirrors hypotheses tests)."""
+    """Queue a run through the API and execute it with seeded model responses."""
     captured: list[str] = []
     app.state.run_scheduler = lambda background_tasks, session_factory, run_id: captured.append(
         run_id
@@ -136,7 +136,6 @@ def test_finalize_conclusion_records_human_decision(app, client: TestClient, aut
     body = resp.json()
     assert body["incident_id"] == incident_id
     assert body["run_id"] == run_id
-    # Conclusion Provenance: the single-user gate's default principal (ADR 0017/0039).
     assert body["finalized_by"] == "single-user"
     assert body["failure_mechanism"]["title"] == "Primary cause"
     assert body["failure_mechanism"]["supporting_evidence"][0]["verifier_status"] == "verified"
@@ -235,7 +234,6 @@ def test_finalize_is_immutable(app, client: TestClient, auth_headers):
     first = client.post(_conclusion_url(incident_id, run_id), json=body, headers=auth_headers)
     assert first.status_code == 201
 
-    # A second finalization is a conflict — the conclusion is immutable (ADR 0039).
     second = client.post(_conclusion_url(incident_id, run_id), json=body, headers=auth_headers)
     assert second.status_code == 409
 
@@ -280,7 +278,6 @@ def test_finalized_conclusion_appears_in_clean_export(app, client: TestClient, a
     assert "The deploy regressed connection handling." in markdown
     assert "**Failure mechanism:**" in markdown
     assert "**Status:** finalized" in markdown
-    # Once finalized, the provisional "Draft" label is gone (ADR 0035 → 0039).
     assert "Draft: Root cause not finalized" not in markdown
 
 
@@ -431,8 +428,7 @@ def test_qualified_conclusion_export_preserves_qualifications(app, client: TestC
     assert "deploy link unconfirmed" in markdown
     assert "not definitive" in markdown.lower() or "not\ndefinitive" in markdown.lower()
     assert "Addressed by the rollback log." in markdown
-    # The actual critical challenge content is preserved in the export, so the
-    # override can be audited against the concern it addresses (story 41).
+    # The export must retain the critical challenge the reviewer overrode.
     assert "Critical challenge: Challenge of: Primary cause" in markdown
     assert "Human assumptions (not evidence-backed):" in markdown
     assert "The on-call restarted the service manually." in markdown
@@ -488,8 +484,6 @@ def test_raise_discrepancy_disputes_conclusion(app, client: TestClient, auth_hea
     # Conclusion Provenance for the dispute: the single-user gate's default principal.
     assert body["raised_by"] == "single-user"
 
-    # The conclusion is now disputed and returns the review to unresolved: the
-    # postmortem read model reports "disputed", not "finalized" (PRD #26 stories 44-46).
     pm = client.get(
         f"/api/incidents/{incident_id}/analysis-runs/{run_id}/postmortem", headers=auth_headers
     ).json()
@@ -513,7 +507,6 @@ def test_raise_discrepancy_does_not_edit_immutable_conclusion(app, client: TestC
         headers=auth_headers,
     )
     got = client.get(_conclusion_url(incident_id, run_id), headers=auth_headers).json()
-    # The immutable conclusion's own fields are untouched (ADR 0039/0040).
     assert got["id"] == finalized["id"]
     assert got["summary"] == finalized["summary"]
     assert got["finalized_at"] == finalized["finalized_at"]
@@ -536,8 +529,7 @@ def test_discrepancies_are_append_only(app, client: TestClient, auth_headers):
 
 
 def test_raise_discrepancy_retry_does_not_duplicate(app, client: TestClient, auth_headers):
-    # A lost-response retry re-POSTs the identical payload; the append-only,
-    # DB-irreversible record must not be duplicated (ADR 0040 retry-safety).
+    # Repeat the POST as a client would after losing the first response.
     incident_id, run_id = _seed_succeeded_run(app, client, auth_headers)
     _finalize(client, auth_headers, incident_id, run_id)
     body = {"explanation": "The cited deploy postdates the spike."}
@@ -919,8 +911,6 @@ def test_disputed_conclusion_export_behavior(app, client: TestClient, auth_heade
         ).json()["markdown"]
 
     clean = export("clean")
-    # A clean export must not present the disputed conclusion as current fact: the
-    # causal account is withheld and the disputed state is prominent (PRD story 45).
     assert "**Status:** disputed" in clean
     assert "Disputed conclusion." in clean
     assert "withheld from this clean export" in clean

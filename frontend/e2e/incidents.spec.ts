@@ -52,13 +52,10 @@ test("create incident and view it in the workflow hub", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Analysis runs", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Postmortem" })).toBeVisible();
 
-  // Start an async analysis run and watch the six-stage status page. The UI
-  // polls run status (no streaming) until the run reaches a terminal state.
   await expect(page.getByRole("heading", { name: "No analysis runs yet" })).toBeVisible();
   await page.getByRole("button", { name: "Start analysis run" }).click();
   await expect(page.getByRole("heading", { name: "No analysis runs yet" })).toBeHidden();
 
-  // All six MVP stages render in order.
   for (const stage of [
     "Normalizing evidence",
     "Extracting incident facts",
@@ -70,16 +67,12 @@ test("create incident and view it in the workflow hub", async ({ page }) => {
     await expect(page.getByText(stage, { exact: true })).toBeVisible();
   }
 
-  // The run reaches succeeded via polling.
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  // Timeline candidates appear after the run, citing exact artifact lines and
-  // labeling the time-only timestamps as inferred (ADR 0019).
+  // Time-only evidence keeps its inferred timestamp label.
   await expect(page.getByText(/Timeline candidates/)).toBeVisible();
   await expect(page.getByText("api-errors.log:2")).toBeVisible();
   await expect(page.getByText("inferred").first()).toBeVisible();
-  // The verifying_citations stage stamped each citation, so its integrity badge
-  // shows verified next to the citation (ADR 0014).
   await expect(page.getByRole("img", { name: /Citation verified/ }).first()).toBeVisible();
   const citedSnippet = "14:32 api 500s spike";
   const citation = page.getByRole("button", { name: /api-errors\.log:2/ });
@@ -88,20 +81,13 @@ test("create incident and view it in the workflow hub", async ({ page }) => {
   await expect(page.getByRole("rowheader", { name: "2" })).toHaveClass(/bg-amber-100/);
   await expect(page.getByRole("cell", { name: citedSnippet })).toHaveClass(/bg-amber-50/);
 
-  // The drafting stage composed a structured postmortem; its summary and the
-  // clean/audit Markdown export controls render under the succeeded run.
   await expect(page.getByRole("button", { name: "Export clean" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export audit" })).toBeVisible();
 
-  // The included evidence is now locked: it shows the lock badge and the
-  // delete control is disabled.
   await page.getByRole("button", { name: "api-errors.log Logs 2 lines" }).click();
   await expect(page.getByText("Locked · in analysis")).toBeVisible();
   await expect(page.getByRole("button", { name: "Delete" })).toBeDisabled();
 
-  // Manage the incident lifecycle by hand: advancing the status persists through
-  // the new PATCH endpoint and the header badge reflects the new state, so an
-  // incident no longer stays stuck on "open" after work has progressed.
   await page.getByLabel("Incident status").selectOption("resolved");
   await expect(page.getByLabel("Incident status")).toHaveValue("resolved");
   await page.reload();
@@ -138,49 +124,35 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
 }) => {
   await page.goto(`${BASE}/incidents`);
 
-  // The demo-seed affordance lists the file-based scenario fixtures (ADR 0007).
   await expect(
     page.getByRole("heading", { name: "Seed a synthetic incident" }),
   ).toBeVisible();
-  // Several scenario families are listed; seed the canonical deploy one.
+  // Select by scenario title so fixture order can change.
   const deployCard = page
     .getByRole("listitem")
     .filter({ hasText: "Ambiguous deploy-related API error spike" });
   await deployCard.getByRole("button", { name: "Seed demo scenario" }).click();
 
-  // Seeding creates the incident, runs the pipeline on the bundled replay, and
-  // lands on the populated Review Surface.
   await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
   await expect(
     page.getByRole("heading", { name: "Ambiguous deploy-related API error spike" }),
   ).toBeVisible();
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  // Multiple ranked hypotheses with verified citations and contradicting
-  // evidence — the founder-demo trust path (ADR 0032). Two builder hypotheses
-  // plus the falsifier's proposed alternative are evidence-backed (ADR 0036).
   await expect(page.getByText(/RCA hypotheses · 3/)).toBeVisible();
   await expect(
     page.getByText("Deploy v184 connection-pool refactor regressed connection handling"),
   ).toBeVisible();
   await expect(page.getByRole("img", { name: /Citation verified/ }).first()).toBeVisible();
 
-  // The bounded expansion round surfaced a missed alternative, labeled distinctly
-  // and travelling the full citation/challenge/review path (ADR 0036, #30). It is
-  // shown as a proposed alternative, never as a root cause.
+  // The replay adds a candidate during expansion.
   await expect(
     page.getByText("Cache-node eviction shifted read load onto the primary database"),
   ).toBeVisible();
   await expect(page.getByText("proposed alternative").first()).toBeVisible();
 
-  // The unevidenced suspicion is separated into auditable Review Findings rather
-  // than presented as fact (ADR 0015).
   await expect(page.getByText(/Review findings · unsupported · 1/)).toBeVisible();
 
-  // The bounded falsifier challenged every hypothesis (ADR 0034 / #28): the
-  // Review Surface shows the challenge, its severity, a cited counterclaim that
-  // navigates to exact evidence, and the procedural gaps/tests — visible without
-  // opening any debug log (PRD user stories 88-89).
   await expect(page.getByText("Falsification challenge").first()).toBeVisible();
   await expect(page.getByText("material challenge").first()).toBeVisible();
   await expect(page.getByText("critical challenge").first()).toBeVisible();
@@ -189,40 +161,24 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   ).toBeVisible();
   await expect(page.getByText("Evidence gaps").first()).toBeVisible();
   await expect(page.getByText("Falsification tests").first()).toBeVisible();
-  // A counterclaim citation resolves to its exact immutable artifact line.
   await expect(
     page.getByRole("button", { name: /deploy-notes\.md:4/ }).first(),
   ).toBeVisible();
 
-  // The post-challenge Advisory Hypothesis Ranking shows its work: each
-  // hypothesis carries a "Why this rank" rationale and an advisory-rank badge, so
-  // a reviewer can see why one candidate ranks above another (ADR 0037, PRD #26
-  // user stories 17-19, 88). Ranking is a review aid, never a Root Cause Conclusion.
   await expect(page.getByText("Why this rank").first()).toBeVisible();
   await expect(page.getByText("advisory rank 1").first()).toBeVisible();
 
-  // The structured postmortem and its clean/audit exports rendered.
   await expect(page.getByRole("button", { name: "Export clean" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export audit" })).toBeVisible();
 
-  // Restricted run diagnostics expose the reasoning/retrieval provenance (ADR
-  // 0038, PRD #26 user stories 69-73, 88-89): collapsed by default so the normal
-  // review workflow is unchanged, it shows one record per reasoning-role call and
-  // the evidence each role retrieved — versions and counts, never prompts or
-  // artifact text.
   await page.getByRole("button", { name: /Run diagnostics/ }).click();
   await expect(page.getByText(/Model calls ·/)).toBeVisible();
   await expect(page.getByText(/Retrieval traces ·/)).toBeVisible();
   await expect(page.getByText("Builder").first()).toBeVisible();
   await expect(page.getByText("Falsifier").first()).toBeVisible();
   await expect(page.getByText(/cited/).first()).toBeVisible();
-  // Each model call exposes its sanitized structured outcome (references and
-  // counts only — never artifact text) so a reviewer can inspect what each role
-  // produced (issue #32).
   await expect(page.getByText("Structured outcome").first()).toBeVisible();
 
-  // The automated draft is labeled provisional: no human Root Cause Conclusion
-  // has been finalized, so it cannot be mistaken for one (ADR 0035, #29).
   await expect(
     page.getByRole("heading", { name: "Draft: Root cause not finalized" }),
   ).toBeVisible();
@@ -230,7 +186,6 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
     page.getByText(/This is an automated provisional postmortem/),
   ).toBeVisible();
 
-  // Provisional labeling survives into the exported Markdown (AC #2/#5).
   const download = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Export clean" }).click(),
@@ -240,11 +195,7 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   expect(exported).toContain("Draft: Root cause not finalized");
   expect(exported).toContain("**Status:** provisional");
 
-  // Human-in-the-loop finalization (ADR 0039, #33): accepting a hypothesis is a
-  // separate decision from concluding a root cause. The reviewer accepts the
-  // leading evidence-backed hypothesis, assigns it as the failure mechanism, and
-  // finalizes a Root Cause Conclusion — rendered distinctly from the advisory
-  // ranking, with the provisional draft label gone.
+  // Accepting a hypothesis and finalizing a cause are separate reviewer actions.
   await page.getByRole("button", { name: "Accept" }).first().click();
   const roleSelect = page.getByLabel(/Causal role for Deploy v184/);
   await expect(roleSelect).toBeVisible();
@@ -252,9 +203,6 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   await page
     .getByPlaceholder(/Summarize the causal account/)
     .fill("The v184 connection-pool refactor regressed connection handling.");
-  // Human Assumptions (ADR 0042, #36): an unevidenced reviewer belief recorded
-  // separately from the evidence-backed factors so it never reads as established
-  // fact (PRD #26 story 38).
   await page
     .getByLabel("Human assumptions")
     .fill("The on-call likely restarted the service manually before the rollback.");
@@ -264,20 +212,15 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   await expect(
     page.getByText("The v184 connection-pool refactor regressed connection handling."),
   ).toBeVisible();
-  // The human assumption renders in its own labeled section, never as a causal factor.
   await expect(page.getByText("not evidence-backed")).toBeVisible();
   await expect(
     page.getByText("The on-call likely restarted the service manually before the rollback."),
   ).toBeVisible();
-  // The failure mechanism is shown as the human conclusion, separate from the
-  // advisory ranking above.
   await expect(page.getByText("Failure mechanism").first()).toBeVisible();
-  // The provisional draft banner drops once a human conclusion exists.
   await expect(
     page.getByRole("heading", { name: "Draft: Root cause not finalized" }),
   ).toBeHidden();
 
-  // Finalization is immutable: the export now reflects the finalized conclusion.
   const finalizedDownload = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Export clean" }).click(),
@@ -286,27 +229,19 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   expect(finalizedMarkdown).toContain("## Root Cause Conclusion");
   expect(finalizedMarkdown).toContain("**Status:** finalized");
   expect(finalizedMarkdown).not.toContain("Draft: Root cause not finalized");
-  // The labeled human assumption is preserved in the export (ADR 0042, #36).
   expect(finalizedMarkdown).toContain("Human assumptions (not evidence-backed):");
   expect(finalizedMarkdown).toContain(
     "The on-call likely restarted the service manually before the rollback.",
   );
 
-  // Remediation review (ADR 0041, #35): generated remediation is a proposal, not
-  // committed work. The reviewer accepts one — linking it to the finalized causal
-  // factor — and the four states are distinguished in the panel and in exports.
   await expect(page.getByText(/Remediation review ·/)).toBeVisible();
   const remediationLink = page.getByLabel(/Accept link target/).first();
   await expect(remediationLink).toBeVisible();
-  // Option index 1 is the first real link target; the finalized causal factor
-  // sorts ahead of evidence gaps in the option list.
+  // The first option is a placeholder.
   await remediationLink.selectOption({ index: 1 });
   await page.getByRole("button", { name: "Accept proposal" }).first().click();
-  // The decision is recorded with provenance and never edits the generated text.
   await expect(page.getByText(/Decided by human/).first()).toBeVisible();
 
-  // A clean export now lists the accepted remediation as committed follow-up; an
-  // audit export groups every proposal by state (AC #4).
   const remediationClean = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Export clean" }).click(),
@@ -323,9 +258,6 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   );
   expect(remediationAuditMarkdown).toContain("**Accepted:**");
 
-  // Flagging an immutable conclusion as disputed (ADR 0040, #34): a reviewer records
-  // an append-only Conclusion Discrepancy without editing the conclusion. The
-  // conclusion is preserved but returns to unresolved, no longer authoritative.
   await page
     .getByPlaceholder(/Explain what is wrong with this conclusion/)
     .fill("The cited deploy postdates the error spike by several minutes.");
@@ -337,13 +269,11 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   await expect(
     page.getByText("The cited deploy postdates the error spike by several minutes."),
   ).toBeVisible();
-  // The immutable conclusion's causal account is still preserved for audit.
   await expect(
     page.getByText("The v184 connection-pool refactor regressed connection handling."),
   ).toBeVisible();
 
-  // A clean export withholds the disputed conclusion as current fact; an audit
-  // export preserves the conclusion and the discrepancy (AC #4).
+  // The audit export preserves the disputed account.
   const disputedClean = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Export clean" }).click(),
@@ -370,11 +300,6 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   );
 });
 
-// Superseding a disputed conclusion (ADR 0045, #39): a disputed Root Cause
-// Conclusion is resolved not by editing it but by finalizing a new immutable
-// Superseding Conclusion. This drives the same-run reinterpretation path end to
-// end — finalize, dispute, supersede — and checks that authority moves to the
-// successor while the disputed predecessor is preserved in the superseding chain.
 test("supersede a disputed conclusion with a reinterpretation", async ({ page }) => {
   await page.goto(`${BASE}/incidents`);
   const deployCard = page
@@ -385,8 +310,6 @@ test("supersede a disputed conclusion with a reinterpretation", async ({ page })
   await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  // Finalize an original Root Cause Conclusion from the leading evidence-backed
-  // hypothesis (accepting is a separate decision from concluding).
   await page.getByRole("button", { name: "Accept" }).first().click();
   await page.getByLabel(/Causal role for Deploy v184/).selectOption("failure_mechanism");
   await page
@@ -395,8 +318,6 @@ test("supersede a disputed conclusion with a reinterpretation", async ({ page })
   await page.getByRole("button", { name: "Finalize root cause conclusion" }).click();
   await expect(page.getByText("finalized by human")).toBeVisible();
 
-  // Dispute it (append-only Conclusion Discrepancy, ADR 0040): it returns to
-  // unresolved review and is no longer authoritative.
   await page
     .getByPlaceholder(/Explain what is wrong with this conclusion/)
     .fill("The cited deploy postdates the error spike by several minutes.");
@@ -405,8 +326,7 @@ test("supersede a disputed conclusion with a reinterpretation", async ({ page })
     page.getByRole("heading", { name: "Disputed — returned to unresolved review" }),
   ).toBeVisible();
 
-  // Resolve the dispute by superseding it (reinterpretation, same run): authority
-  // moves to the new conclusion and the disputed predecessor enters the chain.
+  // Resolve the dispute by reinterpreting the same run.
   await expect(page.getByText("Supersede this conclusion")).toBeVisible();
   await page.getByLabel(/Causal role for Deploy v184/).selectOption("failure_mechanism");
   await page
@@ -423,7 +343,6 @@ test("supersede a disputed conclusion with a reinterpretation", async ({ page })
   ).toBeHidden();
   await expect(page.getByText(/Superseding chain ·/)).toBeVisible();
 
-  // A clean export presents the authoritative successor and notes the provenance.
   const supersededClean = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Export clean" }).click(),
@@ -436,10 +355,6 @@ test("supersede a disputed conclusion with a reinterpretation", async ({ page })
   expect(supersededCleanMarkdown).toContain("Supersedes an earlier disputed conclusion");
 });
 
-// New-evidence supersession across runs (ADR 0045, #39): when new evidence is
-// needed, the reviewer starts a new analysis run and supersedes the disputed
-// predecessor from there. The new run's conclusion form offers the disputed
-// predecessor as a supersede target (it is not reachable any other way in the UI).
 test("supersede a disputed conclusion from a new analysis run", async ({ page }) => {
   await page.goto(`${BASE}/incidents`);
   const deployCard = page
@@ -449,7 +364,6 @@ test("supersede a disputed conclusion from a new analysis run", async ({ page })
   await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  // Finalize then dispute an original conclusion on the first run.
   await page.getByRole("button", { name: "Accept" }).first().click();
   await page.getByLabel(/Causal role for Deploy v184/).selectOption("failure_mechanism");
   await page
@@ -465,25 +379,18 @@ test("supersede a disputed conclusion from a new analysis run", async ({ page })
     page.getByRole("heading", { name: "Disputed — returned to unresolved review" }),
   ).toBeVisible();
 
-  // Start a second analysis run (the new-evidence path) and wait for both runs to
-  // finish (the new run polls through the six stages; offline runs can take a while).
   await page.getByRole("button", { name: "Start analysis run" }).click();
   await expect(page.getByText("succeeded", { exact: true })).toHaveCount(2, {
     timeout: 90_000,
   });
 
-  // Reachability is the crux of the finding: the new run's conclusion form exposes a
-  // supersede target selector that offers the disputed predecessor, so the new-evidence
-  // path is driveable from the UI (not API-only). The full cross-run supersede
-  // submission and its export behavior are covered by the backend API tests.
+  // The second run can resolve a dispute on the first.
   const targetSelect = page.getByLabel("Conclusion target");
   await expect(targetSelect).toBeVisible();
   await expect(
     targetSelect.getByRole("option", { name: /Supersede disputed conclusion/ }),
   ).toHaveCount(1);
 
-  // Choosing it switches the form into superseding mode (resolves the dispute by
-  // appending a successor rather than finalizing another original conclusion).
   await targetSelect.selectOption({ index: 1 });
   const newRunCard = page
     .locator("li")
@@ -500,8 +407,6 @@ test("run the evaluation suite and review the deterministic dashboard", async ({
 
   await page.getByRole("button", { name: "Run all evaluations" }).click();
 
-  // Each scenario family is a collapsible demo card (ADR 0006): deploy,
-  // dependency, config drift. Titles live in the always-visible toggle row.
   await expect(
     page.getByRole("button", { name: /Ambiguous deploy-related API error spike/ }),
   ).toBeVisible();
@@ -513,19 +418,13 @@ test("run the evaluation suite and review the deterministic dashboard", async ({
   });
   await expect(configDriftCard).toBeVisible();
 
-  // Expand one scenario to inspect its comparison (collapsed by default so the
-  // page opens as a short list, not a wall of detail).
   await configDriftCard.click();
 
-  // The deterministic floor passes and citation validity is reported mechanically.
   await expect(page.getByText("passing").first()).toBeVisible();
   await expect(page.getByText(/\d+\/\d+ verified/).first()).toBeVisible();
-  // No model configured in e2e, so the judge is honestly not scored — but the
-  // deterministic floor still stands (ADR 0010).
+  // The offline run has no judge score.
   await expect(page.getByText("not scored (no model)").first()).toBeVisible();
 
-  // Checks are summarized by default and explained behind an info toggle, which
-  // names each deterministic check.
   await page.getByRole("button", { name: "Explain checks" }).first().click();
   await expect(page.getByText("citation_integrity").first()).toBeVisible();
 });
@@ -546,23 +445,17 @@ test("seed the insufficient-evidence scenario and see a refusal, not a confident
   await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  // The system refuses rather than asserting a confident root cause (ADR 0032).
   await expect(
     page.getByText("Insufficient evidence — no confident root cause asserted"),
   ).toBeVisible();
-  // Refusal and provisional labeling coexist: a refused run is still a draft
-  // pending a human conclusion (ADR 0035, #29 AC #4).
   await expect(
     page.getByRole("heading", { name: "Draft: Root cause not finalized" }),
   ).toBeVisible();
-  // It stays useful: it says what to collect next (AC #5).
   await expect(page.getByText("Suggested next evidence")).toBeVisible();
   await expect(
     page.getByText(/Collect timestamped logs spanning the incident window/),
   ).toBeVisible();
-  // No confident hypotheses are presented.
   await expect(page.getByText(/RCA hypotheses ·/)).toBeHidden();
-  // The source evidence remains available for review.
   await expect(page.getByRole("button", { name: /sparse-notes\.md/ })).toBeVisible();
 });
 

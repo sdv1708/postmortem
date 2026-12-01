@@ -1,10 +1,4 @@
-"""API tests for the restricted run-diagnostics resource (ADR 0038, PRD #26).
-
-The diagnostics endpoint exposes reasoning/retrieval provenance for one run —
-component versions, ordered retrieved Chunk references, token usage, hashes, and
-structured outcomes — behind the single-user gate, without changing the normal
-Review Surface workflow.
-"""
+"""Run diagnostics expose reproducibility metadata behind the authenticated API."""
 
 from __future__ import annotations
 
@@ -126,8 +120,6 @@ def test_diagnostics_does_not_leak_sensitive_evidence(app, client, auth_headers)
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    # The diagnostics payload exposes references and hashes only — never the
-    # artifact text, prompts, or raw responses (PRD user stories 71, 73).
     assert MARKER not in resp.text
 
 

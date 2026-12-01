@@ -39,7 +39,6 @@ def test_run_all_scenarios_and_list_them(client: TestClient, app, auth_headers):
     assert deploy["warning_code_counts"]
     assert deploy["judge_scores"]["overall"] > 0
     assert deploy["experiment_metadata"]["model_provider"] == "scenario-replay:deploy-ambiguity"
-    # Cost metrics are recorded beside the quality signals (PRD #38).
     assert deploy["model_calls"] > 0
     assert deploy["latency_ms"] >= 0
     assert "total_tokens" in deploy
@@ -52,8 +51,6 @@ def test_run_all_scenarios_and_list_them(client: TestClient, app, auth_headers):
         c["name"] == "causal_challenge_coverage" and not c["passed"]
         for c in baseline["checks"]
     )
-    # The baseline raises no Counterclaims, so it cannot surface the scenario's
-    # known counterevidence — the multi-pass run does (PRD #38).
     assert any(
         c["name"] == "counterevidence_coverage" and c["passed"] for c in deploy["checks"]
     )
@@ -86,7 +83,6 @@ def test_run_single_scenario(client: TestClient, app, auth_headers):
     )
     assert res.status_code == 201
     runs = res.json()
-    # Both configurations of the single scenario are recorded (PRD #38).
     assert len(runs) == 2
     assert {r["scenario_id"] for r in runs} == {"config-drift"}
     assert {r["analysis_mode"] for r in runs} == {"multi_pass", "builder_only"}
@@ -100,8 +96,6 @@ def test_unknown_scenario_returns_404(client: TestClient, auth_headers):
 
 
 def test_judge_is_not_required_for_citation_validity(client: TestClient, auth_headers):
-    # No judge injected and no model configured (test settings) → judge_scores is
-    # null, but the deterministic citation floor is still reported (ADR 0010).
     res = client.post(
         "/api/evaluations", json={"scenario_id": "deploy-ambiguity"}, headers=auth_headers
     )

@@ -72,12 +72,8 @@ def _run(session, falsifier):
 
 
 def test_falsification_round_never_touches_remediation(fresh_session):
-    """The Falsification Round challenges causal reasoning only (ADR 0041).
-
-    A falsifier that emits counterclaims, evidence gaps, and a proposed alternative
-    runs to completion, yet every generated Remediation Proposal is left in its
-    generated 'proposed' state with no decision — remediation review is a separate
-    human action after the run (CONTEXT "Causal Falsification vs Remediation Review").
+    """Falsification challenges causal reasoning. Only a reviewer can accept or reject
+    remediation.
     """
     counterclaim = FalsificationCounterclaim(statement="No deploy diff exists", evidence=[])
 
@@ -115,7 +111,6 @@ def test_decision_preserves_generated_text(fresh_session):
         RemediationDecisionCreate(decision="deferred", rationale="Revisit next quarter."),
         _PRINCIPAL,
     )
-    # The generated text is never edited by a decision (ADR 0016).
     assert updated.description == original
     assert updated.review_status == "deferred"
     assert updated.decided_by_principal == "reviewer-1"
@@ -133,7 +128,7 @@ def test_list_proposals_rejects_cross_incident_run(fresh_session):
 
 
 def test_db_check_blocks_accepted_without_link(fresh_session):
-    """The accepted-link contract is a DB trust floor on fresh databases (ADR 0041)."""
+    """The database enforces the link requirement for accepted proposals."""
     incident_id, run_id = _run(fresh_session, FakeFalsifier())
     hypothesis = (
         fresh_session.query(Hypothesis).filter(Hypothesis.run_id == run_id).first()

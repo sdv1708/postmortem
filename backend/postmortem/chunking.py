@@ -6,15 +6,10 @@ from typing import Final, Protocol
 
 from .timestamps import parse_timestamp
 
-# Versioned Chunking Strategy identity recorded in Experiment Metadata (ADR
-# 0025). Bump this string whenever the chunking rules change so runs produced by
-# different rule sets stay comparable.
+# Bump when chunk boundaries or overlap rules change.
 CHUNKING_STRATEGY_VERSION: Final[str] = "source-aware-1"
 
-# Line-window sizing for the source types that use fixed windows. Windows are
-# in *lines* (ADR 0027: line-window chunking), and overlap is 15% of the window
-# rounded down, with a floor of one line so consecutive windows always share a
-# boundary line and no event is lost between chunks.
+# Neighboring windows share at least one line so events at a boundary appear in both.
 _LOG_WINDOW_LINES: Final[int] = 40
 _DEFAULT_WINDOW_LINES: Final[int] = 60
 _OVERLAP_RATIO: Final[float] = 0.15
@@ -22,12 +17,8 @@ _OVERLAP_RATIO: Final[float] = 0.15
 
 @dataclass(frozen=True)
 class Chunk:
-    """A retrieval-aid chunk of an Artifact.
-
-    Chunks are NOT durable citation targets (ADR 0027): EvidenceRefs point to
-    Artifact line ranges, because chunk boundaries can change across strategy
-    versions. ``line_start``/``line_end`` are 1-based and inclusive, matching the
-    Artifact line addressing used everywhere else.
+    """Retrieval window with one-based, inclusive line numbers in the source artifact.
+    Citations refer to those source lines.
     """
 
     source_type: str
@@ -42,7 +33,7 @@ class Chunk:
 
 
 class ChunkingStrategy(Protocol):
-    """Splits Artifact bodies into retrieval chunks (ADR 0009 kept interface)."""
+    """Split an artifact into ordered retrieval windows."""
 
     @property
     def version(self) -> str: ...
@@ -66,12 +57,7 @@ def _window_chunks(
     *,
     base_line: int = 1,
 ) -> list[Chunk]:
-    """Fixed line-window chunking with 15% overlap (ADR 0027).
-
-    ``base_line`` is the 1-based Artifact line number of ``lines[0]`` so callers
-    that pre-split a body (e.g. paragraph blocks) still emit Artifact-accurate
-    line ranges.
-    """
+    """Fixed line-window chunking with 15% overlap."""
     total = len(lines)
     if total == 0:
         return []
@@ -114,13 +100,7 @@ _HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}\s+\S")
 
 
 def _blocks_by_blank_lines(lines: list[str]) -> list[tuple[int, list[str]]]:
-    """Group lines into blocks separated by blank lines or note headings.
-
-    Returns (base_line, block_lines) where base_line is the 1-based Artifact
-    line of the block's first line. Blank separator lines are dropped from the
-    blocks but still counted so line numbers stay accurate. Markdown headings
-    begin a new block so human-note section boundaries survive chunking.
-    """
+    """Split on blank lines and headings. Each block retains its original 1-based start line."""
     blocks: list[tuple[int, list[str]]] = []
     current: list[str] = []
     current_base = 1
@@ -188,17 +168,8 @@ def _timestamp_aware_window_chunks(
 
 
 class SourceAwareLineWindowChunker:
-    """Source-type-aware line-window chunking with 15% overlap (ADR 0027).
-
-    Rules, per the PRD:
-    - logs: timestamp-aware fixed line windows (smaller windows; overlap keeps
-      boundary events from being lost).
-    - stack_trace: kept together as a single chunk when possible so a frame
-      sequence is never split.
-    - incident_notes: preserve paragraph/heading boundaries (blank-line blocks);
-      a very long paragraph still falls back to windowing.
-    - deployment_notes: small release-entry chunks (one block per release entry).
-    - other / unknown: default fixed line windows.
+    """Preserve stack traces and note paragraphs when possible. Split long blocks and
+    logs into overlapping line windows.
     """
 
     @property

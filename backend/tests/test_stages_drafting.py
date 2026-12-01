@@ -79,9 +79,7 @@ def test_drafting_persists_one_structured_postmortem(fresh_session):
 
     assert run.status == "succeeded"
     postmortem = _postmortem(fresh_session, run.id)
-    # Composed from the verified structured outputs (ADR 0012): the summary
-    # restates real counts but does not name a leading hypothesis before support
-    # filtering. Lessons are the hypotheses' unknowns.
+    # Drafting happens before support classification, so the summary cannot name a leading cause.
     assert "2 root-cause hypotheses were generated for evidence review" in postmortem.summary
     assert "Deploy regressed the pool" not in postmortem.summary
     assert "Vague guess" not in postmortem.summary
@@ -117,8 +115,6 @@ def test_drafting_refuses_when_the_model_returns_no_hypotheses(fresh_session):
     _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # An empty RCA result (no evidence-backed hypotheses) must produce a refusal,
-    # not a confident postmortem (ADR 0032 / 0015).
     run = AnalysisService(
         fresh_session,
         llm_client=FakeLLMClient(['{"hypotheses": []}']),
@@ -173,8 +169,6 @@ def test_drafting_introduces_no_new_factual_claims(fresh_session):
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # Drafting only composes existing claims (ADR 0026): it adds no citations and
-    # no hypotheses, and the Postmortem itself owns no EvidenceRefs.
     assert counts["refs_before"] == counts["refs_after"]
     assert counts["hyps_before"] == counts["hyps_after"]
     assert not hasattr(_postmortem(fresh_session, run.id), "evidence_refs")
@@ -190,8 +184,6 @@ def test_drafting_composer_is_swappable(fresh_session):
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # The injected template produced the persisted postmortem, and it was handed
-    # the run's structured outputs (ADR 0009).
     assert len(composer.calls) == 1
     context = composer.calls[0]
     assert context.incident_title == "Drafting"

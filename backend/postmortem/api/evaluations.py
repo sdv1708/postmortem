@@ -16,12 +16,8 @@ router = APIRouter(prefix="/api/evaluations", tags=["evaluations"], dependencies
 
 
 def _resolve_judge(request: Request) -> PostmortemJudge | None:
-    """Build the judge for evaluation, or None when no model is configured.
-
-    A test/dev hook (``app.state.evaluation_judge``) takes precedence so the judge
-    can be replayed deterministically; otherwise the configured provider drives an
-    ``LLMPostmortemJudge`` (ADR 0011), and an offline environment scores no judge —
-    the deterministic check floor stands alone (ADR 0010).
+    """Prefer an injected replay judge. Use the configured model when available,
+    otherwise run only deterministic checks.
     """
     injected = getattr(request.app.state, "evaluation_judge", None)
     if injected is not None:
@@ -36,10 +32,8 @@ def _resolve_judge(request: Request) -> PostmortemJudge | None:
 def list_evaluations(
     db: Session = Depends(get_db), workspace_id: str = Depends(get_workspace_id)
 ) -> list[EvaluationRunRead]:
-    """Past Evaluation Runs for the dev dashboard, newest first (ADR 0010).
-
-    Scoped to the caller: shared scenario benchmarks plus this visitor's own
-    incident evaluations.
+    """Return shared scenario benchmarks and this workspace's incident evaluations,
+    newest first.
     """
     runs = EvaluationRunner(db).list_recorded(workspace_id)
     return [EvaluationRunRead.model_validate(evaluation_run_read(run)) for run in runs]
@@ -49,15 +43,10 @@ def list_evaluations(
 def run_evaluations(
     payload: EvaluationRunCreate, request: Request, db: Session = Depends(get_db)
 ) -> list[EvaluationRunRead]:
-    """Run evaluation over one or all scenarios and record the results (ADR 0022).
-
-    Each scenario is run in an ephemeral database independent of product Incident
-    data; only the Evaluation Run results are persisted.
-    """
+    """Evaluate one or all bundled scenarios in isolated databases and persist the results."""
     runner = EvaluationRunner(db, judge=_resolve_judge(request))
     try:
-        # Each scenario records both the multi-pass and Builder-Only Baseline
-        # configurations (PRD #38), so both shapes return a list of rows.
+        # Each scenario produces one multi-pass result and one builder-only result.
         if payload.scenario_id is not None:
             recorded = runner.run_and_record(payload.scenario_id)
         else:

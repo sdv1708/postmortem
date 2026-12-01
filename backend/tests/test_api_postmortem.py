@@ -108,8 +108,6 @@ def test_get_postmortem_returns_structured_document(app, client: TestClient, aut
     body = resp.json()
     assert body["incident_title"] == "PM incident"
     assert body["composer_version"] == "postmortem-template-2"
-    # An automated run produces a provisional draft, never a finalized conclusion
-    # (ADR 0035, PRD #26 stories 26-28).
     assert body["conclusion_status"] == "provisional"
     assert "2 root-cause hypotheses were generated for evidence review" in body["summary"]
     assert "Primary cause" not in body["summary"]
@@ -119,7 +117,6 @@ def test_get_postmortem_returns_structured_document(app, client: TestClient, aut
     # The structured read is the full source of truth — it includes all
     # hypotheses (the clean/audit split is an export concern, not a read concern).
     assert {h["title"] for h in body["hypotheses"]} == {"Primary cause", "Alternative cause"}
-    # Impact is a run-level section shown once, not nested per hypothesis (ADR 0033).
     assert "impact_claims" not in body["hypotheses"][0]
     assert [c["description"] for c in body["impact_claims"]] == ["Customers errored"]
 
@@ -152,11 +149,9 @@ def test_get_postmortem_exposes_refusal_when_evidence_is_insufficient(
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    # The API surfaces a structured refusal, not a confident narrative (AC #2/#3).
     assert body["evidence_sufficiency"] == "insufficient"
     assert body["hypotheses"] == []
     assert "not enough evidence to write a confident postmortem" in body["summary"]
-    # It stays useful: what is missing and what to collect next (AC #5).
     assert body["evidence_gaps"]
     assert body["next_validation_steps"]
 
@@ -187,13 +182,11 @@ def test_export_marks_provisional_in_both_modes(app, client: TestClient, auth_he
         )
         assert resp.status_code == 200, resp.text
         markdown = resp.json()["markdown"]
-        # Provisional labeling survives through export in either mode (AC #2/#5).
         assert "Draft: Root cause not finalized" in markdown
         assert "**Status:** provisional" in markdown
 
 
 def test_refused_run_postmortem_is_provisional(app, client: TestClient, auth_headers):
-    # Refusal and provisional labeling coexist (AC #4).
     incident_id, run_id = _seed_refused_run(app, client, auth_headers)
     resp = client.get(
         f"/api/incidents/{incident_id}/analysis-runs/{run_id}/postmortem", headers=auth_headers
@@ -235,7 +228,6 @@ def test_clean_export_omits_unsupported_hypothesis(app, client: TestClient, auth
     markdown = body["markdown"]
     assert "# Postmortem — PM incident" in markdown
     assert "Primary cause" in markdown
-    # Unsupported claims never appear as fact in a clean export (ADR 0015).
     assert "Alternative cause" not in markdown
     assert "Review findings" not in markdown
 

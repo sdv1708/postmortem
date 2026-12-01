@@ -1,11 +1,4 @@
-"""Unit tests for the bounded causal-analysis primitives (ADR 0043).
-
-These cover the Reasoning Budget ledger and the Targeted Repair helper in
-isolation — call/repair/total/token/retrieval accounting and the single bounded
-re-invocation contract — without driving the whole stage. The deep-stage
-behavior (successful repair, failed repair, budget exhaustion, preserved
-outputs, no degraded builder-only success) is exercised in test_stages_repair.py.
-"""
+"""Exercise the reasoning budget and targeted repair independently of stage execution."""
 
 from __future__ import annotations
 
@@ -39,8 +32,7 @@ def test_budget_as_metadata_round_trips_limits():
 
 
 def test_normal_calls_cannot_consume_the_reserved_repair_budget():
-    # One normal call allowed, plus one reserved repair: a second *normal* call is
-    # rejected even though the repair slot is still free (ADR 0043).
+    # A spare repair slot cannot fund a second normal call.
     ledger = _ledger(max_calls_per_role=1, repair_calls_per_role=1, max_total_calls=10)
     ledger.charge_call("builder", "builder:generate")
     with pytest.raises(CausalAnalysisError) as excinfo:
@@ -107,7 +99,6 @@ def test_targeted_repair_returns_first_output_when_gate_passes():
         validate=lambda output: None,
     )
     assert result == "ok"
-    # Successful role is invoked exactly once — never re-run (AC #3).
     assert calls == [()]
     assert ledger.snapshot()["roles"]["builder"] == {
         "calls": 1,
@@ -199,9 +190,7 @@ def test_targeted_repair_fails_when_repair_budget_is_gone():
 
 
 def test_gate_error_raised_during_production_is_repaired():
-    # A role that cannot produce valid output at all (raises a gate error while
-    # producing, e.g. a falsifier that cannot challenge) still travels the single
-    # repair path.
+    # A role that raises before returning output still gets one repair attempt.
     ledger = _ledger()
     attempts = 0
 

@@ -21,13 +21,7 @@ def _utcnow() -> datetime:
 
 
 class StageFailedError(RuntimeError):
-    """Raised by an executor when a stage exhausts its single retry (ADR 0029).
-
-    ``failure_code`` and ``failed_substep`` are set only when the failure is a
-    controlled Causal Analysis Stage failure (ADR 0043) — an exhausted Targeted
-    Repair or Reasoning Budget — so the run can record machine-readable failed-run
-    diagnostics. They stay None for generic stage failures.
-    """
+    """A stage failed. Controlled causal failures also identify the failed substep and code."""
 
     def __init__(
         self,
@@ -45,14 +39,8 @@ class StageFailedError(RuntimeError):
 
 
 class StageRecorder:
-    """Persists Run Stage Events for one run (ADR 0021).
-
-    The recorder owns the session write for stage events so the executor stays
-    free of transaction concerns while the AnalysisService keeps the session
-    boundary (ADR 0004). Each event is flushed as it is created or updated so
-    callers sharing the transaction can observe stage order. HTTP pollers see
-    progress when execution runs outside the POST request and commits through
-    its own session.
+    """Persist ordered stage attempts. Background runs commit each transition so HTTP
+    clients can poll progress.
     """
 
     def __init__(
@@ -148,19 +136,13 @@ def _elapsed_ms(start: datetime | None, end: datetime | None) -> int | None:
     return max(0, int((end - start).total_seconds() * 1000))
 
 
-# A stage's work. Returns optional {"warning_codes": [...], "usage": {...}};
-# raising signals stage failure. `attempt` lets a runner behave differently on
-# the retry, which the tests use to exercise the single-retry path (ADR 0029).
+# Runners may return warning codes and usage. An exception signals a failed attempt.
 StageRunner = Callable[[str, int, AnalysisRun], dict | None]
 
 
 def _normalize_outcome(result: object) -> dict:
-    """Coerce a stage runner's return into an outcome dict.
-
-    ``None`` (the common "nothing to report" case) becomes an empty dict. A
-    non-dict return is a programming error in the stage runner; treating it as a
-    stage failure keeps the failure inside the per-stage retry/record path
-    rather than escaping as an uncaught exception.
+    """Treat a missing outcome as empty and reject malformed results inside the stage
+    retry path.
     """
     if result is None:
         return {}
@@ -170,34 +152,19 @@ def _normalize_outcome(result: object) -> dict:
 
 
 def _noop_stage_runner(stage: str, attempt: int, run: AnalysisRun) -> dict | None:
-    """Default stage work until the real pipeline lands (#5 placeholder body).
-
-    No LLM is wired in yet (that arrives in #7), so each stage succeeds with no
-    warnings or usage. The orchestration, persistence, retry, and observability
-    contract around the stages is what this slice makes real.
-    """
+    """No-op used when the executor has no stage runner."""
     return None
 
 
 class RunExecutor(Protocol):
-    """Executes the work of an Analysis Run (ADR 0009 kept interface).
-
-    Implementations advance the run through its stages, recording a Run Stage
-    Event per attempt through the injected recorder, and raise to signal that a
-    stage has failed after its single retry.
-    """
+    """Execute a run and record each stage attempt."""
 
     def execute(self, run: AnalysisRun, recorder: StageRecorder) -> None: ...
 
 
 class StagedRunExecutor:
-    """Default executor: the six-stage DB-persisted pipeline (ADR 0026).
-
-    Runs the six MVP stages in order. Each stage is attempted at most twice —
-    the original try plus one retry (ADR 0029) — and every attempt is persisted
-    as a Run Stage Event before the next stage starts. If a stage still fails
-    after its retry, the executor raises `StageFailedError`; later stages never
-    run, and the stage events already persisted remain inspectable.
+    """Execute stages in order with at most one retry each. Controlled causal failures
+    have already used their own recovery path.
     """
 
     def __init__(self, stage_runner: StageRunner | None = None) -> None:
@@ -209,19 +176,14 @@ class StagedRunExecutor:
 
     def _run_stage(self, stage: str, run: AnalysisRun, recorder: StageRecorder) -> None:
         last_error = "unknown error"
-        for attempt in (1, 2):  # original attempt + at most one retry (ADR 0029)
+        for attempt in (1, 2):
             event = recorder.begin(stage, attempt)
             try:
                 result = self._stage_runner(stage, attempt, run)
                 outcome = _normalize_outcome(result)
             except CausalAnalysisError as exc:
-                # The Causal Analysis Stage already consumed its bounded recovery
-                # through one Targeted Repair per role (ADR 0043). A controlled
-                # failure here is terminal: the whole-stage retry must not re-run the
-                # already-succeeded roles, and a controlled budget/repair failure is
-                # deterministic, so a second attempt would only repeat it. Fail the
-                # stage immediately, preserving the inspectable prior substep outputs,
-                # and carry the machine-readable code/substep for failed-run diagnostics.
+                # A controlled causal failure is terminal. Replaying the stage would repeat
+                # successful roles and spend their budgets again.
                 last_error = str(exc)
                 recorder.fail(event, last_error)
                 log_event(
@@ -264,11 +226,7 @@ class StagedRunExecutor:
 
 
 class PlaceholderRunExecutor:
-    """Minimal executor that records no stages and does no work.
-
-    Retained for tests and trivial swappability demos (ADR 0009). The default
-    product executor is `StagedRunExecutor`.
-    """
+    """Test executor that completes a run without recording stages."""
 
     def execute(self, run: AnalysisRun, recorder: StageRecorder) -> None:
         return None

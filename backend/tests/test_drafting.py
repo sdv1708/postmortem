@@ -45,10 +45,8 @@ def _context(**overrides) -> PostmortemComposerContext:
 
 def test_composer_summary_restates_structured_facts_only():
     draft = DeterministicPostmortemComposer().compose(_context())
-    # Every clause is grounded in a count or an anchor that an earlier verified
-    # stage already produced. Hypothesis titles are intentionally omitted because
-    # drafting runs before support filtering and clean exports include this
-    # summary as authoritative narrative.
+    # Clean exports reuse this summary. Drafting must omit hypothesis titles until support is
+    # checked.
     assert "Checkout API outage" in draft.summary
     assert "2 evidence artifacts" in draft.summary
     assert "3 events from 14:28 to 14:45" in draft.summary
@@ -91,7 +89,7 @@ def test_composer_flags_all_assumptions():
     assert "Every hypothesis is currently an assumption" in draft.summary
 
 
-# --- Refusal on insufficient evidence (ADR 0032 / 0015) --------------------
+# Insufficient evidence
 
 
 def test_composer_marks_sufficient_when_a_hypothesis_is_evidence_backed():
@@ -120,8 +118,6 @@ def test_composer_refuses_when_no_hypothesis_is_evidence_backed():
     assert any("no timestamps" in gap for gap in draft.evidence_gaps)
     assert any("logs" in gap for gap in draft.evidence_gaps)
     assert any("timestamped logs" in step for step in draft.next_validation_steps)
-    # Refusal guidance is procedural — it invents no incident facts (ADR 0026):
-    # nothing references the (absent) hypotheses or a fabricated cause.
     assert "root cause is" not in " ".join(draft.evidence_gaps).lower()
 
 
@@ -191,7 +187,6 @@ def _postmortem() -> PostmortemRead:
             )
         ],
     )
-    # Impact is run-level now (ADR 0033): one impact claim owned by the run.
     impact_claims = [
         ImpactClaimRead(
             id="imp-1", sequence=1, description="Users saw elevated 500s",
@@ -239,14 +234,11 @@ def test_clean_export_omits_unsupported_claims():
     assert "## Open questions" in markdown
     assert "## Lessons learned" not in markdown
     assert "Deploy v184 regressed the pool" in markdown
-    # The unsupported claim must not appear as fact in a clean export (ADR 0015).
     assert "Sunspot interference theory" not in markdown
     assert "Review findings" not in markdown
     # Supported + partial impact is part of the clean narrative.
     assert "Users saw elevated 500s" in markdown
-    # Generated remediation is a candidate, not committed work (ADR 0041): an
-    # undecided ('proposed') proposal is not listed in a clean export; it is noted
-    # as pending review instead.
+    # Undecided proposals appear as pending review in clean exports.
     assert "Add pool-size regression alert" not in markdown
     assert "pending review" in markdown
 
@@ -255,8 +247,6 @@ def test_audit_export_includes_unsupported_claims_labeled():
     markdown = render_markdown(_postmortem(), ExportMode.AUDIT)
     assert "**Export mode:** audit" in markdown
     assert "Audit export" in markdown
-    # The unsupported claim is retained, in a clearly marked review section, with
-    # its rationale (ADR 0015).
     assert "Review findings (unsupported & assumptions)" in markdown
     assert "Sunspot interference theory" in markdown
     assert "No supporting evidence was cited." in markdown
@@ -264,9 +254,7 @@ def test_audit_export_includes_unsupported_claims_labeled():
 
 
 def test_export_numbers_hypotheses_by_advisory_rank_and_labels_leader():
-    # A critically challenged advisory leader is numbered by its advisory rank and
-    # labeled wherever it is rendered, so the ranking is never read as confidence
-    # (ADR 0037, PRD #26 user stories 21-22).
+    # A critically challenged leader still carries its warning in the exported ranking.
     leader = _hypothesis(
         rank=2,
         title="Cache eviction shifted read load",
@@ -285,15 +273,13 @@ def test_export_numbers_hypotheses_by_advisory_rank_and_labels_leader():
     postmortem = _postmortem()
     postmortem.hypotheses = [leader, runner_up]
     markdown = render_markdown(postmortem, ExportMode.CLEAN)
-    # Numbered by advisory rank (leader is builder #2 but advisory #1).
+    # The second generated candidate ranks first after review.
     assert "### 1. Cache eviction shifted read load" in markdown
     assert "### 2. Deploy v184 regressed the pool" in markdown
     assert "_(Leading but critically challenged)_" in markdown
 
 
 def test_provisional_label_present_in_clean_and_audit_exports():
-    # Both export modes must carry the provisional label so a shared draft can
-    # never read as a finalized human conclusion (ADR 0035, PRD #26 stories 27-28).
     for mode in (ExportMode.CLEAN, ExportMode.AUDIT):
         markdown = render_markdown(_postmortem(), mode)
         assert "Draft: Root cause not finalized" in markdown
@@ -303,7 +289,6 @@ def test_provisional_label_present_in_clean_and_audit_exports():
 
 
 def test_provisional_export_asserts_no_root_cause_conclusion():
-    # A provisional draft never states an established root cause (ADR 0035).
     markdown = render_markdown(_postmortem(), ExportMode.CLEAN)
     assert "no root cause has been established" in markdown.lower()
     assert "root cause conclusion" not in markdown.lower().replace(
@@ -321,7 +306,6 @@ def test_finalized_postmortem_omits_provisional_label():
 
 
 def test_refusal_export_remains_provisional():
-    # Insufficient-evidence refusal and provisional labeling coexist (AC #4).
     refused = _postmortem().model_copy(
         update={
             "evidence_sufficiency": "insufficient",
@@ -378,16 +362,12 @@ def _conclusion(*, disputed: bool) -> RootCauseConclusionRead:
 
 
 def _disputed_postmortem() -> PostmortemRead:
-    # A finalized-then-disputed conclusion: the read model reports "disputed" and
-    # carries the conclusion plus its recorded discrepancies (ADR 0040).
     return _postmortem().model_copy(
         update={"conclusion_status": "disputed", "conclusion": _conclusion(disputed=True)}
     )
 
 
 def test_clean_export_withholds_disputed_conclusion():
-    # A clean export must not present a disputed conclusion as current fact: the
-    # causal account is withheld and the disputed state is prominent (ADR 0040, AC #4).
     markdown = render_markdown(_disputed_postmortem(), ExportMode.CLEAN)
     assert "**Status:** disputed" in markdown
     assert "Disputed conclusion." in markdown
@@ -428,8 +408,6 @@ def test_finalized_conclusion_clean_export_still_authoritative():
 def test_markdown_is_derived_only_from_structured_data():
     postmortem = _postmortem()
     markdown = render_markdown(postmortem, ExportMode.AUDIT)
-    # Every rendered claim/snippet traces to a structured field; the renderer adds
-    # only static section labels, never new incident facts (ADR 0012).
     assert postmortem.summary in markdown
     assert postmortem.hypotheses[0].summary in markdown
     assert "api.log:2" in markdown  # impact citation, from the EvidenceRef

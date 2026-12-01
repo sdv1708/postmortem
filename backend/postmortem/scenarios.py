@@ -18,24 +18,16 @@ from .llm import LLMResponse
 from .rca import RcaGenerationOutput
 from .verification import ClaimSupportJudgment, ClaimSupportStatus, ClaimToVerify
 
-# File-based synthetic Incident Scenarios (ADR 0007). Fixtures live as files —
-# a Scenario Manifest, evidence files, and a Ground-Truth Postmortem — so demo
-# seeding and evaluation stay reproducible and the canonical deploy scenario is
-# not the only shape the pipeline is tuned against (ADR 0006).
+# Scenario fixtures bundle evidence and a reference postmortem for repeatable demos
+# and evaluation.
 SCENARIOS_DIR: Final[Path] = Path(__file__).resolve().parent.parent / "scenarios"
 
-# Versioned identity for the bundled scenario claim-support replay, recorded in
-# Experiment Metadata (ADR 0025) so a replayed demo run is never mistaken for a
-# live semantic judgment.
+# Record replay judgments separately from live model judgments.
 SCENARIO_CLAIM_SUPPORT_VERSION: Final[str] = "scenario-replay-claim-support-1"
 
 
 class ScenarioValidationError(ValueError):
-    """A scenario fixture is malformed or references missing files/content.
-
-    Raised by ``load_scenario`` so a broken demo fixture fails fast and loudly
-    (ADR 0007 reproducibility) rather than producing a half-seeded incident.
-    """
+    """A scenario fixture is malformed or references missing files/content."""
 
 
 class ScenarioNotFoundError(LookupError):
@@ -60,9 +52,6 @@ class ClaimSupportOverride:
     rationale: str
 
 
-# The causal roles a Root Cause Conclusion assigns (ADR 0039): exactly one
-# Failure Mechanism, with optional repeatable Triggers and Amplifying Conditions.
-# Expected causal factors in a Scenario Manifest are scored against these roles.
 VALID_CAUSAL_ROLES: Final[frozenset[str]] = frozenset(
     {"failure_mechanism", "trigger", "amplifying_condition"}
 )
@@ -70,13 +59,7 @@ VALID_CAUSAL_ROLES: Final[frozenset[str]] = frozenset(
 
 @dataclass(frozen=True)
 class ExpectedCausalFactor:
-    """A causal factor family + role the scenario expects a sound run to support.
-
-    ``family`` must be one of the scenario's ``expected_hypothesis_families`` so an
-    expectation can never reference a family the scenario did not declare; ``role``
-    must be a valid causal role (ADR 0039). Used by the deterministic
-    causal-role-constraints check, never by the judge.
-    """
+    """A causal factor family + role the scenario expects a sound run to support."""
 
     family: str
     role: str
@@ -84,12 +67,7 @@ class ExpectedCausalFactor:
 
 @dataclass(frozen=True)
 class CausalCounterevidence:
-    """Known counterevidence a falsifier should surface, cited to real evidence.
-
-    Counterevidence *is* evidence (CONTEXT "Counterclaim"), so each entry points
-    at an immutable Artifact line range in the scenario; the loader validates the
-    reference so a manifest can never name evidence that does not exist.
-    """
+    """Known counterevidence a falsifier should surface, cited to real evidence."""
 
     description: str
     source_name: str
@@ -99,14 +77,7 @@ class CausalCounterevidence:
 
 @dataclass(frozen=True)
 class CausalEvaluationExpectations:
-    """Structured Causal Evaluation Expectations for a scenario (PRD #38, ADR 0044).
-
-    Enables deterministic causal checks without depending on exact generated
-    wording (CONTEXT "Causal Evaluation Expectations"): the expected causal factor
-    families and roles, known counterevidence, plausible rejected alternatives,
-    critical Evidence Gaps, whether the scenario should refuse, and the overclaims
-    a confident-but-shallow run must not make.
-    """
+    """Structured Causal Evaluation Expectations for a scenario."""
 
     expected_factors: tuple[ExpectedCausalFactor, ...]
     known_counterevidence: tuple[CausalCounterevidence, ...]
@@ -118,12 +89,7 @@ class CausalEvaluationExpectations:
 
 @dataclass(frozen=True)
 class LoadedScenario:
-    """A validated scenario fixture ready to seed into product data.
-
-    ``rca_replay`` is the parsed RCA model output that still cites evidence by
-    ``source_name``; it is resolved to artifact ids at seed time so human authors
-    never hand-write UUIDs.
-    """
+    """A validated fixture. Seeding resolves replay source names to stored artifact IDs."""
 
     id: str
     title: str
@@ -136,21 +102,15 @@ class LoadedScenario:
     ambiguity_notes: str | None
     evaluation_tags: tuple[str, ...]
     expected_hypothesis_families: tuple[str, ...]
-    # Structured Causal Evaluation Expectations (PRD #38, ADR 0044); None when a
-    # scenario declares no ``causal_evaluation`` block, in which case the
-    # causal-specific deterministic checks degrade to trivial passes.
+    # Scenarios without this block omit the causal expectations used by
+    # scenario-specific checks.
     causal_evaluation: CausalEvaluationExpectations | None
     ground_truth_postmortem: str
     evidence: tuple[ScenarioEvidence, ...]
     rca_replay: dict
-    # Run-level incident-facts replay (ADR 0033): impact claims produced in stage
-    # 2, still citing by ``source_name`` until resolved to artifact ids at seed
-    # time. Defaults to empty when a scenario declares no observed impact.
+    # Replay citations use source names until seeding assigns artifact IDs.
     incident_facts_replay: dict
-    # Falsifier replay (ADR 0034): a mapping of hypothesis title -> bundled
-    # Hypothesis Challenge, still citing by ``source_name``. Covers every replay
-    # hypothesis so the demo's stage-3 challenge coverage is complete and offline.
-    # Empty when the scenario declares no hypotheses (e.g. insufficient evidence).
+    # Every replayed hypothesis requires a challenge keyed by its exact title.
     falsification_replay: dict
     claim_support_overrides: tuple[ClaimSupportOverride, ...]
 
@@ -186,13 +146,7 @@ def _read_text(path: Path, scenario_dir: Path, label: str) -> str:
 
 
 def load_scenario(scenario_id: str, base_dir: Path | None = None) -> LoadedScenario:
-    """Load and validate a scenario fixture from its directory (ADR 0007).
-
-    Fails fast (``ScenarioValidationError``) when an evidence ``path`` is missing
-    or empty, the Ground-Truth Postmortem is missing or empty, a replay ref names
-    an unknown ``source_name``, or a replay line range falls outside the cited
-    evidence file — so a broken demo fixture can never be silently half-seeded.
-    """
+    """Load and validate a scenario fixture from its directory."""
     base = base_dir or SCENARIOS_DIR
     scenario_dir = base / scenario_id
     manifest_path = scenario_dir / "scenario.yaml"
@@ -235,7 +189,6 @@ def load_scenario(scenario_id: str, base_dir: Path | None = None) -> LoadedScena
         evidence.append(ScenarioEvidence(source_type=source_type, source_name=source_name, body=body))
         bodies_by_name[source_name] = body
 
-    # The Ground-Truth Postmortem must exist with real content (ADR 0006 / 0010).
     ground_truth_name = str(_require(manifest, "ground_truth_postmortem", scenario_dir))
     ground_truth = _read_text(
         scenario_dir / ground_truth_name, scenario_dir, "ground_truth_postmortem"
@@ -255,8 +208,7 @@ def load_scenario(scenario_id: str, base_dir: Path | None = None) -> LoadedScena
     _validate_replay_refs(scenario_id, rca_replay, bodies_by_name)
     _validate_replay_schema(scenario_id, rca_replay, bodies_by_name.keys())
 
-    # Run-level incident-facts replay (ADR 0033). Optional: a scenario with no
-    # observed impact (e.g. insufficient-evidence) may omit it.
+    # Impact replay is optional when no impact was observed.
     incident_facts_replay: dict = {"impact_claims": []}
     if "incident_facts" in replay:
         facts_path = scenario_dir / str(replay["incident_facts"])
@@ -273,9 +225,8 @@ def load_scenario(scenario_id: str, base_dir: Path | None = None) -> LoadedScena
         _validate_replay_refs(scenario_id, incident_facts_replay, bodies_by_name)
         _validate_incident_facts_schema(scenario_id, incident_facts_replay, bodies_by_name.keys())
 
-    # Falsifier replay (ADR 0034). Required whenever the RCA replay declares
-    # hypotheses, because stage 3 fails without complete challenge coverage; the
-    # keys must match the hypothesis titles exactly so the demo is self-validating.
+    # Require a challenge for each replayed hypothesis so demos exercise the same
+    # coverage gate as live runs.
     hypothesis_titles = [
         str(hyp.get("title", "")) for hyp in (rca_replay.get("hypotheses") or [])
     ]
@@ -328,11 +279,8 @@ def _load_falsification_replay(
     hypothesis_titles: list[str],
     bodies_by_name: Mapping[str, str],
 ) -> dict:
-    """Load + validate the falsifier replay, enforcing complete challenge coverage.
-
-    A scenario with hypotheses must bundle one challenge per hypothesis title
-    (ADR 0034), or the demo's stage 3 would fail its mandatory challenge-coverage
-    gate. A scenario with no hypotheses (e.g. insufficient evidence) needs none.
+    """Validate challenge coverage for initial and proposed hypotheses, including the
+    single expansion limit.
     """
     has_falsification = "falsification" in replay
     if not hypothesis_titles:
@@ -362,10 +310,7 @@ def _load_falsification_replay(
             f"{scenario_id}: replay falsification must be a mapping of hypothesis title to challenge"
         )
 
-    # A bundled challenge for an initial hypothesis may introduce Proposed RCA
-    # Hypotheses (ADR 0036). Each proposed alternative is itself challenged once in
-    # the second pass, so the replay must also bundle a challenge keyed by the
-    # proposed title — and that challenge may not propose again (no recursion).
+    # Alternatives also need a keyed challenge and cannot propose another round.
     proposed_titles: list[str] = []
     for title in hypothesis_titles:
         challenge = falsification_replay.get(title)
@@ -408,21 +353,7 @@ def _load_causal_evaluation(
     expected_families: tuple[str, ...],
     bodies_by_name: Mapping[str, str],
 ) -> CausalEvaluationExpectations | None:
-    """Load + validate the Causal Evaluation Expectations block (PRD #38, ADR 0044).
-
-    Fails fast (``ScenarioValidationError``) on the four contract violations the
-    PRD calls out so a malformed manifest can never reach the eval harness:
-
-    * **unknown families** — an expected factor (or rejected alternative collision)
-      references a family the scenario did not declare in
-      ``expected_hypothesis_families``;
-    * **invalid roles** — an expected factor's role is not a valid causal role;
-    * **missing evidence references** — a known-counterevidence entry cites an
-      evidence ``source_name``/line range that does not exist;
-    * **contradictory expectations** — a refusal scenario that also expects causal
-      factors, a non-refusal scenario with no Failure Mechanism (or more than one),
-      or a family listed as both expected and a plausible rejected alternative.
-    """
+    """Load + validate the Causal Evaluation Expectations block."""
     if block is None:
         return None
     if not isinstance(block, Mapping):
@@ -456,7 +387,6 @@ def _load_causal_evaluation(
 
     expected_refusal = bool(block.get("expected_refusal", False))
 
-    # Contradictory-expectations gate (ADR 0039 cardinality + refusal honesty).
     if expected_refusal and expected_factors:
         raise ScenarioValidationError(
             f"{scenario_id}: a refusal scenario cannot also expect causal factors"
@@ -479,10 +409,8 @@ def _load_causal_evaluation(
         raise ScenarioValidationError(
             f"{scenario_id}: plausible_rejected_alternatives entries must be non-empty"
         )
-    # A plausible rejected alternative must be a family the system is expected to be
-    # able to generate (and then rank down), so it is drawn from the declared
-    # hypothesis families — otherwise the alternative-consideration check could never
-    # be satisfied by a real run (PRD #38).
+    # Reject unknown families here so the alternative-consideration check can be
+    # satisfied.
     unknown_rejected = [family for family in rejected if family not in family_set]
     if unknown_rejected:
         raise ScenarioValidationError(
@@ -565,13 +493,7 @@ def _opt_str(value: object) -> str | None:
 def _validate_replay_refs(
     scenario_id: str, rca_replay: object, bodies_by_name: Mapping[str, str]
 ) -> None:
-    """Check every replay citation names a known evidence file and a real range.
-
-    Walks the parsed RCA replay for any node carrying a ``source_name`` and
-    confirms the file exists in the scenario and the 1-based inclusive line range
-    falls inside it. This makes the fixture self-validating before a single
-    artifact is seeded (ADR 0007).
-    """
+    """Validate source names and inclusive line ranges against the fixture's evidence files."""
 
     def walk(node: object) -> None:
         if isinstance(node, dict):
@@ -605,12 +527,7 @@ def _validate_replay_refs(
 def _validate_replay_schema(
     scenario_id: str, rca_replay: object, source_names: object
 ) -> None:
-    """Validate replay shape against the strict RCA output contract (ADR 0028).
-
-    Scenario authors cite by ``source_name`` because real Artifact ids do not
-    exist until seeding. For schema validation, use those source names as stable
-    placeholder artifact ids; seed time will resolve them to the created rows.
-    """
+    """Validate replay shape against the strict RCA output contract."""
     placeholders = {str(name): str(name) for name in source_names}
     try:
         RcaGenerationOutput.model_validate(resolve_replay_rca(rca_replay, placeholders))
@@ -623,7 +540,7 @@ def _validate_replay_schema(
 def _validate_incident_facts_schema(
     scenario_id: str, facts_replay: object, source_names: object
 ) -> None:
-    """Validate the incident-facts replay against the strict contract (ADR 0028 / 0033)."""
+    """Validate the incident-facts replay against the strict contract."""
     placeholders = {str(name): str(name) for name in source_names}
     try:
         IncidentFactsOutput.model_validate(resolve_replay_rca(facts_replay, placeholders))
@@ -636,7 +553,7 @@ def _validate_incident_facts_schema(
 def _validate_falsification_schema(
     scenario_id: str, falsification_replay: Mapping, source_names: object
 ) -> None:
-    """Validate each bundled challenge against the strict falsifier contract (ADR 0028 / 0034)."""
+    """Validate each bundled challenge against the strict falsifier contract."""
     placeholders = {str(name): str(name) for name in source_names}
     resolved = resolve_replay_rca(dict(falsification_replay), placeholders)
     for title, challenge in resolved.items():
@@ -649,13 +566,7 @@ def _validate_falsification_schema(
 
 
 def resolve_replay_rca(rca_replay: object, source_name_to_id: Mapping[str, str]) -> object:
-    """Rewrite a replay's ``source_name`` citations to seeded ``artifact_id``s.
-
-    Returns a new structure (the input is not mutated) shaped exactly like the
-    strict RCA output contract (ADR 0028), so the RCA stage validates and then
-    resolves each snippet from the stored artifact lines (ADR 0024) — the replay
-    never supplies snippet text.
-    """
+    """Replace fixture source names with the artifact IDs assigned during seeding."""
     if isinstance(rca_replay, dict):
         resolved: dict = {}
         for key, value in rca_replay.items():
@@ -672,14 +583,7 @@ def resolve_replay_rca(rca_replay: object, source_name_to_id: Mapping[str, str])
 
 
 class ScenarioReplayLLMClient:
-    """Replays a scenario's bundled RCA output instead of calling a model.
-
-    A swappable LLMClient (ADR 0009 / 0011) so the canonical demo and its tests
-    run deterministically and offline. It is constructed with the RCA citations
-    already resolved to seeded artifact ids, and returns that JSON for the RCA
-    stage's single completion. Claim support uses the separate replay verifier,
-    so this client is only consulted once per run.
-    """
+    """Replays a scenario's bundled RCA output instead of calling a model."""
 
     def __init__(self, scenario_id: str, rca_json: str) -> None:
         self._scenario_id = scenario_id
@@ -700,13 +604,7 @@ class ScenarioReplayLLMClient:
 
 
 class ScenarioReplayIncidentFactExtractor:
-    """Replays a scenario's bundled run-level incident facts (ADR 0009 / 0033).
-
-    A swappable IncidentFactExtractor so stage 2 produces the scenario's impact
-    claims deterministically and offline. Constructed with the facts citations
-    already resolved to seeded artifact ids; the stage still resolves snippets
-    from the stored lines (ADR 0024), so the replay never supplies snippet text.
-    """
+    """Replays a scenario's bundled run-level incident facts."""
 
     version: Final[str] = INCIDENT_FACT_EXTRACTOR_VERSION
 
@@ -721,16 +619,7 @@ class ScenarioReplayIncidentFactExtractor:
 
 
 class ScenarioReplayFalsifier:
-    """Replays a scenario's bundled Hypothesis Challenges (ADR 0009 / 0034).
-
-    A swappable Falsifier so the canonical demo's stage-3 falsifier substep runs
-    deterministically and offline. Constructed with the challenge citations
-    already resolved to seeded artifact ids; the stage still resolves snippets
-    from the stored lines (ADR 0024), so the replay never supplies snippet text.
-    Keyed by hypothesis title to match the persisted hypotheses the builder
-    replay produced — the loader guarantees one challenge per hypothesis, so the
-    demo's mandatory challenge coverage is always complete.
-    """
+    """Replay a challenge by hypothesis title without a provider call."""
 
     version: Final[str] = FALSIFIER_VERSION
 
@@ -751,14 +640,10 @@ class ScenarioReplayFalsifier:
         allow_proposals: bool = True,
         repair_feedback: tuple[str, ...] = (),
     ) -> HypothesisChallengeOutput:
-        # The replay is a deterministic function of the hypothesis title, so a
-        # Targeted Repair cannot change its output; ``repair_feedback`` is accepted
-        # for interface parity (ADR 0043) and ignored.
+        # A deterministic replay returns the same challenge on repair.
         self.calls += 1
         output = self._by_title.get(hypothesis.title)
         if output is None:
-            # A self-validating fixture never reaches this; failing loudly keeps a
-            # mis-keyed challenge from silently dropping coverage (ADR 0034).
             raise ValueError(
                 f"scenario {self._scenario_id!r} has no bundled challenge for hypothesis "
                 f"{hypothesis.title!r}"
@@ -767,14 +652,7 @@ class ScenarioReplayFalsifier:
 
 
 class ScenarioReplayClaimSupportVerifier:
-    """Replays scenario-declared claim-support verdicts (ADR 0009 / 0014).
-
-    Defaults every cited Major Claim to SUPPORTED, but a scenario can declare
-    ``claim_support_overrides`` (matched as a case-insensitive substring of the
-    claim text) to surface PARTIAL or UNSUPPORTED so the demo shows the full
-    support spectrum without a live judge. Recorded version keeps Experiment
-    Metadata honest that this was a replay (ADR 0025).
-    """
+    """Replay scenario-defined support judgments and record the replay version."""
 
     version: Final[str] = SCENARIO_CLAIM_SUPPORT_VERSION
 

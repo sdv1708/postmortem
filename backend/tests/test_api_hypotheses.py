@@ -43,13 +43,7 @@ def add_artifact(client: TestClient, auth_headers, incident_id: str) -> str:
 
 
 def _seed_run_with_hypotheses(app, client, auth_headers, claim_support_verifier=None):
-    """Start a run via HTTP but execute it with a seeded provider.
-
-    The scheduler is stubbed so the POST only queues the run; the run is then
-    executed against the app's own DB with a FakeLLMClient (and a fake
-    claim-support verifier so stage 6 does not need seeded LLM responses) so the
-    HTTP read endpoints surface real persisted hypotheses.
-    """
+    """Queue the run through HTTP, then execute it with seeded responses in the same database."""
     captured: list[str] = []
     app.state.run_scheduler = lambda background_tasks, session_factory, run_id: captured.append(
         run_id
@@ -137,22 +131,16 @@ def test_list_hypotheses_returns_ranked_with_split_evidence(app, client: TestCli
     assert top["review_status"] == "proposed"
     assert len(top["supporting_evidence"]) == 1
     assert len(top["contradicting_evidence"]) == 1
-    # Snippets are resolved from the stored artifact lines (ADR 0024).
     assert top["supporting_evidence"][0]["snippet"] == "alpha line"
     assert top["contradicting_evidence"][0]["snippet"] == "beta line"
-    # The deterministic citation-integrity pass ran (stage 4) and stamped each
-    # citation verified, so the Review Surface can show citation trust (ADR 0014).
     assert top["supporting_evidence"][0]["verifier_status"] == "verified"
     assert top["contradicting_evidence"][0]["verifier_status"] == "verified"
     assert top["action_items"][0]["description"] == "Roll back"
     assert top["unknowns"] == ["one open question"]
     assert top["validation_steps"] == ["confirm via metrics"]
-    # Stage 6 classified each Major Claim's support and exposes it for the Review
-    # Surface to separate authoritative from auditable-only (ADR 0014).
     assert top["support_status"] == "supported"
     assert top["support_rationale"]
-    # Impact is a run-level incident fact served once, not nested per hypothesis
-    # (ADR 0033).
+    # Impact belongs to the run and is reported once across competing hypotheses.
     assert "impact_claims" not in top
     impact = _impact(client, auth_headers, incident_id, run_id)
     assert [c["description"] for c in impact] == ["Customers errored"]
@@ -170,16 +158,13 @@ def test_hypotheses_resource_exposes_the_falsifier_challenge(app, client: TestCl
     hyps = resp.json()
 
     for hypothesis in hyps:
-        # Every hypothesis in a successful run carries exactly one challenge (#28).
         challenge = hypothesis["challenge"]
         assert challenge is not None
         assert challenge["severity"] == "material"
         assert challenge["challenged_claim"]
         assert challenge["evidence_gaps"] == ["Pre-incident baseline metrics are missing."]
         assert challenge["falsification_tests"] == ["Replay the window in staging."]
-        # The Counterclaim is exposed as a Major Claim with an exact, verified
-        # citation the Evidence Panel can navigate to (ADR 0024 / 0034) — no hidden
-        # reasoning or chat history is surfaced.
+        # The evidence panel can navigate directly to the counterclaim's source lines.
         assert len(challenge["counterclaims"]) == 1
         counter = challenge["counterclaims"][0]
         assert counter["statement"] == "The cited line does not establish causation."
@@ -207,12 +192,9 @@ def test_support_status_separates_unsupported_and_partial_claims(
     )
     assert resp.status_code == 200, resp.text
     hyps = {h["title"]: h for h in resp.json()}
-    # Unsupported claims stay visible (auditable) but carry the unsupported status
-    # and a rationale so the UI can route them to Review Findings (ADR 0015).
     assert hyps["Primary cause"]["support_status"] == "unsupported"
     assert hyps["Primary cause"]["support_rationale"] == "Evidence does not establish this."
     assert hyps["Alternative cause"]["support_status"] == "partial"
-    # The run-level impact claim was judged partial (ADR 0033).
     impact = _impact(client, auth_headers, incident_id, run_id)
     assert impact[0]["support_status"] == "partial"
 
@@ -236,7 +218,6 @@ def test_review_hypothesis_sets_status_without_altering_claims(
     assert [r["id"] for r in updated["supporting_evidence"]] == [
         r["id"] for r in before["supporting_evidence"]
     ]
-    # Impact is run-level and unaffected by the review decision (ADR 0033).
     assert "impact_claims" not in updated
 
     # The new status is durable on the next read.

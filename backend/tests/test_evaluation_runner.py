@@ -15,7 +15,6 @@ from tests._fakes import FakePostmortemJudge
 NORMAL_SCENARIOS = ["deploy-ambiguity", "dependency-failure", "config-drift"]
 ALL_SCENARIOS = [*NORMAL_SCENARIOS, "insufficient-evidence"]
 
-# The full deterministic check suite after the causal checks were added (PRD #38).
 EXPECTED_CHECK_NAMES = {
     "citation_integrity",
     "required_outputs",
@@ -48,7 +47,6 @@ def test_run_and_record_passes_the_deterministic_floor(fresh_session, scenario_i
     rows = runner.run_and_record(scenario_id)
     fresh_session.commit()
 
-    # Both configurations are recorded for the scenario (PRD #38).
     assert {r.analysis_mode for r in rows} == {
         ANALYSIS_MODE_MULTI_PASS,
         ANALYSIS_MODE_BUILDER_ONLY,
@@ -58,20 +56,15 @@ def test_run_and_record_passes_the_deterministic_floor(fresh_session, scenario_i
     assert row.scenario_id == scenario_id
     assert row.status == "succeeded"
     assert row.analysis_run_status == "succeeded"
-    # Every deterministic check passed and every citation verified (ADR 0010).
     assert row.passed is True
     assert {c["name"] for c in row.checks} == EXPECTED_CHECK_NAMES
     assert all(c["passed"] for c in row.checks)
     assert row.citation_total > 0
     assert row.citation_verified == row.citation_total
-    # Warning Codes are aggregated for experiment tracking (ADR 0025): each
-    # scenario carries an uncited assumption hypothesis and a partial claim.
+    # The replay contains an uncited assumption and a partially supported claim.
     assert row.warning_code_counts.get("uncited_claim", 0) >= 1
     assert row.warning_code_counts.get("partial_claim_support", 0) >= 1
-    # The replay is recorded honestly in Experiment Metadata (ADR 0025).
     assert row.model_provider == f"scenario-replay:{scenario_id}"
-    # The judge ran and was recorded, separate from the citation floor. The rubric
-    # now includes the causal-depth dimensions (PRD #38).
     assert row.judge_version == "fake-judge-0"
     assert row.judge_scores is not None
     assert {"explanatory_coverage", "falsification_quality"} <= set(
@@ -83,9 +76,7 @@ def test_run_and_record_passes_the_deterministic_floor(fresh_session, scenario_i
 def test_builder_only_baseline_fails_challenge_coverage_at_lower_cost(
     fresh_session, scenario_id
 ):
-    # The Builder-Only Baseline skips the Falsification Round, so its hypotheses
-    # are unchallenged — the challenge-coverage check fails while the multi-pass
-    # run passes, and the baseline makes strictly fewer model calls (PRD #38).
+    # Skipping falsification saves calls and leaves every hypothesis unchallenged.
     rows = EvaluationRunner(fresh_session, judge=FakePostmortemJudge()).run_and_record(
         scenario_id
     )
@@ -99,18 +90,13 @@ def test_builder_only_baseline_fails_challenge_coverage_at_lower_cost(
     # Citation validity still holds for the baseline — it generates and ranks real
     # hypotheses, it just never challenges them.
     assert baseline.citation_verified == baseline.citation_total > 0
-    # Strictly fewer model calls than the multi-pass configuration — the
-    # deterministic cost signal (latency is wall-clock-derived and timing-dependent,
-    # so its ordering is not asserted; both are still recorded as cost metrics).
+    # Replay call counts are deterministic. Wall-clock timings vary.
     assert baseline.model_calls < multi.model_calls
     assert baseline.latency_ms >= 0 and multi.latency_ms >= 0
 
 
 def test_deploy_baseline_misses_known_counterevidence(fresh_session):
-    # The deploy scenario declares known counterevidence cited to real evidence
-    # lines. The multi-pass run surfaces it through Counterclaims; the Builder-Only
-    # Baseline raises no Counterclaims, so it fails counterevidence coverage — the
-    # second deterministic signal that the falsification pass adds value (PRD #38).
+    # Only the falsifier supplies the counterclaim that cites the fixture's known counterevidence.
     rows = EvaluationRunner(fresh_session, judge=FakePostmortemJudge()).run_and_record(
         "deploy-ambiguity"
     )
@@ -130,8 +116,7 @@ def test_insufficient_evidence_scenario_passes_by_refusing_hypotheses(fresh_sess
     rows = runner.run_and_record("insufficient-evidence")
     fresh_session.commit()
 
-    # A refusal scenario has no hypotheses to challenge, so both configurations
-    # pass identically (PRD #38).
+    # Neither mode has a hypothesis to challenge when evidence is insufficient.
     for row in rows:
         assert row.status == "succeeded"
         assert row.analysis_run_status == "succeeded"
@@ -142,21 +127,17 @@ def test_insufficient_evidence_scenario_passes_by_refusing_hypotheses(fresh_sess
         assert checks["required_outputs"]["passed"] is True
         assert checks["hypothesis_multiplicity"]["passed"] is True
         assert "expected refusal" in checks["hypothesis_multiplicity"]["detail"]
-        # The product refused, and both the tag-based and the expectation-driven
-        # refusal checks confirm it (AC #4).
         assert checks["insufficient_evidence_refusal"]["passed"] is True
         assert "refused as insufficient" in checks["insufficient_evidence_refusal"]["detail"]
         assert checks["causal_refusal"]["passed"] is True
         assert checks["causal_role_constraints"]["passed"] is True
         assert row.citation_total == 0
         assert row.citation_verified == 0
-        # Drafting emitted the refusal Warning Code, aggregated for the scenario (AC #4).
         assert row.warning_code_counts == {"insufficient_evidence": 1}
 
 
 def test_evaluation_is_independent_of_product_incident_data(fresh_session):
-    # Running every scenario records an Evaluation Run per configuration but leaves
-    # no product Incident/Analysis rows behind — eval uses an ephemeral DB (AC #1).
+    # Scenario runs use a temporary database so evaluation cannot create product incidents.
     rows = EvaluationRunner(fresh_session, judge=FakePostmortemJudge()).run_all()
     fresh_session.commit()
 
@@ -166,8 +147,6 @@ def test_evaluation_is_independent_of_product_incident_data(fresh_session):
 
 
 def test_judge_is_optional_and_never_the_citation_authority(fresh_session):
-    # With no judge configured, the deterministic floor still records full
-    # citation validity — the judge is not the source of truth (ADR 0010 / AC #5).
     rows = EvaluationRunner(fresh_session, judge=None).run_and_record("deploy-ambiguity")
     fresh_session.commit()
     row = _multi_pass(rows)

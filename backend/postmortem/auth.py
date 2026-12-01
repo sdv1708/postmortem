@@ -9,12 +9,7 @@ from .config import Settings
 
 @dataclass(frozen=True)
 class Principal:
-    """The authenticated actor behind a request (ADR 0017 / 0039).
-
-    The MVP single-user gate authorizes one principal; ``id`` is the stable
-    authenticated identifier recorded as Conclusion Provenance, and ``display`` is
-    the human-readable name when configured (PRD #26 story 42).
-    """
+    """Authenticated reviewer identity recorded with human decisions."""
 
     id: str
     display: str | None = None
@@ -38,13 +33,7 @@ def require_user(
     authorization: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> None:
-    """MVP single-user gate (ADR 0017, 0030).
-
-    - If `POSTMORTEM_DEV_BYPASS=1`, requests pass without a token. This is the
-      explicit local-development bypass — never set it in hosted/demo deploys.
-    - Otherwise `POSTMORTEM_API_TOKEN` must be configured and the request must
-      send `Authorization: Bearer <token>` with a matching value.
-    """
+    """Require the configured bearer token unless the local development bypass is enabled."""
     if settings.dev_bypass:
         return
 
@@ -74,11 +63,5 @@ def require_principal(
     _: None = Depends(require_user),
     settings: Settings = Depends(get_settings),
 ) -> Principal:
-    """Resolve the authenticated Principal after the single-user gate passes.
-
-    Reuses ``require_user`` for the auth check, then returns the configured
-    single-user identity so command endpoints (e.g. Root Cause Conclusion
-    finalization, ADR 0039) can record Conclusion Provenance without introducing
-    roles or multi-user authorization (PRD #26 story 42, out-of-scope RBAC).
-    """
+    """Return the configured reviewer identity after bearer authentication."""
     return Principal(id=settings.principal_id, display=settings.principal_display)

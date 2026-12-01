@@ -118,14 +118,10 @@ def test_ambiguous_evidence_yields_multiple_ranked_hypotheses(fresh_session):
     assert [h.title for h in hyps][0].startswith("Deploy v184")
 
     top = hyps[0]
-    # Supporting/contradicting evidence is split by role and resolved to exact
-    # snippets from the stored artifact lines (ADR 0024), never the model's text.
     supporting = [r for r in top.evidence_refs if r.role == "supporting"]
     contradicting = [r for r in top.evidence_refs if r.role == "contradicting"]
     assert len(supporting) == 2
     assert len(contradicting) == 1
-    # The first ref spans lines 1-2, so its snippet is those two stored lines
-    # joined verbatim (citation source of truth, ADR 0024).
     assert supporting[0].snippet == (
         "2026-05-09T14:28:31Z deploy v184 rolled out\n"
         "2026-05-09T14:31:10Z db connection pool exhausted"
@@ -133,12 +129,8 @@ def test_ambiguous_evidence_yields_multiple_ranked_hypotheses(fresh_session):
     assert contradicting[0].line_start == 4
     assert top.assumption is False
 
-    # Impact claims are no longer owned by a hypothesis (ADR 0033); the RCA stage
-    # only persists the hypothesis's own evidence and remediation.
     assert [a.description for a in top.action_items] == ["Roll back v184"]
 
-    # Usage from the provider is recorded on the stage event (ADR 0021), now
-    # alongside the recorded Reasoning Budget consumption (ADR 0043).
     event = _rca_event(fresh_session, run.id)
     assert event.status == "succeeded"
     assert event.usage["total_tokens"] == 321
@@ -210,10 +202,7 @@ def test_schema_invalid_output_fails_stage_without_corrupting_prior_outputs(fres
     _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # Malformed on every attempt (covers the builder's single Targeted Repair too):
-    # the stage must fail rather than persist corrupt output (ADR 0028 / 0043). A
-    # fake extractor keeps stage 2 healthy so the malformed JSON is exercised by the
-    # RCA stage's builder role.
+    # Keep extraction valid and return malformed JSON on both builder attempts.
     fake = FakeLLMClient(lambda system, user: "{ not valid json")
     run = AnalysisService(
         fresh_session, llm_client=fake, incident_fact_extractor=FakeIncidentFactExtractor(), falsifier=FakeFalsifier()
@@ -221,20 +210,15 @@ def test_schema_invalid_output_fails_stage_without_corrupting_prior_outputs(fres
     fresh_session.commit()
 
     assert run.status == "failed"
-    # The builder's schema gate could not be satisfied by its one Targeted Repair,
-    # so the stage fails with a controlled code naming the failed substep (ADR 0043).
     assert run.failure_code == "repair_exhausted"
     assert run.failed_substep == "builder:generate"
     # No hypotheses leaked into state.
     assert _hypotheses(fresh_session, run.id) == []
-    # Prior stages' outputs remain intact and inspectable (ADR 0029): the
-    # normalize and timeline stages already persisted before stage 3 failed.
     chunks = fresh_session.query(EvidenceChunk).filter_by(run_id=run.id).all()
     timeline = fresh_session.query(TimelineEvent).filter_by(run_id=run.id).all()
     assert len(chunks) >= 1
     assert len(timeline) == 4
-    # The Causal Analysis Stage failure is terminal — its bounded Targeted Repair
-    # already ran, so the stage is not re-attempted (ADR 0043).
+    # The failed role has already used its repair attempt.
     event = _rca_event(fresh_session, run.id)
     assert event.status == "failed"
     assert event.attempt == 1
@@ -295,8 +279,6 @@ def test_uncited_hypothesis_normalized_to_assumption_with_warning(fresh_session)
 
     assert run.status == "succeeded"
     hyp = _hypotheses(fresh_session, run.id)[0]
-    # An uncited Major Claim is normalized to an assumption rather than asserted
-    # as fact (ADR 0013); it does not fail the run.
     assert hyp.assumption is True
 
     event = _rca_event(fresh_session, run.id)
@@ -429,6 +411,4 @@ def test_rca_generation_is_idempotent_across_retry(fresh_session):
     fresh_session.commit()
 
     assert run.status == "succeeded"
-    # The retry cleared the first attempt's hypotheses; no duplicates or rank
-    # collisions remain (ADR 0029).
     assert [h.rank for h in _hypotheses(fresh_session, run.id)] == [1, 2]

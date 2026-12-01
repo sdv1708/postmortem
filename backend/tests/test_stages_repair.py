@@ -1,14 +1,5 @@
-"""Bounded Causal Analysis Stage: budgets, gates, and Targeted Repair (ADR 0043).
-
-These drive the deep stage through the real ``AnalysisService`` with deterministic
-fake Reasoning Roles to exercise issue #37's acceptance criteria end to end:
-
-* a failed role is repaired exactly once and a successful repair lets the run
-  succeed, without rerunning the roles that already succeeded;
-* an unrepairable role or an exhausted Reasoning Budget fails stage 3 with a
-  controlled code and a named substep;
-* a failed stage preserves the inspectable prior substep outputs, produces no
-  Provisional Postmortem, and never degrades to a successful builder-only run.
+"""Exercise role-level repair, budget exhaustion and the state preserved after terminal
+failure.
 """
 
 from __future__ import annotations
@@ -140,12 +131,7 @@ def _service(session, *, llm, falsifier=None, ranker=None, budget=None):
 
 
 class _RepairOnceRanker:
-    """A ranker that drops a candidate on its first call, then ranks fully.
-
-    Models a mechanically invalid ranking that a single Targeted Repair fixes: the
-    first output fails the ranking-coverage gate, the repair output covers every
-    candidate (ADR 0043).
-    """
+    """Drop a candidate on the first call and include every candidate on repair."""
 
     version = "repair-once-ranker-0"
 
@@ -195,9 +181,7 @@ def test_builder_schema_failure_is_repaired_once_and_run_succeeds(fresh_session)
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # The builder returns malformed JSON first (schema gate fails), then valid output
-    # on its single Targeted Repair — so the run succeeds without rerunning any other
-    # role (AC #3 / #6).
+    # Only the builder receives a second response after its first output fails validation.
     run = _service(
         fresh_session,
         llm=FakeLLMClient(["{ not valid json", _two_hypotheses(artifact.id)]),
@@ -241,11 +225,8 @@ def test_falsifier_repair_is_informed_by_the_gate_errors(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # A real LLMFalsifier (sharing the recorded client) returns malformed output on
-    # its first challenge, then valid output on its single Targeted Repair. The
-    # repair must be *informed* — the second falsifier prompt carries the gate's
-    # deterministic validation errors, not a blind replay of the first (issue #37 /
-    # ADR 0043). Responses: builder, falsifier-attempt-1 (bad), falsifier-repair (good).
+    # Seed a valid builder result, an invalid challenge and a valid challenge. The repair prompt
+    # must describe the validation error.
     client = FakeLLMClient(
         [_one_hypothesis(artifact.id), "{ not valid json", _challenge_json()]
     )
@@ -278,8 +259,6 @@ def test_unrepairable_falsifier_fails_stage_and_preserves_outputs(fresh_session)
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # The falsifier can never challenge Beta, so its one Targeted Repair cannot
-    # complete coverage: the stage fails with a controlled code (AC #4).
     run = _service(
         fresh_session,
         llm=FakeLLMClient([_two_hypotheses(artifact.id)]),
@@ -290,14 +269,12 @@ def test_unrepairable_falsifier_fails_stage_and_preserves_outputs(fresh_session)
     assert run.status == "failed"
     assert run.failure_code == "repair_exhausted"
     assert run.failed_substep.startswith("challenge:initial:")
-    # No Provisional Postmortem after a causal-analysis failure (AC #4).
     assert fresh_session.query(Postmortem).filter_by(run_id=run.id).count() == 0
     # Prior substep outputs remain inspectable: chunks, timeline, and the builder's
     # hypotheses persisted before the falsifier failed.
     assert fresh_session.query(EvidenceChunk).filter_by(run_id=run.id).count() >= 1
     assert fresh_session.query(TimelineEvent).filter_by(run_id=run.id).count() == 4
     assert len(_hypotheses(fresh_session, run.id)) == 2
-    # Terminal failure: the stage is not re-attempted (ADR 0043).
     assert _rca_event(fresh_session, run.id).attempt == 1
 
 
@@ -311,9 +288,7 @@ def test_total_call_budget_exhaustion_fails_stage_without_builder_only_success(
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # A total-call budget of one lets the builder run, then the first falsifier
-    # challenge exceeds the stage budget. The run must fail — it must never present a
-    # successful builder-only result with the falsification round skipped (AC #4/#6).
+    # One allowed call lets the builder finish but leaves no budget for the required challenge.
     run = _service(
         fresh_session,
         llm=FakeLLMClient([_two_hypotheses(artifact.id)]),
@@ -335,12 +310,8 @@ def test_support_verifier_token_budget_is_enforced(fresh_session):
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
-    # The default (recorded) support verifier makes a real model call per hypothesis.
-    # With two hypotheses at 100 input tokens each and a per-role input budget of 150,
-    # the builder (1 call) stays under budget but the support verifier's second call
-    # crosses it — proving token budgets are enforced across support verification, not
-    # just the builder (issue #37 / ADR 0043). Responses: builder, then one support
-    # judgment per hypothesis.
+    # Two 100-token verifier calls exceed the 150-token role budget. The builder alone stays
+    # within it.
     client = FakeLLMClient(
         [_two_hypotheses(artifact.id), _support_json(), _support_json()],
         usage={"prompt_tokens": 100},

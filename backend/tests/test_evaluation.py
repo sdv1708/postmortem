@@ -173,7 +173,7 @@ def _judge_input() -> JudgeInput:
     )
 
 
-# --- Causal-analysis deterministic checks (PRD #38 / ADR 0044) --------------
+# Causal analysis checks
 
 
 def _expectations(**overrides) -> CausalExpectationsView:
@@ -230,8 +230,7 @@ def test_alternative_consideration_requires_the_declared_alternative_considered(
         causal_expectations=exp,
     )
     assert check_alternative_consideration(considered).passed is True
-    # Two candidates, but neither is the declared alternative → still fails: the
-    # check is about the *declared* alternative, not raw count (review finding #2).
+    # Two candidates meet the count threshold, but neither matches the expected alternative.
     wrong_two = _snapshot(
         hypotheses=(
             HypothesisView(1, "supported", 3, advisory_rank=1, title="Connection pool saturated"),
@@ -263,8 +262,7 @@ def test_counterevidence_coverage_requires_challenges_to_surface_known_counterev
         counterclaim_citations=(CitationRange("deploy-notes.md", 3, 5),),
     )
     assert check_counterevidence_coverage(surfaced).passed is True
-    # No counterclaims at all (the Builder-Only Baseline) → known counterevidence
-    # is never surfaced → fail (review finding #1).
+    # The builder-only baseline produces no counterclaims to cover the known counterevidence.
     baseline = _snapshot(
         hypotheses=(HypothesisView(1, "supported", 3, advisory_rank=1),),
         causal_expectations=exp,
@@ -374,15 +372,12 @@ def test_unacceptable_overclaims_scans_summary_and_hypotheses():
 
 def test_judge_prompt_excludes_citation_validity_from_the_rubric():
     system, user = build_judge_prompt(_judge_input())
-    # The judge is explicitly told not to assess citation integrity (ADR 0010).
     assert "citation integrity is" in system.lower()
     assert "Ground-Truth" in user or "GROUND-TRUTH" in user
     assert "Deploy regressed" in user
 
 
 def test_judge_prompt_surfaces_falsification_context():
-    # The causal-depth dimensions are in the rubric, and a hypothesis's challenge
-    # status is surfaced so the judge can score falsification quality (PRD #38).
     system, _user = build_judge_prompt(_judge_input())
     assert "explanatory_coverage" in system
     assert "falsification_quality" in system
@@ -417,7 +412,6 @@ def test_llm_judge_validates_strict_output_and_computes_overall():
                 "root_cause_quality": 4,
                 "evidence_grounding": 4,
                 "uncertainty_honesty": 5,
-                # Causal-depth dimensions added for the multi-pass comparison (PRD #38).
                 "explanatory_coverage": 4,
                 "falsification_quality": 2,
             },

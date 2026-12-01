@@ -1,11 +1,5 @@
-"""Reasoning/retrieval provenance tests (ADR 0038, PRD #26 user stories 57, 69-73).
-
-These exercise the causal-analysis stage end to end with deterministic fake
-Reasoning Roles and assert the persisted provenance: a Model Call Record per
-builder, falsifier, support-verifier, and ranker invocation; a Retrieval Trace
-with ordered Chunk references including retrieved-but-uncited results; that
-Sensitive Evidence is never copied into the provenance tables; and that a
-retrieval omission is distinguishable from a model omission.
+"""Check persisted model-call records, retrieval traces and sensitive-text exclusion across
+reasoning roles.
 """
 
 from __future__ import annotations
@@ -121,10 +115,7 @@ def test_model_call_records_persisted_for_every_reasoning_role(fresh_session):
     # The four causal roles named in the AC, plus the stage-2 extractor.
     assert {"incident_facts", "builder", "falsifier", "support_verifier", "ranker"} <= roles
 
-    # The builder call funneled through the recording client: it carries the model
-    # identity, prompt/response hashes, token usage, the validated structured
-    # output, and a link to its Retrieval Trace — but the structured output is the
-    # model's own assertions, not Artifact text.
+    # The model-call record links usage and content hashes to the retrieval trace.
     (builder,) = _records(fresh_session, run.id, "builder")
     assert builder.model_identity == "fake-model"
     assert builder.prompt_version == "rca-5"
@@ -134,26 +125,20 @@ def test_model_call_records_persisted_for_every_reasoning_role(fresh_session):
     assert "hypotheses" in builder.structured_output
     assert builder.retrieval_trace_id is not None
 
-    # The falsifier challenged both initial hypotheses: one record per challenge,
-    # each linked to a Falsification Retrieval trace. The fake role makes no model
-    # call, so its identity is the role version with no usage/hashes.
+    # The fake falsifier produces one record per challenge with no provider usage.
     falsifier = _records(fresh_session, run.id, "falsifier")
     assert len(falsifier) == 2
     assert all(r.model_identity == "fake-falsifier-0" for r in falsifier)
     assert all(r.usage is None and r.input_hash is None for r in falsifier)
     assert all(r.retrieval_trace_id is not None for r in falsifier)
 
-    # Support was judged for both hypotheses (both carry verified citations), and
-    # each support judgment links to an input trace of the evidence it saw, so an
-    # input omission is diagnosable separately from a reasoning outcome (story 69).
+    # Each support verdict links to the evidence the verifier received.
     support = _records(fresh_session, run.id, "support_verifier")
     assert len(support) == 2
     assert all(r.retrieval_trace_id is not None for r in support)
     assert all(r.structured_output == {"status": "supported"} for r in support)
 
-    # The deterministic ranker records its own version as model identity, no usage.
-    # It is a synthesis role over the candidate handoff, not a retrieval role, so it
-    # has no retrieval trace by design (ADR 0038); its inputs are the ordered ids.
+    # The deterministic ranker consumes ordered candidate IDs directly and performs no retrieval.
     (ranker,) = _records(fresh_session, run.id, "ranker")
     assert ranker.model_identity == "deterministic-advisory-ranker-1"
     assert ranker.usage is None
@@ -162,11 +147,8 @@ def test_model_call_records_persisted_for_every_reasoning_role(fresh_session):
 
 
 def test_support_record_only_when_verifier_consulted(fresh_session):
-    """A deterministic short-circuit (no verified citation) makes no model call.
-
-    Distinguishing model omission honestly: a hypothesis with no resolvable
-    citation is judged unsupported without a model, so no support Model Call Record
-    is written for it — the provenance reflects which judgments invoked a model.
+    """Without a verified citation, the pipeline marks the claim unsupported without invoking
+    the model.
     """
     incident = _incident(fresh_session)
     artifact = _add(fresh_session, incident.id)
@@ -202,13 +184,7 @@ def test_support_record_only_when_verifier_consulted(fresh_session):
 
 
 def test_retrieval_traces_record_ordered_uncited_chunks(fresh_session):
-    """Falsification Retrieval records every run chunk, flagging uncited ones.
-
-    The falsifier sees all run artifacts; with no counterclaims it cites nothing,
-    so its trace shows retrieved-but-uncited chunks — the signal that the evidence
-    was in front of the model and ignored (model omission), distinct from never
-    being retrieved (PRD user story 70).
-    """
+    """The falsifier receives all chunks but cites none when it returns no counterclaims."""
     incident = _incident(fresh_session)
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
@@ -263,15 +239,8 @@ def test_builder_trace_marks_cited_chunks(fresh_session):
 
 
 def test_provenance_does_not_duplicate_sensitive_evidence(fresh_session):
-    """No Artifact text reaches provenance, even when the model quotes it.
-
-    A real model can copy a secret/log line from the prompt into a free-text
-    field — a hypothesis summary, a counterclaim statement, a support rationale.
-    Provenance must store only the validated *outcome skeleton* (citations as
-    references, counts, statuses), so a marker repeated into those free-text
-    fields must never appear in any Model Call Record or Retrieval Trace (PRD #26
-    user stories 71, 73), even though it legitimately lives in the product tables
-    and the cited EvidenceRef snippet.
+    """Repeat a marker from the artifact in model output to detect sensitive text leaking into
+    provenance.
     """
     marker = "ZZSENSITIVEMARKERZZ"
     incident = _incident(fresh_session)
@@ -346,12 +315,7 @@ def test_provenance_does_not_duplicate_sensitive_evidence(fresh_session):
 
 
 class _SubsetRetrieval:
-    """Retrieval strategy that drops the last chunk to model a retrieval omission.
-
-    The builder thus never receives that chunk (retrieval omission), while the
-    falsifier's all-artifacts retrieval still does (where it can be retrieved-but-
-    uncited — model omission), so a single run exhibits both signals.
-    """
+    """Hide the last chunk from the builder while leaving it available to the falsifier."""
 
     version = "subset-retrieval-test-0"
 
@@ -407,9 +371,8 @@ def test_retrieval_omission_distinguishable_from_model_omission(fresh_session):
     omitted_from_retrieval = run_chunk_ids - builder_ids
     assert omitted_from_retrieval
 
-    # The same chunk(s) the builder never retrieved WERE retrieved by the falsifier
-    # but cited by nothing — model omission. The two are therefore distinguishable
-    # from the persisted provenance alone.
+    # The traces distinguish evidence the builder never saw from evidence the falsifier saw and
+    # left uncited.
     falsifier_trace = _traces(fresh_session, run.id, "falsifier")[0]
     falsifier_by_id = {c["chunk_id"]: c for c in falsifier_trace.chunk_refs}
     for chunk_id in omitted_from_retrieval:
@@ -418,12 +381,7 @@ def test_retrieval_omission_distinguishable_from_model_omission(fresh_session):
 
 
 def test_provenance_cleared_and_regenerated_on_stage_retry(fresh_session):
-    """A stage-3 retry clears its own provenance so records never duplicate.
-
-    The builder fails its first attempt (malformed JSON) then succeeds on the
-    retry; exactly one builder Model Call Record and one builder Retrieval Trace
-    survive (ADR 0029 idempotency).
-    """
+    """A successful builder retry must leave a single model-call record and retrieval trace."""
     incident = _incident(fresh_session)
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()

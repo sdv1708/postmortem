@@ -16,12 +16,7 @@ _CONFIGURED = False
 
 
 def configure_logging(level: str) -> None:
-    """Configure application logging once for local/server runs.
-
-    Keep the format plain text and key-value friendly so local terminals,
-    uvicorn, and simple log collectors can read the same output. Payload bodies,
-    prompts, evidence text, and secrets are intentionally left out by callers.
-    """
+    """Configure plain-text logging once. Callers supply safe event fields."""
     global _CONFIGURED
     numeric_level = getattr(py_logging, level.upper(), py_logging.INFO)
     root = py_logging.getLogger()

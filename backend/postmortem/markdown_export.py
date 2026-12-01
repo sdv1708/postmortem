@@ -14,50 +14,30 @@ from .schemas import (
 
 
 class ExportMode(str, Enum):
-    """How a Markdown export treats unsupported and assumption claims (ADR 0015).
-
-    ``CLEAN`` is the shareable final postmortem: it presents only evidence-backed
-    (supported/partial) claims and omits unsupported claims and assumptions so
-    nothing unverified reads as incident truth. ``AUDIT`` is the review export:
-    it additionally surfaces unsupported claims and assumptions, clearly labeled,
-    so a reviewer can audit what the system was unsure about.
-    """
+    """How a Markdown export treats unsupported and assumption claims."""
 
     CLEAN = "clean"
     AUDIT = "audit"
 
 
-# Support verdicts that may appear in the authoritative narrative (ADR 0014 /
-# 0015). Unsupported, assumption, and not-yet-evaluated claims are excluded from
-# clean exports and moved to the audit-only Review Findings section.
+# Clean exports include supported and partially supported claims. Other claims appear
+# only in audit findings.
 _AUTHORITATIVE_SUPPORT = frozenset({"supported", "partial"})
 
-# The mandatory provisional label (ADR 0035, PRD #26 stories 27-28). Every export
-# of a provisional draft — clean or audit — carries this so a shared draft can
-# never be mistaken for a human-finalized Root Cause Conclusion.
+# Keep the provisional label visible in both export modes.
 DRAFT_NOT_FINALIZED = "Draft: Root cause not finalized"
 
 
 def render_markdown(postmortem: PostmortemRead, mode: ExportMode) -> str:
-    """Render a structured Postmortem to Markdown (ADR 0012 / 0022).
-
-    The Markdown is derived entirely from the structured Postmortem read model —
-    every claim, timestamp, and snippet comes from persisted rows, and the
-    function never parses Markdown back into truth (ADR 0012). ``mode`` controls
-    only which already-classified claims are shown, not their content.
-    """
+    """Render a stored postmortem in clean or audit mode."""
     authoritative = [h for h in postmortem.hypotheses if _is_authoritative(h.support_status)]
     review_findings = [h for h in postmortem.hypotheses if not _is_authoritative(h.support_status)]
 
     insufficient = postmortem.evidence_sufficiency == "insufficient"
     provisional = postmortem.conclusion_status == "provisional"
-    # A Disputed Conclusion is no longer authoritative (ADR 0040): the incident has
-    # returned to unresolved review. Distinct from provisional (a conclusion *was*
-    # finalized, then disputed), so it carries its own prominent banner.
+    # Disputing a finalized conclusion reopens review.
     disputed = postmortem.conclusion_status == "disputed"
-    # A Superseded Conclusion has been replaced by a Superseding Conclusion (ADR 0045):
-    # authority moved to the successor, so this run's conclusion is also withheld from
-    # the clean export and points at the successor instead.
+    # A superseded run points to its successor.
     superseded = postmortem.conclusion_status == "superseded"
     # Both disputed and superseded conclusions are non-authoritative: a clean export
     # withholds the causal account so neither reads as current fact.
@@ -66,7 +46,7 @@ def render_markdown(postmortem: PostmortemRead, mode: ExportMode) -> str:
     title = f"# Postmortem — {postmortem.incident_title}"
     if provisional:
         # Stamp the provisional status into the heading itself so it survives
-        # copy/paste of a fragment, not just the metadata block (ADR 0035).
+        # copy/paste of a fragment, not just the metadata block.
         title = f"{title} [{DRAFT_NOT_FINALIZED}]"
     lines: list[str] = [title, ""]
     if provisional:
@@ -87,12 +67,8 @@ def render_markdown(postmortem: PostmortemRead, mode: ExportMode) -> str:
         )
         lines.append("")
     if superseded:
-        # The successor only carries authority if it is itself undisputed. A
-        # superseded conclusion is always disputed (superseding requires a dispute),
-        # so ``superseded_by.disputed`` is true when the successor was in turn disputed
-        # (or further superseded) — in which case there is currently no authoritative
-        # conclusion and a clean export must not point responders at the successor as
-        # current fact (ADR 0045).
+        # A successor can itself be disputed. Only an undisputed successor represents
+        # the current conclusion.
         successor = postmortem.conclusion.superseded_by if postmortem.conclusion else None
         if successor is None:
             where = ""
@@ -204,13 +180,7 @@ def _impact_section(
     impact_claims: list[ImpactClaimRead],
     mode: ExportMode,
 ) -> None:
-    """Render run-level Impact Claims once (ADR 0033).
-
-    Impact is an incident fact owned by the run, not by any hypothesis, so it is
-    rendered a single time regardless of how many hypotheses the run produced. A
-    clean export shows only evidence-backed (supported/partial) impact; an audit
-    export additionally retains unsupported/assumption impact, labeled.
-    """
+    """Render run-level Impact Claims once."""
     lines.append("## Impact analysis")
     lines.append("")
     rendered = [
@@ -242,18 +212,7 @@ def _conclusion_section(
     disputed: bool,
     superseded: bool = False,
 ) -> None:
-    """Render the finalized human Root Cause Conclusion (ADR 0039 / 0040 / 0045).
-
-    Distinct from the Advisory Hypothesis Ranking below: a ranking recommends
-    plausible candidates, this is the human's decision (PRD #26 stories 30, 90).
-    Shows the single Failure Mechanism, optional repeatable Triggers and Amplifying
-    Conditions, and Conclusion Provenance.
-
-    A Disputed or Superseded Conclusion is not authoritative (ADR 0040 / 0045, PRD #26
-    stories 44-50): a **clean** export withholds the causal account so it cannot read
-    as current fact, while an **audit** export preserves the full conclusion, the
-    recorded discrepancies, and the superseding chain for the historical record.
-    """
+    """Render the human conclusion according to its review and supersession state."""
     lines.append("## Root Cause Conclusion")
     lines.append("")
     if disputed and mode is ExportMode.CLEAN:
@@ -289,8 +248,6 @@ def _conclusion_section(
         )
     lines.append(finalized_note)
     lines.append("")
-    # A successor that itself supersedes a disputed predecessor notes that provenance
-    # so the audit trail is legible wherever it renders (ADR 0045, PRD #26 story 48).
     if conclusion.supersedes is not None:
         lines.append(
             f"_Supersedes an earlier disputed conclusion finalized in analysis run "
@@ -312,9 +269,7 @@ def _conclusion_section(
         for factor in conclusion.amplifying_conditions:
             _emit_causal_factor(lines, factor)
     if conclusion.human_assumptions:
-        # Unevidenced reviewer beliefs, rendered separately from the evidence-backed
-        # factors and always labeled so they never read as established fact (ADR 0042,
-        # PRD #26 story 38).
+        # Render reviewer assumptions separately from evidence-backed factors.
         lines.append("")
         lines.append("**Human assumptions (not evidence-backed):**")
         lines.extend(
@@ -330,10 +285,8 @@ def _conclusion_section(
             lines.append(
                 f"- {discrepancy.explanation} _(raised by {raised_by} on {raised_at})_"
             )
-    # Audit-only: the complete superseding chain so no historical human judgment is
-    # lost (ADR 0045, PRD #26 story 48). ``history`` is the predecessor chain
-    # oldest-first; ``superseded_by`` is the authoritative successor when this run's
-    # conclusion was the one replaced.
+    # Audit history lists predecessors oldest first and links to the successor, if
+    # present.
     if mode is ExportMode.AUDIT and (conclusion.history or conclusion.superseded_by):
         lines.append("")
         lines.append("**Superseding chain:**")
@@ -347,7 +300,7 @@ def _conclusion_section(
 
 
 def _chain_line(label: str, link) -> str:
-    """One line summarizing another conclusion in a supersession chain (ADR 0045)."""
+    """One line summarizing another conclusion in a supersession chain."""
     who = link.finalized_by_display or link.finalized_by
     when = link.finalized_at.isoformat().replace("+00:00", "Z")
     state = " _(disputed)_" if link.disputed else ""
@@ -355,16 +308,7 @@ def _chain_line(label: str, link) -> str:
 
 
 def _emit_causal_factor(lines: list[str], factor: CausalFactorRead) -> None:
-    """Render a Causal Factor bullet, preserving its qualifications (ADR 0042).
-
-    A critically challenged factor is labeled wherever it is rendered, the actual
-    critical challenge content (challenged claim, counterclaims, evidence gaps,
-    falsification tests) is preserved, and its Critical-Challenge Override is shown
-    with non-definitive wording, so finalization never erases the unresolved concern
-    and the override can be audited against it (PRD #26 stories 40-41). A partially
-    supported factor shows its Partial-Support Acknowledgment so the uncertainty
-    stays visible (stories 38-39).
-    """
+    """Render a Causal Factor bullet, preserving its qualifications."""
     challenge = factor.challenge
     is_critical = challenge is not None and challenge.severity == "critical"
     refs = _refs(factor.supporting_evidence)
@@ -376,8 +320,7 @@ def _emit_causal_factor(lines: list[str], factor: CausalFactorRead) -> None:
             f"  - _Partial support — {factor.partial_support_acknowledgment}_"
         )
     if is_critical:
-        # Preserve what the critical challenge actually was, so the override is
-        # auditable against the concern it addresses (PRD #26 story 41).
+        # Preserve the challenge alongside the reviewer's override.
         lines.append(f"  - _Critical challenge: {challenge.challenged_claim}_")
         for counterclaim in challenge.counterclaims:
             crefs = _refs(counterclaim.evidence_refs)
@@ -426,8 +369,7 @@ def _hypothesis_body(
 ) -> None:
     annotation = _support_annotation(hypothesis.support_status) if mode is ExportMode.AUDIT else ""
     label = " _(assumption)_" if hypothesis.assumption and mode is ExportMode.AUDIT else ""
-    # A critically challenged advisory leader is labeled wherever it is rendered so
-    # its rank is never read as confidence (ADR 0037, PRD user stories 21-22).
+    # A critical challenge stays visible even when the hypothesis ranks first.
     leading = (
         " _(Leading but critically challenged)_"
         if hypothesis.leading_but_critically_challenged
@@ -450,7 +392,6 @@ def _hypothesis_body(
     lines.append("")
 
 
-# Human-readable labels for the four Remediation Proposal states (ADR 0041).
 _REMEDIATION_STATE_LABELS = {
     "accepted": "Accepted",
     "deferred": "Deferred",
@@ -462,16 +403,7 @@ _REMEDIATION_STATE_LABELS = {
 def _remediation_section(
     lines: list[str], hypotheses: list[HypothesisRead], mode: ExportMode
 ) -> None:
-    """Render Remediation Proposals by decision state (ADR 0041, PRD stories 51-53).
-
-    Generated remediation is a candidate until a human disposes of it, so the four
-    states are distinguished wherever it renders. A **clean** (shareable) export
-    presents only ``accepted`` proposals — the committed, human-owned follow-up,
-    each annotated with its Causal Factor or Evidence Gap link — and notes how many
-    remain pending without listing rejected ones as if they were work. An **audit**
-    export lists every proposal grouped by state with its link and decision
-    rationale.
-    """
+    """Group proposals by review state and include their decision details in audit mode."""
     lines.append("## Remediation")
     lines.append("")
     proposals = [item for hypothesis in hypotheses for item in hypothesis.action_items]
@@ -521,12 +453,7 @@ def _remediation_line(item, mode: ExportMode) -> str:
 
 
 def _rank_label(hypothesis: HypothesisRead) -> str:
-    """Display number for a hypothesis heading (ADR 0037).
-
-    Uses the post-challenge advisory rank when present so the export presents
-    hypotheses in plausibility order; falls back to the builder ``rank`` for an
-    older run that predates the advisory ranking substep.
-    """
+    """Display number for a hypothesis heading."""
     return str(hypothesis.advisory_rank if hypothesis.advisory_rank is not None else hypothesis.rank)
 
 

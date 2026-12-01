@@ -164,9 +164,7 @@ def test_run_status_exposes_six_ordered_stage_events(client: TestClient, auth_he
     ]
     assert all(event["status"] == "succeeded" for event in body["stage_events"])
     assert all(event["duration_ms"] is not None for event in body["stage_events"])
-    # Usage stays null for stages with no model/budget activity. The Causal Analysis
-    # Stage records its bounded Reasoning Budget consumption (ADR 0043), so its usage
-    # carries a budget snapshot even on an offline run that produced no hypotheses.
+    # Causal analysis records its reasoning budget even when no model is called.
     for event in body["stage_events"]:
         if event["stage"] == "analyzing_causal_hypotheses":
             assert "reasoning_budget" in (event["usage"] or {})
@@ -175,9 +173,7 @@ def test_run_status_exposes_six_ordered_stage_events(client: TestClient, auth_he
 
 
 def test_run_status_is_terminal_and_pollable_after_start(client: TestClient, auth_headers):
-    # The MVP executor runs synchronously, so the very first poll already shows
-    # the terminal succeeded state with all six stage events persisted. The
-    # contract the UI polls against (status + stage_events) is what we assert.
+    # TestClient completes background work before the first poll.
     incident_id = create_incident(client, auth_headers)
     add_artifact(client, auth_headers, incident_id)
     run = client.post(
@@ -292,7 +288,6 @@ def test_timeline_endpoint_returns_sorted_cited_events(client: TestClient, auth_
     assert first_ref["line_start"] == 2  # the 14:28 line is line 2 of the body
     assert first_ref["snippet"] == "2026-05-09T14:28:31Z deploy v184 rolled out"
     assert first_ref["confidence_score"] == 1.0
-    # Stage 4 verified the citation resolves to its exact immutable line (ADR 0014).
     assert first_ref["verifier_status"] == "verified"
 
 
@@ -372,9 +367,7 @@ def test_incident_evaluation_runs_floor_only(client: TestClient, auth_headers):
 def test_incident_evaluation_runs_reference_free_judge_when_configured(
     client: TestClient, app, auth_headers
 ):
-    # With a (fake) model configured, an incident evaluation also runs the
-    # reference-free judge — grounded in the incident's own cited evidence, not a
-    # ground-truth reference — alongside the deterministic floor.
+    # The reference-free judge receives the incident's own citations.
     app.state.incident_evaluation_judge = FakeIncidentJudge()
     incident_id, run_id = seed_scenario_incident(client, auth_headers)
 

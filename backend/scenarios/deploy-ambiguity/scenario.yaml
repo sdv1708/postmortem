@@ -1,7 +1,3 @@
-# Canonical demo scenario: ambiguous deploy-related API error spike (ADR 0006).
-# File-based fixture (ADR 0007): metadata + evidence + a bundled model replay so
-# the demo runs deterministically and offline (ADR 0011). The Ground-Truth
-# Postmortem is evaluation reference material, not generated product output.
 id: deploy-ambiguity
 title: Ambiguous deploy-related API error spike
 severity: sev2
@@ -23,10 +19,7 @@ expected_hypothesis_families:
   - connection-pool-capacity
   - upstream-dependency
 
-# Structured Causal Evaluation Expectations (PRD #38, ADR 0044). These drive the
-# deterministic causal checks and the comparison against the builder-only baseline
-# without depending on exact generated wording. Families must be drawn from
-# expected_hypothesis_families above; counterevidence cites real evidence lines.
+# Match counterevidence by source and line range.
 causal_evaluation:
   expected_factors:
     - family: connection-pool-capacity
@@ -80,10 +73,7 @@ evidence:
     source_name: oncall-notes.md
     path: evidence/oncall-notes.md
 
-# Deterministic model behavior for the demo/test path (ADR 0011 fakes/replay).
-# The RCA output cites evidence by source_name; the loader resolves those to the
-# seeded artifact ids. claim_support_overrides drive the semantic verifier so the
-# demo shows the full support spectrum (supported / partial / unsupported).
+# Replay references use source names. Seeding resolves them to artifact IDs.
 replay:
   rca: replay/rca.json
   incident_facts: replay/incident_facts.json

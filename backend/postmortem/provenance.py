@@ -6,26 +6,15 @@ from typing import Final
 
 from .llm import LLMClient, LLMResponse
 
-# The Reasoning Roles whose invocations are recorded as Model Call Records
-# (ADR 0038, PRD #26 user stories 57, 74). Stage 2's incident-fact extractor is
-# recorded too so the provenance trail is complete and the recording buffer is
-# drained at a clean boundary, but the four causal roles below are the ones the
-# diagnostics view centers on.
+# Role identifiers stored in run diagnostics.
 ROLE_INCIDENT_FACTS: Final[str] = "incident_facts"
 ROLE_BUILDER: Final[str] = "builder"
 ROLE_FALSIFIER: Final[str] = "falsifier"
 ROLE_SUPPORT_VERIFIER: Final[str] = "support_verifier"
 ROLE_RANKER: Final[str] = "ranker"
 
-# Per-role output-token caps passed to the live provider as ``max_tokens``. These
-# are ONLY a runaway guard against a pathological non-terminating generation — not
-# a token-reduction lever (measured savings were ~0: the model naturally emits well
-# under any reasonable ceiling). So they are set far above any realistic valid
-# output: truncating a valid structured answer is a hard failure for stages without
-# a Targeted Repair path (incident-facts, verifier), which is strictly worse than
-# the negligible cost they save. Size for the worst legitimate case, not the median.
-# A role absent from this map (or mapped to 0) sends no cap. Distinct from the
-# ReasoningBudget output ceiling, which only *aborts* an over-budget run (ADR 0043).
+# Provider output caps guard against runaway generation. Leave room for valid
+# structured output because truncation can force a repair or fail a run.
 ROLE_OUTPUT_TOKEN_CAPS: Final[dict[str, int]] = {
     # Impact-claim lists on evidence-heavy incidents can be long; no repair path, so
     # keep well clear of any realistic output.
@@ -35,8 +24,6 @@ ROLE_OUTPUT_TOKEN_CAPS: Final[dict[str, int]] = {
     ROLE_BUILDER: 4096,
     ROLE_FALSIFIER: 2048,
     ROLE_SUPPORT_VERIFIER: 1024,
-    # Judges emit a bounded rubric of scores + short rationales; advisory, never gate
-    # pass/fail (ADR 0010), but keep generous headroom for the same no-truncation reason.
     "judge": 2048,
     "incident_judge": 2048,
 }
@@ -48,21 +35,14 @@ def output_token_cap_for(role: str) -> int | None:
     return cap if cap and cap > 0 else None
 
 
-# The falsifier performs Falsification Retrieval across ALL immutable run
-# artifacts rather than the builder's retrieval subset (ADR 0034, PRD user story
-# 13), so its Retrieval Trace records this strategy label instead of the builder's
-# RetrievalStrategy version.
+# The falsifier sees all run artifacts, even when the builder used a retrieval subset.
 FALSIFICATION_RETRIEVAL_STRATEGY: Final[str] = "falsification-all-artifacts-1"
 
-# The support verifier does not retrieve; it judges the verified supporting
-# citations handed to it (a Role Handoff, ADR 0037). Its input trace records the
-# chunks those citations resolve to so a support judgment with no evidence in
-# front of it (an input omission) is distinguishable from one that saw evidence
-# and judged it unsupported (a reasoning outcome) — PRD user story 69.
+# Support verification consumes cited chunks from the previous role. Record them so an
+# empty input is distinguishable from a negative judgment.
 SUPPORT_INPUT_STRATEGY: Final[str] = "support-verified-citations-1"
 
-# Roles recorded by each claim-generating stage, so a stage retry can clear only
-# its own provenance before regenerating (idempotency, ADR 0029).
+# On retry, replace only provenance owned by the stage being rerun.
 STAGE2_ROLES: Final[frozenset[str]] = frozenset({ROLE_INCIDENT_FACTS})
 STAGE3_ROLES: Final[frozenset[str]] = frozenset(
     {ROLE_BUILDER, ROLE_FALSIFIER, ROLE_SUPPORT_VERIFIER, ROLE_RANKER}
@@ -70,13 +50,7 @@ STAGE3_ROLES: Final[frozenset[str]] = frozenset(
 
 
 def content_hash(*parts: str) -> str:
-    """A stable digest of prompt/response text for reproducibility (ADR 0038).
-
-    Product provenance records store only this digest, never the prompt or raw
-    response text itself, so Sensitive Evidence is not duplicated into the
-    provenance tables (PRD user stories 71, 73). Two runs over identical input and
-    output therefore produce identical hashes without exposing the content.
-    """
+    """A stable digest of prompt/response text for reproducibility."""
     digest = hashlib.sha256()
     for index, part in enumerate(parts):
         if index:
@@ -87,13 +61,7 @@ def content_hash(*parts: str) -> str:
 
 @dataclass(frozen=True)
 class CapturedModelCall:
-    """One model completion's reproducibility metadata, captured in flight.
-
-    Holds hashes and token usage only — never the prompt or completion text — so
-    a Model Call Record can be written without copying Sensitive Evidence
-    (ADR 0038, PRD user story 71/73). ``model_identity`` is the client label that
-    produced the completion.
-    """
+    """One model completion's reproducibility metadata, captured in flight."""
 
     model_identity: str
     input_hash: str
@@ -102,16 +70,8 @@ class CapturedModelCall:
 
 
 class RecordingLLMClient:
-    """An LLMClient decorator that buffers each completion's provenance (ADR 0038).
-
-    Wraps the configured generation client so every Reasoning Role that talks to a
-    model funnels through it transparently. After each ``complete`` it appends a
-    ``CapturedModelCall`` — prompt/response *hashes* and token usage, never their
-    text — which the stage drains at the role boundary to write a Model Call
-    Record. Because it stores no prompt or raw response, Sensitive Evidence is
-    never duplicated into product provenance (PRD user stories 71, 73). The
-    pipeline keeps depending only on the ``LLMClient`` surface (ADR 0011); this is
-    a swappable wrapper, not a new boundary.
+    """Buffer completion metadata until its role's records can be persisted. Store
+    content hashes in place of raw prompts and responses.
     """
 
     def __init__(self, inner: LLMClient) -> None:
@@ -139,13 +99,7 @@ class RecordingLLMClient:
         return response
 
     def drain(self) -> list[CapturedModelCall]:
-        """Return the captures since the last drain and clear the buffer.
-
-        Called at each role boundary so captures are attributed to the role that
-        produced them. A deterministic role (e.g. the default advisory ranker)
-        makes no model call, so its drain is empty and the stage records a Model
-        Call Record with the role's own version as model identity instead.
-        """
+        """Return and clear captures at the role boundary. Deterministic roles yield an empty list."""
         captures = self._buffer
         self._buffer = []
         return captures

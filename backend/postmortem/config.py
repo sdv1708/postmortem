@@ -8,9 +8,7 @@ from pathlib import Path
 DEFAULT_WORKSPACE_SLUG = "default"
 DEFAULT_WORKSPACE_NAME = "Default Workspace"
 
-# Experiment Metadata defaults recorded on each Analysis Run (ADR 0025). These
-# are intentionally MVP placeholders; later slices wire real prompt/model and
-# strategy versions as those components enter the pipeline (ADR 0009).
+# Default version labels for persisted runs.
 DEFAULT_EXPERIMENT_METADATA: dict[str, str] = {
     "pipeline_version": "mvp-0",
     "prompt_version": "none-0",
@@ -27,18 +25,13 @@ class Settings:
     api_token: str | None
     dev_bypass: bool
     cors_origins: tuple[str, ...]
-    # Generation provider config behind the LLMClient boundary (ADR 0011). The
-    # provider is model-agnostic: switch models/providers by changing these three
-    # values only. An empty api_key means "no provider configured" — the pipeline
-    # falls back to the offline client.
+    # An empty API key selects the offline client.
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str | None = None
     llm_model: str = "gpt-4o-mini"
     log_level: str = "INFO"
-    # Identity recorded as Conclusion Provenance for the single authorized user
-    # (ADR 0017 / 0039). The MVP single-user gate has one principal; ``principal_id``
-    # is the stable authenticated identifier and ``principal_display`` is the
-    # human-readable name when configured.
+    # Finalized conclusions record the authenticated principal ID and optional display
+    # name.
     principal_id: str = "single-user"
     principal_display: str | None = None
 
@@ -67,13 +60,7 @@ class Settings:
 
 
 def load_env_files(paths: tuple[Path, ...] | None = None) -> None:
-    """Load local .env files without overriding real environment variables.
-
-    The backend has no settings framework yet, so keep this intentionally small:
-    KEY=VALUE lines, optional ``export KEY=VALUE``, quotes, blank lines, and
-    comments are supported. Existing process env values always win so deploy
-    environments and one-off shell overrides remain authoritative.
-    """
+    """Load unset variables from local .env files. Existing environment values take priority."""
     for path in _env_paths(paths):
         if not path.is_file():
             continue

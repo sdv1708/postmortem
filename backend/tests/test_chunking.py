@@ -46,9 +46,7 @@ def test_log_window_start_moves_to_nearest_timestamp_boundary():
     chunks = _chunker().chunk("logs", "api.log", "\n".join(lines))
 
     assert chunks[0].line_start == 1
-    # Fixed 40-line windows with 15% overlap would normally start at line 35.
-    # Because line 35 is a continuation, the next window starts at the nearest
-    # preceding timestamped log line instead.
+    # Line 35 is a continuation. The window backs up to the preceding timestamp.
     assert chunks[1].line_start == 34
     assert chunks[0].line_end - chunks[1].line_start + 1 >= 6
 
