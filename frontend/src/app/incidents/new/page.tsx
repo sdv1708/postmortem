@@ -22,19 +22,22 @@ export default function NewIncidentPage() {
   const [error, setError] = useState<Error | null>(null);
 
   async function submit() {
+    const trimmedTitle = title.trim();
+    if (isSubmitting || !trimmedTitle) {
+      return;
+    }
     setIsSubmitting(true);
     setError(null);
 
     try {
       const incident = await api.createIncident({
-        title,
-        summary: summary || null,
+        title: trimmedTitle,
+        summary: summary.trim() || null,
         severity: severity || null,
       });
       router.push(`/incidents/${incident.id}`);
     } catch (err) {
       setError(err instanceof Error ? err : new Error("Failed to create incident"));
-    } finally {
       setIsSubmitting(false);
     }
   }

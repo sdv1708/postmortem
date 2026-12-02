@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+
 from fastapi.testclient import TestClient
+
+from postmortem.db import Base, make_engine, make_session_factory
+from postmortem.services.workspaces import ensure_default_workspace, ensure_workspace_for_session
 
 
 def _auth(session_id: str | None = None) -> dict[str, str]:
@@ -87,3 +94,39 @@ def test_no_session_header_uses_shared_default_workspace(client: TestClient):
     anon_id = resp.json()["id"]
     listed = client.get("/api/incidents", headers=_auth())
     assert anon_id in {i["id"] for i in listed.json()}
+
+
+def test_concurrent_workspace_creation_for_same_session_is_idempotent(tmp_path: Path):
+    engine = make_engine(f"sqlite:///{tmp_path / 'concurrent.db'}")
+    Base.metadata.create_all(engine)
+    session_factory = make_session_factory(engine)
+
+    workers = 6
+    barrier = Barrier(workers)
+
+    def create_session_ws() -> str:
+        with session_factory() as session:
+            barrier.wait(timeout=10)
+            ws = ensure_workspace_for_session(session, "race-session-12345678")
+            session.commit()
+            return ws.id
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        ids = list(pool.map(lambda _: create_session_ws(), range(workers)))
+
+    assert len(set(ids)) == 1
+
+    default_barrier = Barrier(workers)
+
+    def create_default_ws() -> str:
+        with session_factory() as session:
+            default_barrier.wait(timeout=10)
+            ws = ensure_default_workspace(session)
+            session.commit()
+            return ws.id
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        default_ids = list(pool.map(lambda _: create_default_ws(), range(workers)))
+
+    assert len(set(default_ids)) == 1
+    engine.dispose()

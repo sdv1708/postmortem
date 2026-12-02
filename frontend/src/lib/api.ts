@@ -505,6 +505,16 @@ const SESSION_ENDPOINT = `${API_BASE}/session`;
 const SESSION_LOCK_NAME = "postmortem-workspace-session";
 const SESSION_REQUIRED_HEADER = "x-postmortem-session-required";
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 let sessionReady = false;
 let sessionPromise: Promise<void> | null = null;
 
@@ -515,7 +525,7 @@ async function bootstrapSession(): Promise<void> {
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new Error(await errorMessage(res));
+    throw new ApiError(res.status, await errorMessage(res));
   }
   sessionReady = true;
 }
@@ -572,7 +582,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    throw new Error(await errorMessage(res));
+    throw new ApiError(res.status, await errorMessage(res));
   }
 
   if (res.status === 204) {

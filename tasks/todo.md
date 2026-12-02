@@ -1,22 +1,51 @@
-# Incident Deletion
+# Fix Three Frontend/BFF Correctness Bugs
 
 ## Plan
-- [x] Add a backend incident delete command that returns 204 for draft incidents and a clear conflict once analysis history exists.
-- [x] Add API/client coverage so the frontend can call `DELETE /api/incidents/{id}` safely.
-- [x] Add frontend delete controls for created incidents, with loading and failure states.
-- [x] Verify with focused backend tests and frontend type checking.
+- [x] Worker 1 (`worker-bff`): Fix BFF workspace session race (`frontend/src/app/bff/_session.ts`, `frontend/src/app/bff/session/route.ts`, `frontend/src/app/bff/[...path]/route.ts`, `frontend/src/lib/api.ts`, `frontend/e2e/bff-session-race.spec.ts`)
+- [x] Worker 2 (`worker-evidence`): Fix evidence persistence and error propagation (`frontend/src/app/incidents/[id]/page.tsx`, `frontend/e2e/evidence-persistence.spec.ts`)
+- [x] Worker 3 (`worker-conclusion`): Fix conclusion draft consistency (`frontend/src/app/incidents/[id]/page.tsx`, `frontend/e2e/conclusion-draft.spec.ts`)
+- [x] Integrate worker branches into `fix/swarm-frontend-bff-bugs` (`841296d`, `8a4df8d`, `2522086`, `80c209a`, `eacc05a`)
+- [x] Run `@verifier` (`gemini-4-neon-medium`) for diff audit, typecheck, lint, production build, backend tests, and Playwright E2E + before/after reproduction checks
 
 ## Review
-- Added `DELETE /api/incidents/{id}`. Draft incidents delete with 204; analyzed incidents without finalized human conclusions now delete with their run outputs and evidence. Incidents with finalized human conclusions still return 409 because those conclusion rows are append-only.
-- Added frontend delete actions on the incident list and incident detail page. The detail-page action covers the create redirect path immediately after POST.
-- Added backend API tests for successful delete, missing incident, and analysis-run conflict.
-- Added a Playwright create/delete scenario.
-- Verification run:
-  - `pytest test_delete_created_incident` passed.
-  - `pytest test_delete_unknown_incident_returns_404` passed.
-  - `pytest test_delete_incident_with_analysis_run` passed.
-  - Focused delete group (`created`, `unknown`, `with analysis run`) passed.
-  - `npm run typecheck` passed.
-  - Local server smoke test passed: create incident, add evidence, start analysis to `succeeded`, delete incident returned 204.
-  - Full `test_api_incidents.py` run timed out in this Windows environment after pytest temp/stdout handling; the new tests were verified individually.
-  - `npm run lint` did not run because the existing `next lint` script resolves `lint` as an invalid project directory.
+- Integration branch: `fix/swarm-frontend-bff-bugs` (`eacc05a` on top of `794a07b`).
+- `npm run typecheck`: passed (`tsc --noEmit`, exit 0).
+- `npm run build`: passed (`next build`, exit 0).
+- `npm run lint`: exited 1 due to pre-existing Next.js 16.2.6 `next lint` CLI issue (`Invalid project directory provided, no such directory: D:\postmortem\frontend\lint`) and no `eslint` binary installed.
+- Backend pytest (`tests/test_api_tenancy.py`, `tests/test_api_incidents.py`, `tests/test_api_artifacts.py`, `tests/test_api_conclusions.py`, `tests/test_api_hypotheses.py`): 65 passed.
+- Playwright E2E against live uvicorn (`:8000`) + production `next start` (`:3000`):
+  - New regression specs: 12/12 passed (`bff-session-race.spec.ts` 4/4, `evidence-persistence.spec.ts` 5/5, `conclusion-draft.spec.ts` 3/3), vs. 3/12 passed (9 failed) against `794a07b`.
+  - Pre-existing `incidents.spec.ts`: 5/8 passed, 3 pre-existing selector mismatches from `794a07b` (`:44`, `:156`, `:466`).
+
+---
+
+# Live Click-Through Audit & Behavioral Fixes
+
+## Plan
+- [x] Launch FastAPI (`:8000`) + Next.js (`:3000`) and run full Chromium click-through + visual audit across all 5 routes
+- [x] Fix backend concurrent workspace creation race (`backend/postmortem/services/workspaces.py`) + add concurrency test
+- [x] Add typed `ApiError` with HTTP status (`frontend/src/lib/api.ts`) and distinguish 404 from real failures in `RunConclusion`
+- [x] Fix `EvidenceManager` stale-render `replaceBody` dirty bug + per-artifact `deletingArtifactId` label (`frontend/src/app/incidents/[id]/page.tsx`)
+- [x] Fix `IncidentOverviewPage` route-change state reset, `HypothesisCard.submitNote` unhandled rejection, `RunConclusion` instant cache update + query invalidations, and `RemediationProposalRow` stale link target (`frontend/src/app/incidents/[id]/page.tsx`)
+- [x] Fix `NewIncidentPage` double-submit/trim guard (`frontend/src/app/incidents/new/page.tsx`) and `EvaluationsPage` stuck loading state & concurrent run disable (`frontend/src/app/evaluations/page.tsx`)
+- [x] Update stale selectors in `frontend/e2e/incidents.spec.ts` and add regression coverage
+- [x] Restart live servers and verify pytest, typecheck, build, all Playwright specs, and full live click-through audit pass with 0 failures
+
+## Live Audit Review
+- **Backend concurrency race fixed:** `ensure_default_workspace` and `ensure_workspace_for_session` in `backend/postmortem/services/workspaces.py` now use dialect-safe `ON CONFLICT (slug) DO NOTHING` (PostgreSQL & SQLite) with a savepoint/`IntegrityError` fallback, eliminating `500 UniqueViolation` crashes on concurrent first-session requests against PostgreSQL. Added multithreaded regression test in `backend/tests/test_api_tenancy.py`.
+- **Frontend behavioral & state fixes:**
+  - `frontend/src/lib/api.ts`: added typed `ApiError` carrying HTTP `status`.
+  - `frontend/src/app/incidents/[id]/page.tsx`:
+    - `EvidenceManager`: replaced `useEffect`-synced `replaceBody` with artifact-scoped `replaceDraft` so switching artifacts never flashes `"Unsaved changes"` or enables `"Replace evidence"` with another artifact's body; replaced boolean `isDeleting` with `deletingArtifactId` so the next auto-selected artifact doesn't flash `"Deleting..."`; cleared stale `bulkStatus` on single-file select.
+    - `IncidentOverviewPage`: resets incident/artifact/error state when route `id` changes.
+    - `HypothesisCard.submitNote`: guarded against concurrent submit and caught errors cleanly (preventing unhandled promise rejections while preserving draft note text).
+    - `RunConclusion`: distinguishes `ApiError(404)` from real backend/network failures instead of silently falling back to the unfinalized form; synchronously updates both `["run-conclusion", ...]` and `["run-postmortem", ...]` caches on finalization/supersession (eliminating the contradictory post-finalize `"Draft"` flash and double-submit window) and invalidates `["run-remediation", ...]` and `["incident-disputed-conclusions", ...]`.
+    - `RemediationProposalRow`: validates `linkValue` against current `linkOptions` so stale selections cannot leave `Accept proposal` enabled as a no-op.
+  - `frontend/src/app/incidents/new/page.tsx`: guards against double-submit, trims title/summary, and keeps submit disabled during redirect.
+  - `frontend/src/app/evaluations/page.tsx`: fixes stuck `"Loading evaluations…"` state on fetch failure (with Retry button), disables `"Run all evaluations"` while a single scenario is running, and uses Next.js `<Link>` for incident links.
+- **Verification:**
+  - Backend pytest (`test_api_tenancy.py`, `test_services.py`, `test_api_incidents.py`, `test_api_artifacts.py`, `test_api_conclusions.py`, `test_api_hypotheses.py`): 71 passed.
+  - Frontend `npm run typecheck` (`tsc --noEmit`): passed.
+  - Frontend `npm run build` (`next build`): passed.
+  - Playwright regression specs (`bff-session-race`, `evidence-persistence`, `conclusion-draft`): 13/13 passed against live FastAPI + Neon Postgres + Next.js.
+  - Full 40-check live Chromium click-through audit across all 5 routes: 40/40 passed, 0 console/page/500 errors.

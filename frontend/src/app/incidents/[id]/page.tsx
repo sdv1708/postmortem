@@ -14,6 +14,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
+  ApiError,
   isTerminalRunStatus,
   RUN_STAGES,
   type ActionItem,
@@ -97,6 +98,13 @@ export default function IncidentOverviewPage() {
     }
 
     let active = true;
+    setIncident(null);
+    setArtifacts([]);
+    setSelectedArtifactId(null);
+    setFocusedEvidence(null);
+    setError(null);
+    setArtifactError(null);
+    setDeleteIncidentError(null);
     setIsLoadingArtifacts(true);
 
     Promise.all([api.getIncident(id), api.listArtifacts(id)])
@@ -512,10 +520,12 @@ function EvidenceManager({
   const [sourceType, setSourceType] = useState<ArtifactSourceType>("incident_notes");
   const [sourceName, setSourceName] = useState("");
   const [body, setBody] = useState("");
-  const [replaceBody, setReplaceBody] = useState("");
+  const [replaceDraft, setReplaceDraft] = useState<{ artifactId: string; body: string } | null>(
+    null,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReplacing, setIsReplacing] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [deletingArtifactId, setDeletingArtifactId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkStatus, setBulkStatus] = useState<{
     succeeded: number;
@@ -524,15 +534,12 @@ function EvidenceManager({
     failures: Array<{ name: string; reason: string }>;
   } | null>(null);
 
-  const isMutating = isSubmitting || isReplacing || isDeleting || bulkBusy;
-
-  useEffect(() => {
-    if (selectedArtifact) {
-      setReplaceBody(selectedArtifact.body);
-    } else {
-      setReplaceBody("");
-    }
-  }, [selectedArtifact]);
+  const isMutating = isSubmitting || isReplacing || deletingArtifactId !== null || bulkBusy;
+  const replaceBody = selectedArtifact
+    ? replaceDraft?.artifactId === selectedArtifact.id
+      ? replaceDraft.body
+      : selectedArtifact.body
+    : "";
 
   async function submitArtifact() {
     if (isMutating || !sourceName.trim() || !body.trim()) {
@@ -560,11 +567,14 @@ function EvidenceManager({
     }
     setIsReplacing(true);
     try {
-      await onReplace(selectedArtifact.id, {
+      const result = await onReplace(selectedArtifact.id, {
         source_type: selectedArtifact.source_type,
         source_name: selectedArtifact.source_name,
         body: replaceBody,
       });
+      if (result.status === "saved") {
+        setReplaceDraft(null);
+      }
     } finally {
       setIsReplacing(false);
     }
@@ -574,11 +584,15 @@ function EvidenceManager({
     if (!selectedArtifact || isMutating) {
       return;
     }
-    setIsDeleting(true);
+    const targetId = selectedArtifact.id;
+    setDeletingArtifactId(targetId);
     try {
-      await onDelete(selectedArtifact.id);
+      const result = await onDelete(targetId);
+      if (result.status === "deleted") {
+        setReplaceDraft((current) => (current?.artifactId === targetId ? null : current));
+      }
     } finally {
-      setIsDeleting(false);
+      setDeletingArtifactId(null);
     }
   }
 
@@ -592,6 +606,7 @@ function EvidenceManager({
     // Let the reviewer edit a single file before adding it.
     if (files.length === 1) {
       const file = files[0];
+      setBulkStatus(null);
       try {
         const text = await file.text();
         setSourceName(file.name);
@@ -864,7 +879,7 @@ function EvidenceManager({
                     disabled={isMutating || isLocked}
                     className="button-danger"
                   >
-                    {isDeleting ? "Deleting..." : "Delete"}
+                    {deletingArtifactId === selectedArtifact.id ? "Deleting..." : "Delete"}
                   </button>
                 </div>
                 <LineViewer artifact={selectedArtifact} focusedEvidence={focusedEvidence} />
@@ -888,7 +903,12 @@ function EvidenceManager({
                     <span className="text-sm font-medium text-slate-700">Replacement text</span>
                     <textarea
                       value={replaceBody}
-                      onChange={(event) => setReplaceBody(event.target.value)}
+                      onChange={(event) =>
+                        setReplaceDraft({
+                          artifactId: selectedArtifact.id,
+                          body: event.target.value,
+                        })
+                      }
                       rows={6}
                       disabled={isLocked}
                       className="font-mono text-sm leading-6 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
@@ -2004,11 +2024,15 @@ function HypothesisCard({
 
   async function submitNote() {
     const body = noteBody.trim();
-    if (!body) {
+    if (isSavingNote || !body) {
       return;
     }
-    await onAddNote(body);
-    setNoteBody("");
+    try {
+      await onAddNote(body);
+      setNoteBody("");
+    } catch {
+      // Failure is surfaced by noteMutation.onError via reviewError.
+    }
   }
 
   return (
@@ -2230,8 +2254,11 @@ function RunConclusion({
     queryFn: async () => {
       try {
         return await api.getRunConclusion(incidentId, runId);
-      } catch {
-        return null;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
       }
     },
   });
@@ -2248,6 +2275,14 @@ function RunConclusion({
     return (
       <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
         <Spinner /> Loading root cause conclusion…
+      </div>
+    );
+  }
+
+  if (conclusionQuery.isError) {
+    return (
+      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
+        Root cause conclusion could not be loaded.
       </div>
     );
   }
@@ -2271,6 +2306,32 @@ function RunConclusion({
           void queryClient.invalidateQueries({
             queryKey: ["run-hypotheses", incidentId, runId],
           });
+          void queryClient.invalidateQueries({
+            queryKey: ["run-remediation", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["incident-disputed-conclusions", incidentId],
+          });
+        }}
+        onSuperseded={(created) => {
+          queryClient.setQueryData(["run-conclusion", incidentId, runId], created);
+          queryClient.setQueryData<Postmortem>(
+            ["run-postmortem", incidentId, runId],
+            (current) =>
+              current ? { ...current, conclusion_status: "finalized", conclusion: created } : current,
+          );
+          void queryClient.invalidateQueries({
+            queryKey: ["run-postmortem", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["run-hypotheses", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["run-remediation", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["incident-disputed-conclusions", incidentId],
+          });
         }}
       />
     );
@@ -2282,9 +2343,15 @@ function RunConclusion({
       runId={runId}
       hypotheses={hypothesesQuery.data ?? []}
       supersedeCandidates={(disputedQuery.data ?? []).filter((c) => c.run_id !== runId)}
-      onFinalized={() => {
-        void queryClient.invalidateQueries({ queryKey: ["run-conclusion", incidentId, runId] });
+      onFinalized={(created) => {
+        queryClient.setQueryData(["run-conclusion", incidentId, runId], created);
+        queryClient.setQueryData<Postmortem>(
+          ["run-postmortem", incidentId, runId],
+          (current) =>
+            current ? { ...current, conclusion_status: "finalized", conclusion: created } : current,
+        );
         void queryClient.invalidateQueries({ queryKey: ["run-postmortem", incidentId, runId] });
+        void queryClient.invalidateQueries({ queryKey: ["run-remediation", incidentId, runId] });
         // A cross-run decision also changes the predecessor’s review status.
         void queryClient.invalidateQueries({
           queryKey: ["incident-disputed-conclusions", incidentId],
@@ -2456,9 +2523,10 @@ function RemediationProposalRow({
 }) {
   const [linkValue, setLinkValue] = useState("");
   const [rationale, setRationale] = useState(proposal.decision_rationale ?? "");
+  const validLinkValue = linkOptions.some((option) => option.value === linkValue) ? linkValue : "";
 
   function accept() {
-    const option = linkOptions.find((o) => o.value === linkValue);
+    const option = linkOptions.find((o) => o.value === validLinkValue);
     if (!option) {
       return;
     }
@@ -2502,7 +2570,7 @@ function RemediationProposalRow({
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={`Accept link target for ${proposal.description}`}
-            value={linkValue}
+            value={validLinkValue}
             onChange={(event) => setLinkValue(event.target.value)}
             className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
           >
@@ -2516,7 +2584,7 @@ function RemediationProposalRow({
           <button
             type="button"
             onClick={accept}
-            disabled={isDeciding || !linkValue}
+            disabled={isDeciding || !validLinkValue}
             className="button-secondary"
             title={
               linkOptions.length === 0
@@ -2562,6 +2630,7 @@ function ConclusionPanel({
   hypotheses,
   onFocusEvidence,
   onDisputed,
+  onSuperseded,
 }: {
   incidentId: string;
   runId: string;
@@ -2569,6 +2638,7 @@ function ConclusionPanel({
   hypotheses: Hypothesis[];
   onFocusEvidence: (ref: EvidenceRef) => void;
   onDisputed: () => void;
+  onSuperseded: (conclusion: RootCauseConclusion) => void;
 }) {
   const who = conclusion.finalized_by_display || conclusion.finalized_by;
   // A resolved dispute can still belong to a superseded conclusion.
@@ -2742,7 +2812,7 @@ function ConclusionPanel({
           incidentId={incidentId}
           runId={runId}
           hypotheses={hypotheses}
-          onFinalized={onDisputed}
+          onFinalized={onSuperseded}
           supersede={{
             conclusionId: conclusion.id,
             // Default to the most recent unresolved discrepancy.
@@ -2981,7 +3051,7 @@ function ConclusionForm({
   incidentId: string;
   runId: string;
   hypotheses: Hypothesis[];
-  onFinalized: () => void;
+  onFinalized: (conclusion: RootCauseConclusion) => void;
   // Same-run supersession fixes the predecessor and discrepancy.
   supersede?: { conclusionId: string; discrepancyId: string };
   supersedeCandidates?: RootCauseConclusion[];
@@ -3075,7 +3145,7 @@ function ConclusionForm({
       return api.finalizeRunConclusion(incidentId, runId, base);
     },
     onMutate: () => setError(null),
-    onSuccess: () => onFinalized(),
+    onSuccess: (created) => onFinalized(created),
     onError: (err) =>
       setError(
         err instanceof Error

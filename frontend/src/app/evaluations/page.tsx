@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
 import {
   api,
   type AnalysisMode,
@@ -12,20 +13,42 @@ export default function EvaluationsPage() {
   const [runs, setRuns] = useState<EvaluationRun[] | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [runningAll, setRunningAll] = useState(false);
   const [runningScenario, setRunningScenario] = useState<string | null>(null);
   const [groupOpen, setGroupOpen] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
+  const loadInitial = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const [items, scns] = await Promise.all([api.listEvaluations(), api.listScenarios()]);
+      setRuns(items);
+      setScenarios(scns);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load evaluations");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
+    setIsLoading(true);
+    setError(null);
     Promise.all([api.listEvaluations(), api.listScenarios()])
       .then(([items, scns]) => {
         if (!active) return;
         setRuns(items);
         setScenarios(scns);
       })
-      .catch((err: Error) => active && setError(err.message));
+      .catch((err: Error) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -103,7 +126,7 @@ export default function EvaluationsPage() {
     builderOnly: latestByKey.get(`${scenarioId}::builder_only`) ?? null,
   }));
 
-  const loading = runs === null || scenarios === null;
+  const loading = isLoading && runs === null && scenarios === null;
 
   return (
     <div className="space-y-8">
@@ -119,20 +142,30 @@ export default function EvaluationsPage() {
             falsification round. Comparing them shows the falsification round earns its cost.
           </p>
         </div>
-        <button type="button" className="button-primary" disabled={runningAll} onClick={runAll}>
+        <button
+          type="button"
+          className="button-primary"
+          disabled={runningAll || runningScenario !== null}
+          onClick={runAll}
+        >
           {runningAll ? "Running…" : "Run all evaluations"}
         </button>
       </header>
 
       {error && (
-        <div className="card-padded border-rose-200 bg-rose-50/40">
+        <div className="card-padded flex flex-wrap items-center justify-between gap-3 border-rose-200 bg-rose-50/40">
           <p className="text-sm text-rose-600">{error}</p>
+          {runs === null && scenarios === null && (
+            <button type="button" className="button-secondary" onClick={() => void loadInitial()}>
+              Retry
+            </button>
+          )}
         </div>
       )}
 
       {loading && <p className="text-sm text-slate-500">Loading evaluations…</p>}
 
-      {!loading && comparisons.length === 0 && (
+      {!loading && !error && comparisons.length === 0 && (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-10 text-center">
           <h3 className="text-sm font-semibold text-slate-900">No demo scenarios available</h3>
           <p className="mt-1 text-sm text-slate-600">No scenario fixtures were found to evaluate.</p>
@@ -232,12 +265,12 @@ function IncidentEvalCard({ run }: { run: EvaluationRun }) {
           </p>
         </div>
         {run.incident_id && (
-          <a
+          <Link
             href={`/incidents/${run.incident_id}`}
             className="inline-flex h-8 shrink-0 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
           >
             Open incident
-          </a>
+          </Link>
         )}
       </div>
 

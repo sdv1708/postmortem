@@ -320,3 +320,49 @@ test("clears draft, shows saved artifact, and surfaces refresh error when GET fa
     page.getByText('Saved "api-errors.log", but failed to refresh the evidence list: Upstream timeout'),
   ).toBeVisible();
 });
+
+test("switching artifacts keeps Replace evidence disabled and isolates unsaved drafts", async ({
+  page,
+}) => {
+  const first = makeArtifact("art-1", {
+    source_type: "logs",
+    source_name: "first.log",
+    body: "line 1 from first",
+  });
+  const second = makeArtifact("art-2", {
+    source_type: "deployment_notes",
+    source_name: "second.md",
+    body: "line 1 from second",
+  });
+
+  await setupBaseIncidentRoutes(page);
+  await page.route(`**/bff/api/incidents/${INCIDENT_ID}/artifacts`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([first, second]),
+    });
+  });
+
+  await page.goto(`${BASE}/incidents/${INCIDENT_ID}`);
+  await expect(page.getByRole("button", { name: /first\.log/ })).toBeVisible();
+
+  const replaceButton = page.getByRole("button", { name: "Replace evidence" });
+  const replaceTextarea = page.getByLabel("Replacement text");
+
+  await expect(replaceButton).toBeDisabled();
+  await expect(replaceTextarea).toHaveValue("line 1 from first");
+
+  // Switch to the second artifact without editing — must stay clean and disabled immediately.
+  await page.getByRole("button", { name: /second\.md/ }).click();
+  await expect(replaceButton).toBeDisabled();
+  await expect(replaceTextarea).toHaveValue("line 1 from second");
+  await expect(page.getByText("Unsaved changes")).toBeHidden();
+
+  // Edit second, switch back to first — first must remain clean and disabled.
+  await replaceTextarea.fill("line 1 from second\nunsaved edit");
+  await expect(replaceButton).toBeEnabled();
+  await page.getByRole("button", { name: /first\.log/ }).click();
+  await expect(replaceButton).toBeDisabled();
+  await expect(replaceTextarea).toHaveValue("line 1 from first");
+});
