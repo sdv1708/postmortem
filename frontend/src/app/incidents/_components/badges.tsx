@@ -1,4 +1,38 @@
-import type { IncidentStatus, Severity } from "@/lib/api";
+import type { ArtifactSourceType, IncidentStatus, Severity } from "@/lib/api";
+
+export const ARTIFACT_SOURCE_TYPES: Array<{
+  value: ArtifactSourceType;
+  label: string;
+}> = [
+  { value: "incident_notes", label: "Incident notes" },
+  { value: "logs", label: "Logs" },
+  { value: "stack_trace", label: "Stack trace" },
+  { value: "deployment_notes", label: "Deployment notes" },
+  { value: "other", label: "Other" },
+];
+
+export function artifactSourceTypeLabel(sourceType: ArtifactSourceType | string): string {
+  return (
+    ARTIFACT_SOURCE_TYPES.find((source) => source.value === sourceType)?.label ??
+    sourceType
+  );
+}
+
+export function SourceTypeBadge({
+  sourceType,
+}: {
+  sourceType: ArtifactSourceType | string;
+}) {
+  const map: Record<string, string> = {
+    incident_notes: "bg-slate-100 text-slate-700 ring-slate-200",
+    logs: "bg-indigo-50 text-indigo-700 ring-indigo-200",
+    stack_trace: "bg-rose-50 text-rose-700 ring-rose-200",
+    deployment_notes: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    other: "bg-slate-100 text-slate-600 ring-slate-200",
+  };
+  const cls = map[sourceType] ?? "bg-slate-100 text-slate-600 ring-slate-200";
+  return <span className={`badge ${cls}`}>{artifactSourceTypeLabel(sourceType)}</span>;
+}
 
 export function SeverityBadge({ severity }: { severity: Severity | null }) {
   const map: Record<Severity, { color: string; dot: string }> = {

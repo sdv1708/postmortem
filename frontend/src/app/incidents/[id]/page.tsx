@@ -15,6 +15,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   ApiError,
+  isRetrievalBudgetExceededDetail,
   isTerminalRunStatus,
   RUN_STAGES,
   type ActionItem,
@@ -53,16 +54,17 @@ import {
   type StageStatus,
   type TimelineEvent,
 } from "@/lib/api";
-import { SeverityBadge, StatusBadge } from "../_components/badges";
+import {
+  ARTIFACT_SOURCE_TYPES,
+  SeverityBadge,
+  SourceTypeBadge,
+  StatusBadge,
+} from "../_components/badges";
+import {
+  AnalysisEvidenceSelector,
+  RetrievalBudgetErrorPanel,
+} from "../_components/AnalysisEvidenceSelector";
 import { GLOSSARY, InfoTip, Tip } from "../_components/InfoTip";
-
-const SOURCE_TYPES: Array<{ value: ArtifactSourceType; label: string }> = [
-  { value: "incident_notes", label: "Incident notes" },
-  { value: "logs", label: "Logs" },
-  { value: "stack_trace", label: "Stack trace" },
-  { value: "deployment_notes", label: "Deployment notes" },
-  { value: "other", label: "Other" },
-];
 
 type FocusedEvidence = {
   artifactId: string;
@@ -390,11 +392,11 @@ export default function IncidentOverviewPage() {
 
       <Section
         title="Analysis runs"
-        description="Start an async run. Included evidence locks so citations stay anchored."
+        description="Select which evidence artifacts to include and start an async run. Included evidence locks so citations stay anchored."
       >
         <AnalysisRuns
           incidentId={id}
-          artifactCount={artifacts.length}
+          artifacts={artifacts}
           onRunStarted={async () => {
             await reloadArtifacts(selectedArtifactId);
           }}
@@ -695,7 +697,7 @@ function EvidenceManager({
                 value={sourceType}
                 onChange={(event) => setSourceType(event.target.value as ArtifactSourceType)}
               >
-                {SOURCE_TYPES.map((source) => (
+                {ARTIFACT_SOURCE_TYPES.map((source) => (
                   <option key={source.value} value={source.value}>
                     {source.label}
                   </option>
@@ -839,7 +841,7 @@ function EvidenceManager({
                         {artifact.source_name}
                       </span>
                       <span className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                        <SourceTypePill sourceType={artifact.source_type} />
+                        <SourceTypeBadge sourceType={artifact.source_type} />
                         <span>{artifact.line_count} lines</span>
                       </span>
                     </button>
@@ -858,7 +860,7 @@ function EvidenceManager({
                       {selectedArtifact.source_name}
                     </h3>
                     <p className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                      <SourceTypePill sourceType={selectedArtifact.source_type} />
+                      <SourceTypeBadge sourceType={selectedArtifact.source_type} />
                       <span>{selectedArtifact.line_count} lines</span>
                       {isLocked && (
                         <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
@@ -997,23 +999,6 @@ function LineViewer({
   );
 }
 
-function SourceTypePill({ sourceType }: { sourceType: ArtifactSourceType }) {
-  const map: Record<ArtifactSourceType, string> = {
-    incident_notes: "bg-slate-100 text-slate-700 ring-slate-200",
-    logs: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-    stack_trace: "bg-rose-50 text-rose-700 ring-rose-200",
-    deployment_notes: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-    other: "bg-slate-100 text-slate-600 ring-slate-200",
-  };
-  return (
-    <span className={`badge ${map[sourceType]}`}>{sourceTypeLabel(sourceType)}</span>
-  );
-}
-
-function sourceTypeLabel(sourceType: ArtifactSourceType) {
-  return SOURCE_TYPES.find((source) => source.value === sourceType)?.label ?? sourceType;
-}
-
 function inferSourceType(filename: string): ArtifactSourceType {
   const lower = filename.toLowerCase();
   if (lower.includes("stack") || lower.endsWith(".trace")) {
@@ -1030,17 +1015,44 @@ function inferSourceType(filename: string): ArtifactSourceType {
 
 function AnalysisRuns({
   incidentId,
-  artifactCount,
+  artifacts,
   onRunStarted,
   onFocusEvidence,
 }: {
   incidentId: string;
-  artifactCount: number;
+  artifacts: Artifact[];
   onRunStarted: () => void | Promise<void>;
   onFocusEvidence: (ref: EvidenceRef) => void;
 }) {
   const queryClient = useQueryClient();
   const runsKey = ["analysis-runs", incidentId];
+  const selectorCardRef = useRef<HTMLDivElement | null>(null);
+  const [deselectedIds, setDeselectedIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setDeselectedIds(new Set());
+  }, [incidentId]);
+
+  useEffect(() => {
+    const activeIds = new Set(artifacts.map((artifact) => artifact.id));
+    setDeselectedIds((current) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of current) {
+        if (activeIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [artifacts]);
+
+  const selectedIds = useMemo(
+    () => artifacts.filter((artifact) => !deselectedIds.has(artifact.id)).map((a) => a.id),
+    [artifacts, deselectedIds],
+  );
 
   const runsQuery = useQuery<AnalysisRun[]>({
     queryKey: runsKey,
@@ -1054,7 +1066,8 @@ function AnalysisRuns({
   });
 
   const startMutation = useMutation({
-    mutationFn: () => api.startAnalysisRun(incidentId),
+    mutationFn: (artifactIds: string[]) =>
+      api.startAnalysisRun(incidentId, { artifact_ids: artifactIds }),
     onSuccess: async () => {
       // Refetch after starting a run so the evidence lock is visible too.
       await queryClient.invalidateQueries({ queryKey: runsKey });
@@ -1062,47 +1075,110 @@ function AnalysisRuns({
     },
   });
 
+  function toggleArtifact(artifactId: string) {
+    setDeselectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(artifactId)) {
+        next.delete(artifactId);
+      } else {
+        next.add(artifactId);
+      }
+      return next;
+    });
+  }
+
+  function selectAllArtifacts() {
+    setDeselectedIds(new Set());
+  }
+
+  function clearArtifactSelection() {
+    setDeselectedIds(new Set(artifacts.map((artifact) => artifact.id)));
+  }
+
+  function deselectArtifacts(artifactIds: string[]) {
+    setDeselectedIds((current) => {
+      const next = new Set(current);
+      for (const id of artifactIds) {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function scrollToSelector() {
+    selectorCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   const runs = runsQuery.data ?? [];
-  const canStart = artifactCount > 0 && !startMutation.isPending;
-  const error =
-    (startMutation.error as Error | null) ?? (runsQuery.error as Error | null) ?? null;
+  const canStart = artifacts.length > 0 && selectedIds.length > 0 && !startMutation.isPending;
+  const budgetErrorDetail =
+    startMutation.error instanceof ApiError &&
+    isRetrievalBudgetExceededDetail(startMutation.error.detail)
+      ? startMutation.error.detail
+      : null;
+  const fallbackError = budgetErrorDetail
+    ? null
+    : (startMutation.error as Error | null) ?? (runsQuery.error as Error | null) ?? null;
 
   return (
     <div className="space-y-4">
-      <div className="card-padded flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-900">Run analysis on current evidence</p>
-          <p className="mt-0.5 text-sm text-slate-600">
-            {artifactCount === 0
-              ? "Add at least one piece of evidence before starting a run."
-              : `Starts a run over ${artifactCount} artifact${artifactCount === 1 ? "" : "s"} and locks them.`}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {runs.length > 0 && (
+      <div ref={selectorCardRef} className="card-padded space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium text-slate-900">Run analysis on selected evidence</p>
+            <p className="mt-0.5 text-sm text-slate-600">
+              {artifacts.length === 0
+                ? "Add at least one piece of evidence before starting a run."
+                : "Selected artifacts are locked for the run so citations stay anchored."}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {runs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => runsQuery.refetch()}
+                disabled={runsQuery.isFetching}
+                className="button-secondary"
+              >
+                {runsQuery.isFetching ? "Refreshing..." : "Refresh status"}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => runsQuery.refetch()}
-              disabled={runsQuery.isFetching}
-              className="button-secondary"
+              onClick={() => startMutation.mutate(selectedIds)}
+              disabled={!canStart}
+              className="button-primary"
             >
-              {runsQuery.isFetching ? "Refreshing..." : "Refresh status"}
+              {startMutation.isPending ? "Starting..." : "Start analysis run"}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => startMutation.mutate()}
-            disabled={!canStart}
-            className="button-primary"
-          >
-            {startMutation.isPending ? "Starting..." : "Start analysis run"}
-          </button>
+          </div>
         </div>
+
+        {artifacts.length > 0 && (
+          <AnalysisEvidenceSelector
+            artifacts={artifacts}
+            selectedIds={selectedIds}
+            disabled={startMutation.isPending}
+            onToggle={toggleArtifact}
+            onSelectAll={selectAllArtifacts}
+            onClearSelection={clearArtifactSelection}
+          />
+        )}
       </div>
 
-      {error && (
+      {budgetErrorDetail && (
+        <RetrievalBudgetErrorPanel
+          detail={budgetErrorDetail}
+          selectedIds={selectedIds}
+          onDeselectArtifacts={deselectArtifacts}
+          onRetryWithSelected={() => startMutation.mutate(selectedIds)}
+          isRetrying={startMutation.isPending}
+        />
+      )}
+
+      {fallbackError && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          {error.message}
+          {fallbackError.message}
         </div>
       )}
 
@@ -1110,7 +1186,7 @@ function AnalysisRuns({
         <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-6 text-center">
           <h3 className="text-sm font-semibold text-slate-900">No analysis runs yet</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Start a run to lock the current evidence and track its status here.
+            Start a run to lock the selected evidence and track its status here.
           </p>
         </div>
       ) : (
@@ -1121,6 +1197,7 @@ function AnalysisRuns({
                 incidentId={incidentId}
                 run={run}
                 onFocusEvidence={onFocusEvidence}
+                onAdjustSelection={scrollToSelector}
               />
             </li>
           ))}
@@ -1134,10 +1211,12 @@ function RunStatusCard({
   incidentId,
   run,
   onFocusEvidence,
+  onAdjustSelection,
 }: {
   incidentId: string;
   run: AnalysisRun;
   onFocusEvidence: (ref: EvidenceRef) => void;
+  onAdjustSelection?: () => void;
 }) {
   const eventsByStage = new Map<RunStage, RunStageEvent>();
   // Sequence numbers identify the latest attempt even if events arrive out of order.
@@ -1188,7 +1267,7 @@ function RunStatusCard({
       </div>
 
       {run.error && (
-        <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-2.5 text-xs text-rose-700">
+        <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-3 text-xs text-rose-700">
           {run.failure_code && (
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <span className="badge bg-rose-100 text-rose-800 ring-rose-300">
@@ -1202,6 +1281,32 @@ function RunStatusCard({
             </div>
           )}
           <p>{run.error}</p>
+          {run.failure_code === "budget_exhausted" && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-white/80 px-3 py-2 text-rose-900">
+              <p className="text-xs leading-relaxed">
+                {typeof run.experiment_metadata.reasoning_budget?.max_retrieval_chunks_per_role ===
+                  "number" && (
+                  <>
+                    Allowed retrieval budget:{" "}
+                    {run.experiment_metadata.reasoning_budget.max_retrieval_chunks_per_role}{" "}
+                    chunks per role.{" "}
+                  </>
+                )}
+                Deselect oversized artifacts in the evidence selector above and start a new run
+                without reloading or recreating the incident. Historical runs and locked evidence
+                stay preserved for auditability.
+              </p>
+              {onAdjustSelection && (
+                <button
+                  type="button"
+                  onClick={onAdjustSelection}
+                  className="button-secondary h-7 shrink-0 px-2.5 text-xs"
+                >
+                  Review evidence selection
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

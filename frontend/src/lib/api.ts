@@ -499,6 +499,41 @@ export interface ArtifactInput {
   body: string;
 }
 
+export interface RetrievalBudgetArtifactBreakdown {
+  artifact_id: string;
+  source_name: string;
+  source_type: ArtifactSourceType | string;
+  line_count: number;
+  chunk_count: number;
+  exceeds_limit: boolean;
+}
+
+export interface RetrievalBudgetExceededDetail {
+  code: "retrieval_budget_exceeded";
+  message: string;
+  budget: string;
+  limit: number;
+  actual_chunks: number;
+  chunking_strategy: string;
+  artifacts: RetrievalBudgetArtifactBreakdown[];
+}
+
+export function isRetrievalBudgetExceededDetail(
+  detail: unknown,
+): detail is RetrievalBudgetExceededDetail {
+  if (typeof detail !== "object" || detail === null) {
+    return false;
+  }
+  const record = detail as Record<string, unknown>;
+  return (
+    record.code === "retrieval_budget_exceeded" &&
+    typeof record.message === "string" &&
+    typeof record.limit === "number" &&
+    typeof record.actual_chunks === "number" &&
+    Array.isArray(record.artifacts)
+  );
+}
+
 // The server attaches the API token when forwarding these requests.
 const API_BASE = "/bff";
 const SESSION_ENDPOINT = `${API_BASE}/session`;
@@ -507,11 +542,13 @@ const SESSION_REQUIRED_HEADER = "x-postmortem-session-required";
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly detail?: unknown;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, detail?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -525,7 +562,8 @@ async function bootstrapSession(): Promise<void> {
     cache: "no-store",
   });
   if (!res.ok) {
-    throw new ApiError(res.status, await errorMessage(res));
+    const parsed = await parseApiError(res);
+    throw new ApiError(res.status, parsed.message, parsed.detail);
   }
   sessionReady = true;
 }
@@ -582,7 +620,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status, await errorMessage(res));
+    const parsed = await parseApiError(res);
+    throw new ApiError(res.status, parsed.message, parsed.detail);
   }
 
   if (res.status === 204) {
@@ -591,19 +630,32 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function errorMessage(res: Response): Promise<string> {
+async function parseApiError(
+  res: Response,
+): Promise<{ message: string; detail?: unknown }> {
   try {
     const data = await res.json();
-    if (data && typeof data.detail === "string") {
-      return data.detail;
+    const detail =
+      data && typeof data === "object"
+        ? (data as { detail?: unknown }).detail
+        : undefined;
+    if (typeof detail === "string") {
+      return { message: detail, detail };
     }
-    if (Array.isArray(data?.detail) && data.detail[0]?.msg) {
-      return data.detail[0].msg as string;
+    if (Array.isArray(detail) && detail[0]?.msg) {
+      return { message: String(detail[0].msg), detail };
+    }
+    if (detail && typeof detail === "object") {
+      const msg = (detail as { message?: unknown }).message;
+      if (typeof msg === "string" && msg.trim().length > 0) {
+        return { message: msg, detail };
+      }
+      return { message: `Request failed (${res.status})`, detail };
     }
   } catch {
     // Fall back to the HTTP status text for non-JSON errors.
   }
-  return `Request failed (${res.status})`;
+  return { message: `Request failed (${res.status})` };
 }
 
 export const api = {
@@ -718,7 +770,7 @@ export const api = {
 
   startAnalysisRun(
     incidentId: string,
-    payload: { artifact_ids?: string[] } = {},
+    payload: { artifact_ids?: string[] | null } = {},
   ): Promise<AnalysisRun> {
     return request<AnalysisRun>(`/api/incidents/${incidentId}/analysis-runs`, {
       method: "POST",
