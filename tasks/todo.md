@@ -52,23 +52,20 @@
 
 ---
 
-# Analysis Budget & Evidence Selection (Frontend)
+# Analysis Budget & Evidence Selection (Integrated Swarm)
 
 ## Plan
-- [x] Coordinate with `@backend-worker` and `@coordinator` on `AnalysisRunCreate`, structured 422 preflight `detail`, runtime `budget_exhausted` semantics, and locking/retry semantics
-- [x] Update `frontend/src/lib/api.ts` (`ApiError.detail`, `RetrievalBudgetExceededDetail`, `isRetrievalBudgetExceededDetail`, `readApiError`) while keeping existing callers compatible
-- [x] Create `frontend/src/app/incidents/_components/AnalysisEvidenceSelector.tsx` with default all-selected state, auto-select new / preserve deselections / prune deleted, locked badge display, informational line/byte size, `Select all` / `Clear selection`, zero-selection guard, and `"Start analysis run"` button
-- [x] Integrate `AnalysisEvidenceSelector`, structured 422 recovery UI (with quick deselect & retry), and `RunStatusCard` `budget_exhausted` guidance in `frontend/src/app/incidents/[id]/page.tsx`
-- [x] Add Playwright E2E regression tests in `frontend/e2e/analysis-budget-recovery.spec.ts`
-- [x] Verify with `npm run typecheck`, `npm run build`, and Playwright tests, then commit on worktree branch
+- [x] Coordinate `backend-worker` and `frontend-worker` on `AnalysisRunCreate`, structured HTTP 422 preflight `detail`, runtime `budget_exhausted` semantics, and artifact locking/retry semantics
+- [x] Implement deterministic chunking preflight, structured 422 `retrieval_budget_exceeded` responses, runtime budget error enrichment, rollback-resilient terminal failure persistence, and backend regression tests (`backend-worker`, `3dd5de6`)
+- [x] Extract `AnalysisEvidenceSelector` + `RetrievalBudgetErrorPanel`, wire subset selection & recovery UX, update `ApiError` parsing, and add Playwright E2E regression tests (`frontend-worker`, `ead95e7`)
+- [x] Integrate worker branches into `fix/analysis-budget-evidence-selection` (`6be0a4f`, `732b820`)
+- [x] Run `@verifier` (`gemini-4-neon-high`) for full backend pytest, frontend typecheck/lint/build, live ~216 KiB log reproduction, historical-failure recovery, and integrated diff audit
 
 ## Analysis Budget & Evidence Selection Review
-- `frontend/src/lib/api.ts`: added `RetrievalBudgetArtifactBreakdown`, `RetrievalBudgetExceededDetail`, `isRetrievalBudgetExceededDetail`, `ApiError.detail`, and `parseApiError` so structured 422 budget errors preserve both `detail` and human-readable `message` while remaining backward-compatible with plain-string and validation-array FastAPI errors.
-- `frontend/src/app/incidents/_components/badges.tsx` & `frontend/src/app/incidents/_components/AnalysisEvidenceSelector.tsx`: extracted shared `SourceTypeBadge` / `ARTIFACT_SOURCE_TYPES` and built `AnalysisEvidenceSelector` + `RetrievalBudgetErrorPanel` (no backend chunking/budget duplication, no silent log truncation, informational line & byte/KiB size only, `Select all` / `Clear selection`, locked badge display while remaining toggleable, zero-selection submit guard, `"Start analysis run"` accessible name preserved).
-- `frontend/src/app/incidents/[id]/page.tsx`: integrated `AnalysisEvidenceSelector` (default all selected, auto-selects newly added artifacts while preserving explicit user deselections, prunes deleted artifacts), structured 422 `RetrievalBudgetErrorPanel` with quick deselect & same-page retry, and `RunStatusCard` actionable recovery guidance on historical `budget_exhausted` failures.
-- `frontend/e2e/analysis-budget-recovery.spec.ts`: added Playwright regression tests covering default selection, add/delete selection preservation, zero-selection prevention, structured 422 recovery & subset retry without reload/recreate, and historical `budget_exhausted` locked-subset retry.
-- Verification:
-  - `npm run typecheck` (`tsc --noEmit`): passed (exit 0).
-  - `npm run build` (`next build`): passed (exit 0).
-  - Playwright (`e2e/analysis-budget-recovery.spec.ts` 3/3, `e2e/evidence-persistence.spec.ts` 6/6, `e2e/conclusion-draft.spec.ts` 3/3): 12/12 passed against production `next start`.
-  - Playwright (`e2e/bff-session-race.spec.ts` 4/4, `e2e/incidents.spec.ts` 5/8 with 3 pre-existing baseline failures unrelated to analysis selection): all `Start analysis run`, `Locked · in analysis`, and multi-run workflows passed.
+- **Backend (`3dd5de6`):** Added `RetrievalBudgetArtifactBreakdown` / `RetrievalBudgetExceededDetail` (`backend/postmortem/schemas.py`), `RetrievalBudgetExceededError` and exact deterministic preflight in `AnalysisService.start_run` sharing the same `ChunkingStrategy` with `PipelineStageRunner` before creating runs or locking artifacts (`backend/postmortem/services/analysis.py`), HTTP 422 structured detail mapping and defensive background failure persistence (`backend/postmortem/api/analysis_runs.py`), runtime retrieval budget diagnostics without raw evidence leakage (`backend/postmortem/reasoning.py`, `backend/postmortem/services/stages.py`), and regression tests (`test_api_analysis_runs.py`, `test_services_analysis.py`, `test_stages_repair.py`, `test_reasoning.py`).
+- **Frontend (`ead95e7`):** Updated `frontend/src/lib/api.ts` (`ApiError.detail`, `RetrievalBudgetExceededDetail`, `isRetrievalBudgetExceededDetail`, `parseApiError`), extracted `AnalysisEvidenceSelector` + `RetrievalBudgetErrorPanel` (`frontend/src/app/incidents/_components/AnalysisEvidenceSelector.tsx`, `badges.tsx`), integrated subset selection & same-page retry (`frontend/src/app/incidents/[id]/page.tsx`), and added Playwright tests (`frontend/e2e/analysis-budget-recovery.spec.ts`).
+- **Verification (`@verifier` on integrated `732b820`):**
+  - Backend pytest: **453 passed, 0 failed, 0 flakes** (`69/69` in targeted regression files `test_services_analysis.py`, `test_stages_repair.py`, `test_reasoning.py`, `test_api_analysis_runs.py`).
+  - Frontend `npm run typecheck`: **PASS (exit 0)**; `npm run build`: **PASS (exit 0)**; `npm run lint`: **FAIL (exit 1)** due to pre-existing Next.js 16.2.6 `next lint` CLI issue (`no such directory: D:\postmortem\frontend\lint`).
+  - Live Playwright regression specs (`analysis-budget-recovery`, `evidence-persistence`, `conclusion-draft`, `bff-session-race`): **16/16 passed** against live uvicorn + `next start`. (`e2e/incidents.spec.ts`: 5/8 passed, 3 pre-existing baseline/harness failures unrelated to evidence selection).
+  - Live ~216 KiB / 6,900-line log reproduction & historical `budget_exhausted` recovery: **PASS** — oversized submission returned HTTP 422 (`204 / 200` chunks) with 0 runs created and 0 artifacts locked; deselecting oversized log and retrying succeeded without page reload; historical failed runs, `RunArtifact` locks, and verified `EvidenceRef` rows remained intact and auditable.
