@@ -2954,6 +2954,22 @@ function HumanAssumptionList({ assumptions }: { assumptions: HumanAssumption[] }
   );
 }
 
+function pruneByEligible<T>(
+  current: Record<string, T>,
+  byId: Map<string, Hypothesis>,
+): Record<string, T> {
+  const next: Record<string, T> = {};
+  let changed = false;
+  for (const [id, value] of Object.entries(current)) {
+    if (byId.has(id)) {
+      next[id] = value;
+    } else {
+      changed = true;
+    }
+  }
+  return changed ? next : current;
+}
+
 function ConclusionForm({
   incidentId,
   runId,
@@ -2990,8 +3006,14 @@ function ConclusionForm({
         }
       : undefined);
 
-  const eligible = hypotheses.filter(hypothesisIsFinalizable);
-  const byId = new Map(eligible.map((h) => [h.id, h]));
+  const eligible = useMemo(() => hypotheses.filter(hypothesisIsFinalizable), [hypotheses]);
+  const byId = useMemo(() => new Map(eligible.map((h) => [h.id, h])), [eligible]);
+
+  useEffect(() => {
+    setRoles((current) => pruneByEligible(current, byId));
+    setAcknowledgments((current) => pruneByEligible(current, byId));
+    setOverrides((current) => pruneByEligible(current, byId));
+  }, [byId]);
 
   // Mirror the API rules so the reviewer can qualify weak or critically challenged evidence.
   const needsAcknowledgment = (h: Hypothesis) => h.support_status === "partial";
@@ -2999,14 +3021,14 @@ function ConclusionForm({
     role === "failure_mechanism" && h.challenge?.severity === "critical";
 
   const factors: CausalFactorInput[] = Object.entries(roles)
-    .filter(([, role]) => role !== "none")
+    .filter(([hypothesis_id, role]) => byId.has(hypothesis_id) && role !== "none")
     .map(([hypothesis_id, role]) => {
-      const hypothesis = byId.get(hypothesis_id);
+      const hypothesis = byId.get(hypothesis_id)!;
       const input: CausalFactorInput = { hypothesis_id, role: role as CausalRole };
-      if (hypothesis && needsAcknowledgment(hypothesis)) {
+      if (needsAcknowledgment(hypothesis)) {
         input.partial_support_acknowledgment = (acknowledgments[hypothesis_id] ?? "").trim();
       }
-      if (hypothesis && needsOverride(hypothesis, role)) {
+      if (needsOverride(hypothesis, role)) {
         input.critical_challenge_override = (overrides[hypothesis_id] ?? "").trim();
       }
       return input;
@@ -3092,7 +3114,15 @@ function ConclusionForm({
           : "Accepting a hypothesis keeps it as credible; it does not declare a root cause. Finalize a conclusion from the accepted, evidence-backed hypotheses below by assigning exactly one failure mechanism plus any triggers and amplifying conditions. A finalized conclusion is immutable."}
       </p>
 
-      <div className="space-y-4 p-5">
+      <form
+        className="space-y-4 p-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canFinalize && !finalizeMutation.isPending) {
+            finalizeMutation.mutate();
+          }
+        }}
+      >
         {candidates.length > 0 && (
           <label className="block space-y-1.5">
             <span className="text-sm font-medium text-slate-700">Finalize as</span>
@@ -3266,8 +3296,7 @@ function ConclusionForm({
         )}
 
         <button
-          type="button"
-          onClick={() => finalizeMutation.mutate()}
+          type="submit"
           disabled={!canFinalize || finalizeMutation.isPending}
           className="button-primary"
         >
@@ -3279,7 +3308,7 @@ function ConclusionForm({
               ? "Finalize superseding conclusion"
               : "Finalize root cause conclusion"}
         </button>
-      </div>
+      </form>
     </div>
   );
 }
