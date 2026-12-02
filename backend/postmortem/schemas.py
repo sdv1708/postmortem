@@ -93,6 +93,29 @@ class AnalysisRunCreate(BaseModel):
     artifact_ids: list[str] | None = None
 
 
+class RetrievalBudgetArtifactBreakdown(BaseModel):
+    """Per-artifact chunk breakdown when deterministic preflight exceeds the retrieval limit."""
+
+    artifact_id: str
+    source_name: str
+    source_type: str
+    line_count: int
+    chunk_count: int
+    exceeds_limit: bool
+
+
+class RetrievalBudgetExceededDetail(BaseModel):
+    """Structured HTTP 422 detail returned when deterministic retrieval exceeds its budget."""
+
+    code: Literal["retrieval_budget_exceeded"] = "retrieval_budget_exceeded"
+    message: str
+    budget: Literal["max_retrieval_chunks_per_role"] = "max_retrieval_chunks_per_role"
+    limit: int
+    actual_chunks: int
+    chunking_strategy: str
+    artifacts: list[RetrievalBudgetArtifactBreakdown]
+
+
 class ExperimentMetadata(BaseModel):
     """Versioned metadata recorded per run for experiment tracking."""
 

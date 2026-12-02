@@ -430,3 +430,314 @@ def test_incident_evaluation_appears_in_aggregate_list(client: TestClient, auth_
 def test_incident_evaluation_requires_auth(client: TestClient):
     resp = client.post("/api/incidents/x/analysis-runs/y/evaluation")
     assert resp.status_code == 401
+
+
+def test_start_run_with_empty_artifact_ids_returns_422_string_detail(
+    client: TestClient, auth_headers
+):
+    incident_id = create_incident(client, auth_headers)
+    artifact_id = add_artifact(client, auth_headers, incident_id)
+
+    resp = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": []},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "cannot start an analysis run without artifacts"
+    assert client.get(
+        f"/api/incidents/{incident_id}/analysis-runs", headers=auth_headers
+    ).json() == []
+    assert (
+        client.get(
+            f"/api/incidents/{incident_id}/artifacts/{artifact_id}", headers=auth_headers
+        ).json()["included_in_analysis_run"]
+        is False
+    )
+
+
+def test_start_run_deduplicates_artifact_ids_preserving_order(client: TestClient, auth_headers):
+    incident_id = create_incident(client, auth_headers)
+    first_id = add_artifact(client, auth_headers, incident_id, body="first")
+    second_id = add_artifact(client, auth_headers, incident_id, body="second")
+
+    resp = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [second_id, first_id, second_id]},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["artifact_ids"] == [second_id, first_id]
+
+
+def test_oversized_log_returns_actionable_422_without_creating_run_or_locking(
+    client: TestClient, auth_headers
+):
+    incident_id = create_incident(client, auth_headers)
+    # ~216 KiB / 6,900 lines triggers deterministic preflight rejection (> 200 chunks).
+    oversized_body = "\n".join(
+        f"2026-05-09T14:00:00Z ERROR worker=api secret_payload_marker_{i:04d}"
+        for i in range(6900)
+    )
+    assert 200_000 <= len(oversized_body.encode("utf-8")) <= 500_000
+    oversized_resp = client.post(
+        f"/api/incidents/{incident_id}/artifacts",
+        json={"source_type": "logs", "source_name": "huge-api.log", "body": oversized_body},
+        headers=auth_headers,
+    )
+    assert oversized_resp.status_code == 201, oversized_resp.text
+    oversized_id = oversized_resp.json()["id"]
+
+    small_resp = client.post(
+        f"/api/incidents/{incident_id}/artifacts",
+        json={"source_type": "incident_notes", "source_name": "triage.md", "body": "14:01 spike"},
+        headers=auth_headers,
+    )
+    assert small_resp.status_code == 201, small_resp.text
+    small_id = small_resp.json()["id"]
+
+    rejected = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={},
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422, rejected.text
+    detail = rejected.json()["detail"]
+    assert detail["code"] == "retrieval_budget_exceeded"
+    assert detail["budget"] == "max_retrieval_chunks_per_role"
+    assert detail["limit"] == 200
+    assert detail["actual_chunks"] > 200
+    assert detail["chunking_strategy"] == "source-aware-1"
+    assert [item["source_name"] for item in detail["artifacts"]] == ["huge-api.log", "triage.md"]
+    assert detail["artifacts"][0]["artifact_id"] == oversized_id
+    assert detail["artifacts"][0]["exceeds_limit"] is True
+    assert detail["artifacts"][0]["chunk_count"] > 200
+    assert detail["artifacts"][1]["artifact_id"] == small_id
+    assert detail["artifacts"][1]["exceeds_limit"] is False
+    assert detail["artifacts"][1]["chunk_count"] == 1
+    assert "secret_payload_marker" not in detail["message"]
+
+    # No run was created and neither artifact was locked.
+    assert (
+        client.get(f"/api/incidents/{incident_id}/analysis-runs", headers=auth_headers).json()
+        == []
+    )
+    assert (
+        client.get(
+            f"/api/incidents/{incident_id}/artifacts/{oversized_id}", headers=auth_headers
+        ).json()["included_in_analysis_run"]
+        is False
+    )
+    assert (
+        client.get(
+            f"/api/incidents/{incident_id}/artifacts/{small_id}", headers=auth_headers
+        ).json()["included_in_analysis_run"]
+        is False
+    )
+
+    # Retrying with only the smaller artifact succeeds without recreating the incident.
+    retry = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [small_id]},
+        headers=auth_headers,
+    )
+    assert retry.status_code == 201, retry.text
+    run_id = retry.json()["id"]
+    polled = client.get(
+        f"/api/incidents/{incident_id}/analysis-runs/{run_id}", headers=auth_headers
+    ).json()
+    assert polled["status"] == "succeeded"
+    assert polled["artifact_ids"] == [small_id]
+    assert (
+        client.get(
+            f"/api/incidents/{incident_id}/artifacts/{small_id}", headers=auth_headers
+        ).json()["included_in_analysis_run"]
+        is True
+    )
+    assert (
+        client.get(
+            f"/api/incidents/{incident_id}/artifacts/{oversized_id}", headers=auth_headers
+        ).json()["included_in_analysis_run"]
+        is False
+    )
+
+
+def test_combined_artifacts_exceeding_200_chunks_reject_and_recover_via_subset(
+    client: TestClient, auth_headers
+):
+    incident_id = create_incident(client, auth_headers)
+    # 3,750 lines each -> ~111 chunks each (<= 200 individually, > 200 combined).
+    body_a = "\n".join(f"plain log A line {i}" for i in range(3750))
+    body_b = "\n".join(f"plain log B line {i}" for i in range(3800))
+    a_id = add_artifact(client, auth_headers, incident_id, body=body_a)
+    b_id = add_artifact(client, auth_headers, incident_id, body=body_b)
+
+    rejected = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [a_id, b_id]},
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
+    detail = rejected.json()["detail"]
+    assert detail["limit"] == 200
+    assert detail["actual_chunks"] > 200
+    assert all(item["exceeds_limit"] is False for item in detail["artifacts"])
+    assert detail["artifacts"][0]["artifact_id"] == b_id  # sorted desc by chunk_count
+
+    ok = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [a_id]},
+        headers=auth_headers,
+    )
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["status"] in {"queued", "running", "succeeded"}
+
+
+def test_api_retrieval_budget_exact_200_passes_and_201_fails(client: TestClient, auth_headers):
+    incident_id = create_incident(client, auth_headers)
+    ok_id = add_artifact(
+        client,
+        auth_headers,
+        incident_id,
+        body="\n".join(f"plain line {i}" for i in range(6806)),
+    )
+    over_id = add_artifact(
+        client,
+        auth_headers,
+        incident_id,
+        body="\n".join(f"plain line {i}" for i in range(6807)),
+    )
+
+    fail_resp = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [over_id]},
+        headers=auth_headers,
+    )
+    assert fail_resp.status_code == 422
+    assert fail_resp.json()["detail"]["actual_chunks"] == 201
+    assert fail_resp.json()["detail"]["limit"] == 200
+
+    pass_resp = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [ok_id]},
+        headers=auth_headers,
+    )
+    assert pass_resp.status_code == 201, pass_resp.text
+    run = client.get(
+        f"/api/incidents/{incident_id}/analysis-runs/{pass_resp.json()['id']}",
+        headers=auth_headers,
+    ).json()
+    assert run["status"] == "succeeded"
+    assert run["completed_at"] is not None
+
+
+def test_background_runtime_budget_failure_terminates_cleanly_and_preserves_auditability(
+    app, client: TestClient, auth_headers, monkeypatch
+):
+    from postmortem.reasoning import ReasoningBudget
+
+    scheduled: list[tuple[object, str]] = []
+    app.state.run_scheduler = lambda bg, sf, run_id: scheduled.append((sf, run_id))
+
+    incident_id = create_incident(client, auth_headers)
+    # 90 lines -> 3 chunks; runtime background worker runs with a tighter budget (2)
+    # simulating an environment where runtime budget fails after run creation.
+    big_id = client.post(
+        f"/api/incidents/{incident_id}/artifacts",
+        json={
+            "source_type": "logs",
+            "source_name": "big-worker.log",
+            "body": "\n".join(f"log entry {i}" for i in range(90)),
+        },
+        headers=auth_headers,
+    ).json()["id"]
+    small_id = client.post(
+        f"/api/incidents/{incident_id}/artifacts",
+        json={
+            "source_type": "incident_notes",
+            "source_name": "triage-notes.md",
+            "body": "short note",
+        },
+        headers=auth_headers,
+    ).json()["id"]
+
+    queued = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [big_id, small_id]},
+        headers=auth_headers,
+    )
+    assert queued.status_code == 201, queued.text
+    failed_run_id = queued.json()["id"]
+
+    # Force a tighter runtime budget in the background worker to exercise runtime failure
+    # persistence without modifying preflight.
+    from postmortem import reasoning as reasoning_mod
+
+    monkeypatch.setattr(
+        reasoning_mod,
+        "DEFAULT_REASONING_BUDGET",
+        ReasoningBudget(max_retrieval_chunks_per_role=2),
+    )
+    import postmortem.services.analysis as analysis_mod
+    import postmortem.services.stages as stages_mod
+
+    monkeypatch.setattr(
+        analysis_mod,
+        "DEFAULT_REASONING_BUDGET",
+        ReasoningBudget(max_retrieval_chunks_per_role=2),
+    )
+    monkeypatch.setattr(
+        stages_mod,
+        "DEFAULT_REASONING_BUDGET",
+        ReasoningBudget(max_retrieval_chunks_per_role=2),
+    )
+
+    session_factory, run_id = scheduled[0]
+    execute_analysis_run_background(session_factory, run_id)
+
+    failed_run = client.get(
+        f"/api/incidents/{incident_id}/analysis-runs/{failed_run_id}",
+        headers=auth_headers,
+    ).json()
+    assert failed_run["status"] == "failed"
+    assert failed_run["completed_at"] is not None
+    assert failed_run["failure_code"] == "budget_exhausted"
+    assert failed_run["failed_substep"] == "builder:generate"
+    assert "4 chunks" in failed_run["error"]
+    assert "2 chunks" in failed_run["error"]
+    assert "big-worker.log" in failed_run["error"]
+    assert "log entry 0" not in failed_run["error"]
+
+    # Both artifacts remain locked on the historical failed run.
+    assert (
+        client.get(
+            f"/api/incidents/{incident_id}/artifacts/{big_id}", headers=auth_headers
+        ).json()["included_in_analysis_run"]
+        is True
+    )
+
+    # Now start a smaller valid subset run (1 chunk <= 2); it succeeds and historical
+    # run + evidence remain intact.
+    small_queued = client.post(
+        f"/api/incidents/{incident_id}/analysis-runs",
+        json={"artifact_ids": [small_id]},
+        headers=auth_headers,
+    )
+    assert small_queued.status_code == 201, small_queued.text
+    small_run_id = small_queued.json()["id"]
+    execute_analysis_run_background(scheduled[1][0], small_run_id)
+
+    small_run = client.get(
+        f"/api/incidents/{incident_id}/analysis-runs/{small_run_id}",
+        headers=auth_headers,
+    ).json()
+    assert small_run["status"] == "succeeded"
+    assert small_run["completed_at"] is not None
+    assert small_run["artifact_ids"] == [small_id]
+
+    historical = client.get(
+        f"/api/incidents/{incident_id}/analysis-runs/{failed_run_id}",
+        headers=auth_headers,
+    ).json()
+    assert historical["status"] == "failed"
+    assert historical["artifact_ids"] == [big_id, small_id]

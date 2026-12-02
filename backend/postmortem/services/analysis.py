@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..chunking import CHUNKING_STRATEGY_VERSION
+from ..chunking import ChunkingStrategy, SourceAwareLineWindowChunker
 from ..config import DEFAULT_EXPERIMENT_METADATA
 from ..drafting import PostmortemComposer
 from ..falsification import Falsifier
@@ -29,8 +29,17 @@ from ..models import (
 )
 from ..rca import PROMPT_VERSION
 from ..reasoning import DEFAULT_REASONING_BUDGET, ReasoningBudget
-from ..retrieval import RETRIEVAL_STRATEGY_VERSION, RetrievalStrategy
-from ..schemas import AnalysisRunCreate, ReviewerNoteCreate
+from ..retrieval import (
+    RETRIEVAL_STRATEGY_VERSION,
+    DeterministicChunkArtifactRetrievalStrategy,
+    RetrievalStrategy,
+)
+from ..schemas import (
+    AnalysisRunCreate,
+    RetrievalBudgetArtifactBreakdown,
+    RetrievalBudgetExceededDetail,
+    ReviewerNoteCreate,
+)
 from ..verification import (
     CITATION_VERIFIER_VERSION,
     CLAIM_SUPPORT_VERIFIER_VERSION,
@@ -58,6 +67,47 @@ class NoArtifactsError(ValueError):
     """Raised when a run is started with no Artifacts to analyze."""
 
 
+class RetrievalBudgetExceededError(ValueError):
+    """Raised when deterministic preflight shows selected artifacts exceed the retrieval chunk budget."""
+
+    def __init__(
+        self,
+        *,
+        limit: int,
+        actual_chunks: int,
+        chunking_strategy: str,
+        artifacts: list[dict[str, object]],
+    ) -> None:
+        self.code = "retrieval_budget_exceeded"
+        self.budget = "max_retrieval_chunks_per_role"
+        self.limit = limit
+        self.actual_chunks = actual_chunks
+        self.chunking_strategy = chunking_strategy
+        self.artifacts = artifacts
+        top = ", ".join(
+            f"{item['source_name']} ({item['chunk_count']} chunks)"
+            for item in artifacts[:3]
+        )
+        suffix = f" Largest contributors: {top}." if top else ""
+        self.message = (
+            f"Selected evidence produces {actual_chunks} chunks under {chunking_strategy}, "
+            f"exceeding the {self.budget} limit of {limit}.{suffix} "
+            "Deselect or split oversized artifact(s) and retry."
+        )
+        super().__init__(self.message)
+
+    def to_detail(self) -> dict[str, object]:
+        return RetrievalBudgetExceededDetail(
+            code=self.code,
+            message=self.message,
+            budget=self.budget,
+            limit=self.limit,
+            actual_chunks=self.actual_chunks,
+            chunking_strategy=self.chunking_strategy,
+            artifacts=[RetrievalBudgetArtifactBreakdown(**item) for item in self.artifacts],
+        ).model_dump()
+
+
 # A review decision changes the hypothesis status while preserving the generated claim.
 HYPOTHESIS_REVIEW_STATUSES: frozenset[str] = frozenset({"accepted", "rejected", "proposed"})
 logger = logging.getLogger("postmortem.analysis")
@@ -83,12 +133,16 @@ class AnalysisService:
         advisory_ranker: AdvisoryRanker | None = None,
         reasoning_budget: ReasoningBudget | None = None,
         falsification_enabled: bool = True,
+        chunker: ChunkingStrategy | None = None,
     ) -> None:
         self._session = session
         self._llm_client = llm_client
         # The evaluation baseline disables falsification. Product runs enable it.
         self._falsification_enabled = falsification_enabled
         self._reasoning_budget = reasoning_budget or DEFAULT_REASONING_BUDGET
+        self._chunker: ChunkingStrategy = chunker or SourceAwareLineWindowChunker()
+        self._retrieval_strategy = retrieval_strategy
+        self._has_custom_executor = executor is not None
         self._retrieval_strategy_version = (
             retrieval_strategy.version
             if retrieval_strategy is not None
@@ -102,6 +156,7 @@ class AnalysisService:
         self._executor = executor or StagedRunExecutor(
             stage_runner=PipelineStageRunner(
                 session,
+                chunker=self._chunker,
                 llm_client=llm_client,
                 claim_support_verifier=claim_support_verifier,
                 postmortem_composer=postmortem_composer,
@@ -131,12 +186,13 @@ class AnalysisService:
         )
         IncidentService(self._session).get(incident_id)
         artifacts = self._resolve_artifacts(incident_id, payload.artifact_ids)
+        self._validate_deterministic_retrieval_budget(artifacts)
 
         # Snapshot each strategy version when the run is created so evaluations can compare
         # like runs.
         metadata = {
             **DEFAULT_EXPERIMENT_METADATA,
-            "chunking_strategy": CHUNKING_STRATEGY_VERSION,
+            "chunking_strategy": self._chunker.version,
             "retrieval_strategy": self._retrieval_strategy_version,
             "verifier_version": f"{CITATION_VERIFIER_VERSION}+{self._claim_support_verifier_version}",
         }
@@ -364,8 +420,9 @@ class AnalysisService:
             )
             artifacts = list(self._session.scalars(stmt))
         else:
+            deduped_ids = list(dict.fromkeys(artifact_ids))
             artifacts = []
-            for artifact_id in artifact_ids:
+            for artifact_id in deduped_ids:
                 artifact = self._session.get(Artifact, artifact_id)
                 if artifact is None or artifact.incident_id != incident_id:
                     raise ArtifactNotFoundError(artifact_id)
@@ -374,6 +431,58 @@ class AnalysisService:
         if not artifacts:
             raise NoArtifactsError(incident_id)
         return artifacts
+
+    def _retrieval_deterministically_loads_all_chunks(self) -> bool:
+        """True when active execution uses the default all-chunks deterministic strategy."""
+        if self._has_custom_executor:
+            return False
+        return (
+            self._retrieval_strategy is None
+            or type(self._retrieval_strategy) is DeterministicChunkArtifactRetrievalStrategy
+        )
+
+    def _validate_deterministic_retrieval_budget(self, artifacts: list[Artifact]) -> None:
+        """Run exact chunking preflight before creating a run or locking artifacts."""
+        if not self._retrieval_deterministically_loads_all_chunks():
+            return
+        limit = self._reasoning_budget.max_retrieval_chunks_per_role
+        breakdown: list[dict[str, object]] = []
+        total_chunks = 0
+        for index, artifact in enumerate(artifacts):
+            chunk_count = len(
+                self._chunker.chunk(artifact.source_type, artifact.source_name, artifact.body)
+            )
+            total_chunks += chunk_count
+            breakdown.append(
+                {
+                    "artifact_id": artifact.id,
+                    "source_name": artifact.source_name,
+                    "source_type": artifact.source_type,
+                    "line_count": artifact.line_count,
+                    "chunk_count": chunk_count,
+                    "exceeds_limit": chunk_count > limit,
+                    "_order": index,
+                }
+            )
+        if total_chunks > limit:
+            breakdown.sort(key=lambda item: (-int(item["chunk_count"]), int(item["_order"])))
+            for item in breakdown:
+                item.pop("_order", None)
+            log_event(
+                logger,
+                logging.WARNING,
+                "analysis_run_preflight_budget_exceeded",
+                limit=limit,
+                actual_chunks=total_chunks,
+                chunking_strategy=self._chunker.version,
+                artifact_count=len(artifacts),
+            )
+            raise RetrievalBudgetExceededError(
+                limit=limit,
+                actual_chunks=total_chunks,
+                chunking_strategy=self._chunker.version,
+                artifacts=breakdown,
+            )
 
     def _execute(self, run: AnalysisRun, *, commit_progress: bool = False) -> None:
         started = _utcnow()
@@ -395,26 +504,45 @@ class AnalysisService:
             self._executor.execute(run, recorder)
         except Exception as exc:
             # Preserve earlier stage events and evidence locks so a failed run remains
-            # inspectable.
-            run.status = "failed"
-            run.error = str(exc) or exc.__class__.__name__
-            if isinstance(exc, StageFailedError):
-                run.failure_code = exc.failure_code
-                run.failed_substep = exc.failed_substep
-            run.completed_at = _utcnow()
-            self._session.flush()
-            if commit_progress:
-                self._session.commit()
+            # inspectable. If the session became unflushable, roll back and persist the
+            # terminal failed state on a fresh transaction.
+            failure_error = str(exc) or exc.__class__.__name__
+            failure_code = exc.failure_code if isinstance(exc, StageFailedError) else None
+            failed_substep = exc.failed_substep if isinstance(exc, StageFailedError) else None
+            completed_at = _utcnow()
+            try:
+                if not self._session.is_active:
+                    raise RuntimeError("session requires rollback")
+                run.status = "failed"
+                run.error = failure_error
+                run.failure_code = failure_code
+                run.failed_substep = failed_substep
+                run.completed_at = completed_at
+                self._session.flush()
+                if commit_progress:
+                    self._session.commit()
+            except Exception:
+                self._session.rollback()
+                persisted = self._session.get(AnalysisRun, run.id)
+                if persisted is not None:
+                    persisted.status = "failed"
+                    persisted.error = failure_error
+                    persisted.failure_code = failure_code
+                    persisted.failed_substep = failed_substep
+                    persisted.completed_at = completed_at
+                    self._session.flush()
+                    if commit_progress:
+                        self._session.commit()
             log_event(
                 logger,
                 logging.ERROR,
                 "analysis_run_failed",
                 run_id=run.id,
                 incident_id=run.incident_id,
-                error=run.error,
-                failure_code=run.failure_code,
-                failed_substep=run.failed_substep,
-                duration_ms=_elapsed_ms(started, run.completed_at),
+                error=failure_error,
+                failure_code=failure_code,
+                failed_substep=failed_substep,
+                duration_ms=_elapsed_ms(started, completed_at),
             )
             return
         run.status = "succeeded"
