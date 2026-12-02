@@ -49,3 +49,26 @@
   - Frontend `npm run build` (`next build`): passed.
   - Playwright regression specs (`bff-session-race`, `evidence-persistence`, `conclusion-draft`): 13/13 passed against live FastAPI + Neon Postgres + Next.js.
   - Full 40-check live Chromium click-through audit across all 5 routes: 40/40 passed, 0 console/page/500 errors.
+
+---
+
+# Analysis Budget & Evidence Selection (Frontend)
+
+## Plan
+- [x] Coordinate with `@backend-worker` and `@coordinator` on `AnalysisRunCreate`, structured 422 preflight `detail`, runtime `budget_exhausted` semantics, and locking/retry semantics
+- [x] Update `frontend/src/lib/api.ts` (`ApiError.detail`, `RetrievalBudgetExceededDetail`, `isRetrievalBudgetExceededDetail`, `readApiError`) while keeping existing callers compatible
+- [x] Create `frontend/src/app/incidents/_components/AnalysisEvidenceSelector.tsx` with default all-selected state, auto-select new / preserve deselections / prune deleted, locked badge display, informational line/byte size, `Select all` / `Clear selection`, zero-selection guard, and `"Start analysis run"` button
+- [x] Integrate `AnalysisEvidenceSelector`, structured 422 recovery UI (with quick deselect & retry), and `RunStatusCard` `budget_exhausted` guidance in `frontend/src/app/incidents/[id]/page.tsx`
+- [x] Add Playwright E2E regression tests in `frontend/e2e/analysis-budget-recovery.spec.ts`
+- [x] Verify with `npm run typecheck`, `npm run build`, and Playwright tests, then commit on worktree branch
+
+## Analysis Budget & Evidence Selection Review
+- `frontend/src/lib/api.ts`: added `RetrievalBudgetArtifactBreakdown`, `RetrievalBudgetExceededDetail`, `isRetrievalBudgetExceededDetail`, `ApiError.detail`, and `parseApiError` so structured 422 budget errors preserve both `detail` and human-readable `message` while remaining backward-compatible with plain-string and validation-array FastAPI errors.
+- `frontend/src/app/incidents/_components/badges.tsx` & `frontend/src/app/incidents/_components/AnalysisEvidenceSelector.tsx`: extracted shared `SourceTypeBadge` / `ARTIFACT_SOURCE_TYPES` and built `AnalysisEvidenceSelector` + `RetrievalBudgetErrorPanel` (no backend chunking/budget duplication, no silent log truncation, informational line & byte/KiB size only, `Select all` / `Clear selection`, locked badge display while remaining toggleable, zero-selection submit guard, `"Start analysis run"` accessible name preserved).
+- `frontend/src/app/incidents/[id]/page.tsx`: integrated `AnalysisEvidenceSelector` (default all selected, auto-selects newly added artifacts while preserving explicit user deselections, prunes deleted artifacts), structured 422 `RetrievalBudgetErrorPanel` with quick deselect & same-page retry, and `RunStatusCard` actionable recovery guidance on historical `budget_exhausted` failures.
+- `frontend/e2e/analysis-budget-recovery.spec.ts`: added Playwright regression tests covering default selection, add/delete selection preservation, zero-selection prevention, structured 422 recovery & subset retry without reload/recreate, and historical `budget_exhausted` locked-subset retry.
+- Verification:
+  - `npm run typecheck` (`tsc --noEmit`): passed (exit 0).
+  - `npm run build` (`next build`): passed (exit 0).
+  - Playwright (`e2e/analysis-budget-recovery.spec.ts` 3/3, `e2e/evidence-persistence.spec.ts` 6/6, `e2e/conclusion-draft.spec.ts` 3/3): 12/12 passed against production `next start`.
+  - Playwright (`e2e/bff-session-race.spec.ts` 4/4, `e2e/incidents.spec.ts` 5/8 with 3 pre-existing baseline failures unrelated to analysis selection): all `Start analysis run`, `Locked · in analysis`, and multi-run workflows passed.
