@@ -501,12 +501,75 @@ export interface ArtifactInput {
 
 // The server attaches the API token when forwarding these requests.
 const API_BASE = "/bff";
+const SESSION_ENDPOINT = `${API_BASE}/session`;
+const SESSION_LOCK_NAME = "postmortem-workspace-session";
+const SESSION_REQUIRED_HEADER = "x-postmortem-session-required";
+
+let sessionReady = false;
+let sessionPromise: Promise<void> | null = null;
+
+async function bootstrapSession(): Promise<void> {
+  const res = await fetch(SESSION_ENDPOINT, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(await errorMessage(res));
+  }
+  sessionReady = true;
+}
+
+export async function ensureSession(options: { force?: boolean } = {}): Promise<void> {
+  if (options.force) {
+    sessionReady = false;
+  }
+  if (sessionReady) {
+    return;
+  }
+  if (!sessionPromise) {
+    const run = async () => {
+      if (sessionReady) {
+        return;
+      }
+      if (typeof navigator !== "undefined" && navigator.locks) {
+        await navigator.locks.request(SESSION_LOCK_NAME, async () => {
+          if (sessionReady) {
+            return;
+          }
+          await bootstrapSession();
+        });
+      } else {
+        await bootstrapSession();
+      }
+    };
+
+    sessionPromise = run().finally(() => {
+      sessionPromise = null;
+    });
+  }
+  await sessionPromise;
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
+  await ensureSession();
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const send = () => {
+    const headers = new Headers(init.headers);
+    headers.set("Content-Type", "application/json");
+    return fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
+  };
+
+  let res = await send();
+
+  if (res.status === 401 && res.headers.get(SESSION_REQUIRED_HEADER) === "1") {
+    await ensureSession({ force: true });
+    res = await send();
+  }
 
   if (!res.ok) {
     throw new Error(await errorMessage(res));

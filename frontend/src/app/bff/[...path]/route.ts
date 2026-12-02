@@ -1,6 +1,11 @@
 // Forward same-origin requests with the server-side API token.
 
 import { NextRequest } from "next/server";
+import {
+  isValidSessionId,
+  SESSION_COOKIE,
+  SESSION_REQUIRED_HEADER,
+} from "../_session";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -42,28 +47,23 @@ function jsonError(status: number, detail: string): Response {
   });
 }
 
-// The backend uses this opaque cookie ID to scope a visitor’s workspace.
-const SESSION_COOKIE = "pm_sid";
-
-function sessionCookie(sid: string): string {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`;
-}
-
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const method = req.method.toUpperCase();
 
-  const existing = req.cookies.get(SESSION_COOKIE)?.value;
-  const sid = existing ?? crypto.randomUUID();
-  const finalize = (resp: Response): Response => {
-    if (!existing) {
-      resp.headers.append("set-cookie", sessionCookie(sid));
-    }
-    return resp;
-  };
+  const sid = req.cookies.get(SESSION_COOKIE)?.value;
+  if (!isValidSessionId(sid)) {
+    return new Response(JSON.stringify({ detail: "Workspace session not initialized" }), {
+      status: 401,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        [SESSION_REQUIRED_HEADER]: "1",
+      },
+    });
+  }
 
   if (method !== "GET" && rateLimited(clientIp(req))) {
-    return finalize(jsonError(429, "rate limit exceeded, retry shortly"));
+    return jsonError(429, "rate limit exceeded, retry shortly");
   }
 
   const { path } = await ctx.params;
@@ -87,7 +87,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       cache: "no-store",
     });
   } catch {
-    return finalize(jsonError(502, "upstream backend unreachable"));
+    return jsonError(502, "upstream backend unreachable");
   }
 
   // Preserve the upstream status and error body for the browser client.
@@ -97,10 +97,10 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     outHeaders.set("content-type", contentType);
   }
   if (upstream.status === 204) {
-    return finalize(new Response(null, { status: 204, headers: outHeaders }));
+    return new Response(null, { status: 204, headers: outHeaders });
   }
   const payload = await upstream.arrayBuffer();
-  return finalize(new Response(payload, { status: upstream.status, headers: outHeaders }));
+  return new Response(payload, { status: upstream.status, headers: outHeaders });
 }
 
 export const GET = proxy;
