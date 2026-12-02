@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session, sessionmaker
@@ -11,6 +12,7 @@ from ..evaluation import IncidentPostmortemJudge, LLMIncidentJudge
 from ..llm import build_llm_client
 from ..logging import log_event
 from ..markdown_export import ExportMode, render_markdown
+from ..models import AnalysisRun
 from ..schemas import (
     AnalysisRunCreate,
     AnalysisRunRead,
@@ -49,6 +51,7 @@ from ..services import (
     IncidentNotFoundError,
     NoArtifactsError,
     PostmortemNotFoundError,
+    RetrievalBudgetExceededError,
     RemediationLinkNotFoundError,
     RemediationProposalNotFoundError,
     RemediationService,
@@ -95,8 +98,17 @@ def execute_analysis_run_background(
         AnalysisService(session, llm_client=client).execute_run(run_id, commit_progress=True)
         session.commit()
         log_event(logger, logging.INFO, "analysis_run_background_completed", run_id=run_id)
-    except Exception:
+    except Exception as exc:
         session.rollback()
+        try:
+            run = session.get(AnalysisRun, run_id)
+            if run is not None and run.status not in {"succeeded", "failed"}:
+                run.status = "failed"
+                run.error = str(exc) or exc.__class__.__name__
+                run.completed_at = datetime.now(timezone.utc)
+                session.commit()
+        except Exception:
+            session.rollback()
         log_event(logger, logging.ERROR, "analysis_run_background_failed", run_id=run_id)
         raise
     finally:
@@ -147,6 +159,11 @@ def start_analysis_run(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="cannot start an analysis run without artifacts",
+        )
+    except RetrievalBudgetExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=exc.to_detail(),
         )
     return AnalysisRunRead.model_validate(analysis_run_read(run))
 
