@@ -39,10 +39,18 @@ test("uninitialized /bff/api/* returns 401 and delayed initial request does not 
   const scenariosGate = new Promise<void>((resolve) => {
     releaseScenarios = resolve;
   });
+  let markScenariosHandled!: () => void;
+  const scenariosHandled = new Promise<void>((resolve) => {
+    markScenariosHandled = resolve;
+  });
+  const scenariosResponse = page.waitForResponse(
+    (res) => res.url().includes("/bff/api/scenarios") && res.status() === 200,
+  );
 
   await page.route("**/bff/api/scenarios", async (route) => {
     await scenariosGate;
     await route.continue();
+    markScenariosHandled();
   });
 
   await page.goto(`${BASE}/incidents`);
@@ -62,6 +70,7 @@ test("uninitialized /bff/api/* returns 401 and delayed initial request does not 
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
 
   releaseScenarios();
+  await Promise.all([scenariosHandled, scenariosResponse]);
   await page.unroute("**/bff/api/scenarios");
 
   await page.reload();
