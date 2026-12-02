@@ -1,6 +1,17 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext } from "@playwright/test";
 
 const BASE = process.env.UI_BASE ?? "http://localhost:3000";
+
+async function waitForSessionCookie(context: BrowserContext): Promise<string> {
+  let sid: string | undefined;
+  await expect
+    .poll(async () => {
+      sid = (await context.cookies()).find((c) => c.name === "pm_sid")?.value;
+      return sid;
+    })
+    .toBeTruthy();
+  return sid!;
+}
 
 test("uninitialized /bff/api/* returns 401 and delayed initial request does not overwrite session", async ({
   page,
@@ -37,9 +48,7 @@ test("uninitialized /bff/api/* returns 401 and delayed initial request does not 
   await page.goto(`${BASE}/incidents`);
   await expect(page.getByRole("heading", { name: "Incidents" })).toBeVisible();
 
-  const initialCookies = await context.cookies();
-  const initialSid = initialCookies.find((c) => c.name === "pm_sid")?.value;
-  expect(initialSid).toBeTruthy();
+  const initialSid = await waitForSessionCookie(context);
 
   await page.getByRole("link", { name: "New incident" }).click();
   await expect(page).toHaveURL(/\/incidents\/new$/);
@@ -90,6 +99,7 @@ test("independent browser contexts cannot access each other's incidents", async 
     const pageB = await contextB.newPage();
     await pageB.goto(`${BASE}/incidents`);
     await expect(pageB.getByRole("heading", { name: "Incidents" })).toBeVisible();
+    await waitForSessionCookie(contextB);
     await expect(pageB.getByText(titleA)).toBeHidden();
 
     const crossRead = await pageB.request.get(`${BASE}/bff/api/incidents/${incidentId}`);
@@ -107,8 +117,7 @@ test("existing pm_sid cookie does not rotate across GET, POST, PATCH, or repeat 
   await page.goto(`${BASE}/incidents`);
   await expect(page.getByRole("heading", { name: "Incidents" })).toBeVisible();
 
-  const initialSid = (await context.cookies()).find((c) => c.name === "pm_sid")?.value;
-  expect(initialSid).toBeTruthy();
+  const initialSid = await waitForSessionCookie(context);
 
   const setCookiesSeen: string[] = [];
   page.on("response", (res) => {
@@ -167,6 +176,5 @@ test("bootstrap failure surfaces an error and recovers on retry", async ({
   await expect(page.getByRole("heading", { name: "Incidents" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Could not reach the backend" })).toBeHidden();
 
-  const cookiesAfterRetry = await context.cookies();
-  expect(cookiesAfterRetry.find((c) => c.name === "pm_sid")?.value).toBeTruthy();
+  await waitForSessionCookie(context);
 });
