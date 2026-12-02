@@ -69,6 +69,14 @@ type FocusedEvidence = {
   lineEnd: number;
 };
 
+type ArtifactMutationResult =
+  | { status: "saved"; artifact: Artifact; refreshError?: Error }
+  | { status: "failed"; error: Error };
+
+type ArtifactDeleteResult =
+  | { status: "deleted"; refreshError?: Error }
+  | { status: "failed"; error: Error };
+
 export default function IncidentOverviewPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -121,9 +129,11 @@ export default function IncidentOverviewPage() {
     [artifacts, selectedArtifactId],
   );
 
-  async function reloadArtifacts(nextSelectedId?: string | null) {
+  async function reloadArtifacts(
+    nextSelectedId?: string | null,
+  ): Promise<{ ok: true } | { ok: false; error: Error }> {
     if (!id) {
-      return;
+      return { ok: false, error: new Error("Missing incident ID") };
     }
     setArtifactError(null);
     setIsLoadingArtifacts(true);
@@ -132,8 +142,11 @@ export default function IncidentOverviewPage() {
       setArtifacts(items);
       setSelectedArtifactId(nextSelectedId ?? items[0]?.id ?? null);
       setFocusedEvidence(null);
+      return { ok: true };
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to load artifacts"));
+      const loadError = err instanceof Error ? err : new Error("Failed to load artifacts");
+      setArtifactError(loadError);
+      return { ok: false, error: loadError };
     } finally {
       setIsLoadingArtifacts(false);
     }
@@ -143,46 +156,109 @@ export default function IncidentOverviewPage() {
     source_type: ArtifactSourceType;
     source_name: string;
     body: string;
-  }) {
+  }): Promise<ArtifactMutationResult> {
     if (!id) {
-      return;
+      const missingIdError = new Error("Missing incident ID");
+      setArtifactError(missingIdError);
+      return { status: "failed", error: missingIdError };
     }
     setArtifactError(null);
+    let artifact: Artifact;
     try {
-      const artifact = await api.createArtifact(id, payload);
-      await reloadArtifacts(artifact.id);
+      artifact = await api.createArtifact(id, payload);
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to add artifact"));
+      const createError = err instanceof Error ? err : new Error("Failed to add artifact");
+      setArtifactError(createError);
+      return { status: "failed", error: createError };
     }
+
+    setArtifacts((current) => {
+      const exists = current.some((item) => item.id === artifact.id);
+      return exists
+        ? current.map((item) => (item.id === artifact.id ? artifact : item))
+        : [...current, artifact];
+    });
+    setSelectedArtifactId(artifact.id);
+    setFocusedEvidence(null);
+
+    const refresh = await reloadArtifacts(artifact.id);
+    if (!refresh.ok) {
+      setArtifactError(
+        new Error(
+          `Saved "${artifact.source_name}", but failed to refresh the evidence list: ${refresh.error.message}`,
+        ),
+      );
+      return { status: "saved", artifact, refreshError: refresh.error };
+    }
+    return { status: "saved", artifact };
   }
 
   async function replaceArtifact(
     artifactId: string,
     payload: { source_type: ArtifactSourceType; source_name: string; body: string },
-  ) {
+  ): Promise<ArtifactMutationResult> {
     if (!id) {
-      return;
+      const missingIdError = new Error("Missing incident ID");
+      setArtifactError(missingIdError);
+      return { status: "failed", error: missingIdError };
     }
     setArtifactError(null);
+    let artifact: Artifact;
     try {
-      const artifact = await api.replaceArtifact(id, artifactId, payload);
-      await reloadArtifacts(artifact.id);
+      artifact = await api.replaceArtifact(id, artifactId, payload);
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to replace artifact"));
+      const replaceError = err instanceof Error ? err : new Error("Failed to replace artifact");
+      setArtifactError(replaceError);
+      return { status: "failed", error: replaceError };
     }
+
+    setArtifacts((current) =>
+      current.map((item) => (item.id === artifact.id ? artifact : item)),
+    );
+    setSelectedArtifactId(artifact.id);
+    setFocusedEvidence(null);
+
+    const refresh = await reloadArtifacts(artifact.id);
+    if (!refresh.ok) {
+      setArtifactError(
+        new Error(
+          `Saved "${artifact.source_name}", but failed to refresh the evidence list: ${refresh.error.message}`,
+        ),
+      );
+      return { status: "saved", artifact, refreshError: refresh.error };
+    }
+    return { status: "saved", artifact };
   }
 
-  async function deleteArtifact(artifactId: string) {
+  async function deleteArtifact(artifactId: string): Promise<ArtifactDeleteResult> {
     if (!id) {
-      return;
+      const missingIdError = new Error("Missing incident ID");
+      setArtifactError(missingIdError);
+      return { status: "failed", error: missingIdError };
     }
     setArtifactError(null);
     try {
       await api.deleteArtifact(id, artifactId);
-      await reloadArtifacts(null);
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to delete artifact"));
+      const deleteError = err instanceof Error ? err : new Error("Failed to delete artifact");
+      setArtifactError(deleteError);
+      return { status: "failed", error: deleteError };
     }
+
+    setArtifacts((current) => current.filter((item) => item.id !== artifactId));
+    setSelectedArtifactId((current) => (current === artifactId ? null : current));
+    setFocusedEvidence((current) => (current?.artifactId === artifactId ? null : current));
+
+    const refresh = await reloadArtifacts(null);
+    if (!refresh.ok) {
+      setArtifactError(
+        new Error(
+          `Deleted evidence, but failed to refresh the evidence list: ${refresh.error.message}`,
+        ),
+      );
+      return { status: "deleted", refreshError: refresh.error };
+    }
+    return { status: "deleted" };
   }
 
   async function deleteIncident() {
@@ -311,7 +387,9 @@ export default function IncidentOverviewPage() {
         <AnalysisRuns
           incidentId={id}
           artifactCount={artifacts.length}
-          onRunStarted={() => reloadArtifacts(selectedArtifactId)}
+          onRunStarted={async () => {
+            await reloadArtifacts(selectedArtifactId);
+          }}
           onFocusEvidence={focusEvidence}
         />
       </Section>
@@ -420,12 +498,16 @@ function EvidenceManager({
   error: Error | null;
   focusedEvidence: FocusedEvidence | null;
   onSelect: (artifactId: string) => void;
-  onAdd: (payload: { source_type: ArtifactSourceType; source_name: string; body: string }) => Promise<void>;
+  onAdd: (payload: {
+    source_type: ArtifactSourceType;
+    source_name: string;
+    body: string;
+  }) => Promise<ArtifactMutationResult>;
   onReplace: (
     artifactId: string,
     payload: { source_type: ArtifactSourceType; source_name: string; body: string },
-  ) => Promise<void>;
-  onDelete: (artifactId: string) => Promise<void>;
+  ) => Promise<ArtifactMutationResult>;
+  onDelete: (artifactId: string) => Promise<ArtifactDeleteResult>;
 }) {
   const [sourceType, setSourceType] = useState<ArtifactSourceType>("incident_notes");
   const [sourceName, setSourceName] = useState("");
@@ -435,9 +517,14 @@ function EvidenceManager({
   const [isReplacing, setIsReplacing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [bulkStatus, setBulkStatus] = useState<{ done: number; total: number; failed: string[] } | null>(
-    null,
-  );
+  const [bulkStatus, setBulkStatus] = useState<{
+    succeeded: number;
+    processed: number;
+    total: number;
+    failures: Array<{ name: string; reason: string }>;
+  } | null>(null);
+
+  const isMutating = isSubmitting || isReplacing || isDeleting || bulkBusy;
 
   useEffect(() => {
     if (selectedArtifact) {
@@ -448,22 +535,27 @@ function EvidenceManager({
   }, [selectedArtifact]);
 
   async function submitArtifact() {
+    if (isMutating || !sourceName.trim() || !body.trim()) {
+      return;
+    }
     setIsSubmitting(true);
     try {
-      await onAdd({
+      const result = await onAdd({
         source_type: sourceType,
         source_name: sourceName.trim(),
         body,
       });
-      setSourceName("");
-      setBody("");
+      if (result.status === "saved") {
+        setSourceName("");
+        setBody("");
+      }
     } finally {
       setIsSubmitting(false);
     }
   }
 
   async function submitReplacement() {
-    if (!selectedArtifact) {
+    if (!selectedArtifact || isMutating) {
       return;
     }
     setIsReplacing(true);
@@ -479,7 +571,7 @@ function EvidenceManager({
   }
 
   async function removeSelected() {
-    if (!selectedArtifact) {
+    if (!selectedArtifact || isMutating) {
       return;
     }
     setIsDeleting(true);
@@ -494,42 +586,74 @@ function EvidenceManager({
     const files = Array.from(event.target.files ?? []);
     // Clearing the input lets the user select the same file again.
     event.target.value = "";
-    if (files.length === 0) {
+    if (files.length === 0 || isMutating) {
       return;
     }
     // Let the reviewer edit a single file before adding it.
     if (files.length === 1) {
       const file = files[0];
-      const text = await file.text();
-      setSourceName(file.name);
-      setBody(text);
-      setSourceType(inferSourceType(file.name));
+      try {
+        const text = await file.text();
+        setSourceName(file.name);
+        setBody(text);
+        setSourceType(inferSourceType(file.name));
+      } catch (err) {
+        setBulkStatus({
+          succeeded: 0,
+          processed: 1,
+          total: 1,
+          failures: [
+            {
+              name: file.name,
+              reason: err instanceof Error ? err.message : "Could not read file",
+            },
+          ],
+        });
+      }
       return;
     }
     // For a batch, infer each file’s type from its name.
     setBulkBusy(true);
-    setBulkStatus({ done: 0, total: files.length, failed: [] });
-    const failed: string[] = [];
-    let done = 0;
-    for (const file of files) {
-      try {
-        const text = await file.text();
-        if (!text.trim()) {
-          throw new Error("empty file");
+    setBulkStatus({ succeeded: 0, processed: 0, total: files.length, failures: [] });
+    const failures: Array<{ name: string; reason: string }> = [];
+    let succeeded = 0;
+    let processed = 0;
+    try {
+      for (const file of files) {
+        try {
+          const text = await file.text();
+          if (!text.trim()) {
+            failures.push({ name: file.name, reason: "File is empty" });
+          } else {
+            const result = await onAdd({
+              source_type: inferSourceType(file.name),
+              source_name: file.name,
+              body: text,
+            });
+            if (result.status === "saved") {
+              succeeded += 1;
+            } else {
+              failures.push({ name: file.name, reason: result.error.message });
+            }
+          }
+        } catch (err) {
+          failures.push({
+            name: file.name,
+            reason: err instanceof Error ? err.message : "Failed to upload file",
+          });
+        } finally {
+          processed += 1;
+          setBulkStatus({
+            succeeded,
+            processed,
+            total: files.length,
+            failures: [...failures],
+          });
         }
-        await onAdd({
-          source_type: inferSourceType(file.name),
-          source_name: file.name,
-          body: text,
-        });
-      } catch {
-        failed.push(file.name);
-      } finally {
-        done += 1;
-        setBulkStatus({ done, total: files.length, failed: [...failed] });
       }
+    } finally {
+      setBulkBusy(false);
     }
-    setBulkBusy(false);
   }
 
   const replaceDirty = !!selectedArtifact && replaceBody !== selectedArtifact.body;
@@ -580,7 +704,7 @@ function EvidenceManager({
                 type="file"
                 multiple
                 accept=".log,.txt,.md,.json,.csv,text/*"
-                disabled={bulkBusy}
+                disabled={isMutating}
                 onChange={(event) => {
                   void handleFiles(event);
                 }}
@@ -590,18 +714,33 @@ function EvidenceManager({
                 .log, .txt, .md, .json, .csv
               </span>
               {bulkStatus && (
-                <span
-                  className={`flex items-center gap-2 text-xs ${
-                    bulkBusy ? "text-slate-500" : bulkStatus.failed.length ? "text-rose-600" : "text-emerald-600"
+                <div
+                  className={`space-y-1 text-xs ${
+                    bulkBusy
+                      ? "text-slate-500"
+                      : bulkStatus.failures.length
+                        ? "text-rose-600"
+                        : "text-emerald-600"
                   }`}
                 >
-                  {bulkBusy && <Spinner />}
-                  {bulkBusy
-                    ? `Uploading ${bulkStatus.done} of ${bulkStatus.total}…`
-                    : bulkStatus.failed.length
-                      ? `Added ${bulkStatus.done - bulkStatus.failed.length} of ${bulkStatus.total}. Failed: ${bulkStatus.failed.join(", ")}`
-                      : `Added all ${bulkStatus.total} files.`}
-                </span>
+                  <span className="flex items-center gap-2">
+                    {bulkBusy && <Spinner />}
+                    {bulkBusy
+                      ? `Uploading ${bulkStatus.processed} of ${bulkStatus.total}…`
+                      : bulkStatus.failures.length
+                        ? `Added ${bulkStatus.succeeded} of ${bulkStatus.total} files (${bulkStatus.failures.length} failed).`
+                        : `Added all ${bulkStatus.total} files.`}
+                  </span>
+                  {bulkStatus.failures.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4">
+                      {bulkStatus.failures.map((failure, index) => (
+                        <li key={`${failure.name}-${index}`}>
+                          <span className="font-medium">{failure.name}</span>: {failure.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </label>
           </div>
@@ -621,7 +760,7 @@ function EvidenceManager({
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="submit"
-                disabled={isSubmitting || !sourceName.trim() || !body.trim()}
+                disabled={isMutating || !sourceName.trim() || !body.trim()}
                 className="button-primary"
               >
                 {isSubmitting ? "Adding..." : "Add evidence"}
@@ -722,7 +861,7 @@ function EvidenceManager({
                     onClick={() => {
                       void removeSelected();
                     }}
-                    disabled={isDeleting || isLocked}
+                    disabled={isMutating || isLocked}
                     className="button-danger"
                   >
                     {isDeleting ? "Deleting..." : "Delete"}
@@ -759,7 +898,7 @@ function EvidenceManager({
                     <button
                       type="submit"
                       disabled={
-                        isReplacing || isLocked || !replaceBody.trim() || !replaceDirty
+                        isMutating || isLocked || !replaceBody.trim() || !replaceDirty
                       }
                       className="button-primary"
                     >
