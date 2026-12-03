@@ -926,6 +926,7 @@ def model_call_record_read(record: ModelCallRecord) -> dict:
         "input_hash": record.input_hash,
         "output_hash": record.output_hash,
         "usage": record.usage,
+        "outcome": record.outcome or "succeeded",
         "structured_output": record.structured_output,
         "retrieval_trace_id": record.retrieval_trace_id,
         "created_at": created_at,

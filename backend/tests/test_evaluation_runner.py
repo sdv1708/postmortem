@@ -169,3 +169,84 @@ def test_judge_receives_generated_postmortem_and_ground_truth(fresh_session):
     assert payload.generated_hypotheses
     # The Ground-Truth Postmortem (eval reference material) is handed to the judge.
     assert "ground truth" in payload.ground_truth_postmortem.lower()
+
+
+def test_evaluation_runner_counts_repaired_builder_calls_and_tokens(fresh_session):
+    import json
+
+    from postmortem.llm import FakeLLMClient
+    from postmortem.models import ModelCallRecord
+    from postmortem.schemas import AnalysisRunCreate, ArtifactCreate, IncidentCreate
+    from postmortem.services import AnalysisService, ArtifactService, IncidentService
+    from postmortem.services.evaluation import _usage_tokens
+    from tests._fakes import (
+        FakeClaimSupportVerifier,
+        FakeFalsifier,
+        FakeIncidentFactExtractor,
+    )
+
+    incident = IncidentService(fresh_session).create(IncidentCreate(title="Repaired cost"))
+    artifact = ArtifactService(fresh_session).create(
+        incident.id,
+        ArtifactCreate(
+            source_type="logs",
+            source_name="api.log",
+            body="2026-05-09T14:28:31Z deploy rolled out\n2026-05-09T14:29:00Z error 500",
+        ),
+    )
+    fresh_session.commit()
+
+    valid_builder = json.dumps(
+        {
+            "hypotheses": [
+                {
+                    "title": "Deploy regression",
+                    "summary": "Deploy preceded 500s.",
+                    "supporting_evidence": [
+                        {"artifact_id": artifact.id, "line_start": 1, "line_end": 2}
+                    ],
+                },
+                {
+                    "title": "Upstream spike",
+                    "summary": "Traffic surge contributed.",
+                    "supporting_evidence": [
+                        {"artifact_id": artifact.id, "line_start": 2, "line_end": 2}
+                    ],
+                },
+            ]
+        }
+    )
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    run = AnalysisService(
+        fresh_session,
+        llm_client=FakeLLMClient(
+            ["{ malformed json", valid_builder],
+            label="fake-model",
+            usage=usage,
+        ),
+        claim_support_verifier=FakeClaimSupportVerifier(),
+        incident_fact_extractor=FakeIncidentFactExtractor(),
+        falsifier=FakeFalsifier(),
+    ).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+    assert run.status == "succeeded"
+
+    builder_records = list(
+        fresh_session.query(ModelCallRecord)
+        .filter(ModelCallRecord.run_id == run.id, ModelCallRecord.role == "builder")
+        .order_by(ModelCallRecord.sequence)
+    )
+    assert len(builder_records) == 2
+    assert builder_records[0].outcome == "failed"
+    assert builder_records[0].structured_output is None
+    assert builder_records[1].outcome == "succeeded"
+    assert builder_records[1].structured_output is not None
+
+    eval_row = EvaluationRunner(fresh_session).evaluate_incident_run(incident.id, run.id)
+    fresh_session.commit()
+
+    # 1 incident_facts + 2 builder + 2 falsifier + 2 support_verifier + 1 ranker = 8
+    assert eval_row.model_calls == 8
+    assert eval_row.total_tokens == 30
+    assert _usage_tokens({"total_tokens": 15}) == 15
+    assert _usage_tokens(usage) == 15

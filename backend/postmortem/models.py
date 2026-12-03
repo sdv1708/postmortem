@@ -260,6 +260,7 @@ class ModelCallRecord(Base):
     input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     output_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False, default="succeeded")
     # The validated structured output the role returned (a Role Handoff): the
     # model's own assertions and line-range citations, never Artifact text.
     structured_output: Mapped[dict | None] = mapped_column(JSON, nullable=True)

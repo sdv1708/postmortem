@@ -1202,3 +1202,68 @@ def test_idempotent_compatibility_reruns_keep_immutability_triggers(tmp_path):
             )
         }
     assert "ck_causal_factors_no_delete" in triggers
+
+
+def test_create_app_migrates_legacy_model_call_records_outcome_column(tmp_path):
+    database_url = f"sqlite:///{tmp_path}/legacy-model-call-records.db"
+    engine = make_engine(database_url)
+    _create_issue_6_evidence_refs_table(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE model_call_records (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    run_id VARCHAR(36) NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    role VARCHAR(32) NOT NULL,
+                    substep VARCHAR(128) NOT NULL,
+                    prompt_version VARCHAR(64) NOT NULL,
+                    schema_version VARCHAR(64) NOT NULL,
+                    model_identity VARCHAR(128) NOT NULL,
+                    input_hash VARCHAR(64),
+                    output_hash VARCHAR(64),
+                    usage JSON,
+                    structured_output JSON,
+                    retrieval_trace_id VARCHAR(36),
+                    created_at DATETIME NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO model_call_records (
+                    id, run_id, sequence, role, substep,
+                    prompt_version, schema_version, model_identity, created_at
+                ) VALUES (
+                    'mcr-1', 'run-1', 1, 'builder', 'generate',
+                    'rca-5', 'rca-output-1', 'fake-model', '2026-06-18 00:00:00'
+                )
+                """
+            )
+        )
+
+    app = create_app(
+        Settings(database_url=database_url, api_token=None, dev_bypass=True, cors_origins=())
+    )
+    try:
+        columns = {
+            column["name"]: column
+            for column in inspect(engine).get_columns("model_call_records")
+        }
+        assert "outcome" in columns
+        assert columns["outcome"]["nullable"] is False
+
+        with engine.connect() as connection:
+            outcome = connection.scalar(
+                text("SELECT outcome FROM model_call_records WHERE id = 'mcr-1'")
+            )
+        assert outcome == "succeeded"
+
+        # Migration is idempotent across repeated startup checks.
+        ensure_schema_compatibility(engine)
+    finally:
+        app.state.engine.dispose()
+        engine.dispose()

@@ -475,6 +475,13 @@ def ensure_schema_compatibility(engine: Engine) -> None:
         },
     )
 
+    _add_columns_if_missing(
+        engine,
+        inspector,
+        "model_call_records",
+        {"outcome": "VARCHAR(32) NOT NULL DEFAULT 'succeeded'"},
+    )
+
     # Historical evaluations used multi-pass analysis and recorded no cost metrics.
     _add_columns_if_missing(
         engine,

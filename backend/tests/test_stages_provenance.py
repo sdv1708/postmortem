@@ -382,17 +382,29 @@ def test_retrieval_omission_distinguishable_from_model_omission(fresh_session):
 
 
 def test_provenance_cleared_and_regenerated_on_stage_retry(fresh_session):
-    """A successful builder retry must leave a single model-call record and retrieval trace."""
+    """A stage-3 retry clears its own provenance so records never duplicate."""
     incident = _incident(fresh_session)
     artifact = _add(fresh_session, incident.id)
     fresh_session.commit()
 
+    class _FailFirstSupportVerifier(FakeClaimSupportVerifier):
+        def __init__(self) -> None:
+            super().__init__()
+            self._failed_once = False
+
+        def verify(self, claim):
+            if not self._failed_once:
+                self._failed_once = True
+                raise RuntimeError("transient verifier failure")
+            return super().verify(claim)
+
     good = _two_hypotheses(artifact.id)
     run = AnalysisService(
         fresh_session,
-        # First builder attempt is malformed (fails stage 3); the retry succeeds.
-        llm_client=FakeLLMClient(["not json", good], label="fake-model"),
-        claim_support_verifier=FakeClaimSupportVerifier(),
+        # Stage 3 attempt 1 produces builder/falsifier provenance, then fails in
+        # support verification; attempt 2 clears Stage 3 provenance and succeeds.
+        llm_client=FakeLLMClient([good, good], label="fake-model"),
+        claim_support_verifier=_FailFirstSupportVerifier(),
         incident_fact_extractor=FakeIncidentFactExtractor(),
         falsifier=FakeFalsifier(),
     ).start_run(incident.id, AnalysisRunCreate())
@@ -567,3 +579,97 @@ def test_default_full_retrieval_and_legacy_empty_chunks_render_full_artifact(fre
     assert "100: 2026-05-09T14:00:40Z full-100" in legacy_prompt
     (legacy_trace,) = _traces(fresh_session, legacy_run.id, "builder")
     assert legacy_trace.chunk_refs == []
+
+
+def test_repaired_builder_persists_failed_and_succeeded_records(fresh_session):
+    """A repaired builder call persists both the failed attempt and the valid repair."""
+    incident = _incident(fresh_session)
+    artifact = _add(fresh_session, incident.id)
+    fresh_session.commit()
+
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    run = AnalysisService(
+        fresh_session,
+        llm_client=FakeLLMClient(
+            ["{ not valid json", _two_hypotheses(artifact.id)],
+            label="fake-model",
+            usage=usage,
+        ),
+        claim_support_verifier=FakeClaimSupportVerifier(),
+        incident_fact_extractor=FakeIncidentFactExtractor(),
+        falsifier=FakeFalsifier(),
+    ).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+
+    assert run.status == "succeeded"
+    builder_records = _records(fresh_session, run.id, "builder")
+    assert len(builder_records) == 2
+    (builder_trace,) = _traces(fresh_session, run.id, "builder")
+
+    failed, succeeded = builder_records
+    assert failed.sequence < succeeded.sequence
+    assert failed.outcome == "failed"
+    assert failed.usage == usage
+    assert failed.structured_output is None
+    assert failed.input_hash and failed.output_hash
+    assert failed.retrieval_trace_id == builder_trace.id
+
+    assert succeeded.outcome == "succeeded"
+    assert succeeded.usage == usage
+    assert succeeded.structured_output is not None
+    assert "hypotheses" in succeeded.structured_output
+    assert succeeded.input_hash and succeeded.output_hash
+    assert succeeded.retrieval_trace_id == builder_trace.id
+
+    rca_event = (
+        fresh_session.query(RunStageEvent)
+        .filter(
+            RunStageEvent.run_id == run.id,
+            RunStageEvent.stage == "analyzing_causal_hypotheses",
+        )
+        .one()
+    )
+    assert rca_event.usage["prompt_tokens"] == 20
+    assert rca_event.usage["completion_tokens"] == 10
+    assert rca_event.usage["total_tokens"] == 30
+    assert rca_event.usage["reasoning_budget"]["roles"]["builder"]["calls"] == 1
+    assert rca_event.usage["reasoning_budget"]["roles"]["builder"]["repair_calls"] == 1
+    assert rca_event.usage["reasoning_budget"]["roles"]["builder"]["input_tokens"] == 20
+    assert rca_event.usage["reasoning_budget"]["roles"]["builder"]["output_tokens"] == 10
+
+
+def test_repair_exhausted_persists_failed_builder_records(fresh_session):
+    """Exhausting targeted repair still persists every attempted provider call."""
+    from postmortem.services.evaluation import EvaluationRunner
+
+    incident = _incident(fresh_session)
+    _add(fresh_session, incident.id)
+    fresh_session.commit()
+
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    run = AnalysisService(
+        fresh_session,
+        llm_client=FakeLLMClient(
+            ["{ bad first attempt", "{ bad second attempt"],
+            label="fake-model",
+            usage=usage,
+        ),
+        claim_support_verifier=FakeClaimSupportVerifier(),
+        incident_fact_extractor=FakeIncidentFactExtractor(),
+        falsifier=FakeFalsifier(),
+    ).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+
+    assert run.status == "failed"
+    assert run.failure_code == "repair_exhausted"
+
+    builder_records = _records(fresh_session, run.id, "builder")
+    assert len(builder_records) == 2
+    assert all(r.outcome == "failed" for r in builder_records)
+    assert all(r.usage == usage for r in builder_records)
+    assert all(r.structured_output is None for r in builder_records)
+    assert all(r.input_hash and r.output_hash for r in builder_records)
+
+    model_calls, total_tokens, _ = EvaluationRunner._cost_metrics(fresh_session, run)
+    assert model_calls == 3  # 1 deterministic incident_facts + 2 failed builder attempts
+    assert total_tokens == 30
