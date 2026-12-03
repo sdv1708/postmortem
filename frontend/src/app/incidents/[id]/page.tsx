@@ -14,6 +14,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
+  ApiError,
+  isRetrievalBudgetExceededDetail,
   isTerminalRunStatus,
   RUN_STAGES,
   type ActionItem,
@@ -52,22 +54,31 @@ import {
   type StageStatus,
   type TimelineEvent,
 } from "@/lib/api";
-import { SeverityBadge, StatusBadge } from "../_components/badges";
+import {
+  ARTIFACT_SOURCE_TYPES,
+  SeverityBadge,
+  SourceTypeBadge,
+  StatusBadge,
+} from "../_components/badges";
+import {
+  AnalysisEvidenceSelector,
+  RetrievalBudgetErrorPanel,
+} from "../_components/AnalysisEvidenceSelector";
 import { GLOSSARY, InfoTip, Tip } from "../_components/InfoTip";
-
-const SOURCE_TYPES: Array<{ value: ArtifactSourceType; label: string }> = [
-  { value: "incident_notes", label: "Incident notes" },
-  { value: "logs", label: "Logs" },
-  { value: "stack_trace", label: "Stack trace" },
-  { value: "deployment_notes", label: "Deployment notes" },
-  { value: "other", label: "Other" },
-];
 
 type FocusedEvidence = {
   artifactId: string;
   lineStart: number;
   lineEnd: number;
 };
+
+type ArtifactMutationResult =
+  | { status: "saved"; artifact: Artifact; refreshError?: Error }
+  | { status: "failed"; error: Error };
+
+type ArtifactDeleteResult =
+  | { status: "deleted"; refreshError?: Error }
+  | { status: "failed"; error: Error };
 
 export default function IncidentOverviewPage() {
   const params = useParams<{ id: string }>();
@@ -89,6 +100,13 @@ export default function IncidentOverviewPage() {
     }
 
     let active = true;
+    setIncident(null);
+    setArtifacts([]);
+    setSelectedArtifactId(null);
+    setFocusedEvidence(null);
+    setError(null);
+    setArtifactError(null);
+    setDeleteIncidentError(null);
     setIsLoadingArtifacts(true);
 
     Promise.all([api.getIncident(id), api.listArtifacts(id)])
@@ -121,9 +139,11 @@ export default function IncidentOverviewPage() {
     [artifacts, selectedArtifactId],
   );
 
-  async function reloadArtifacts(nextSelectedId?: string | null) {
+  async function reloadArtifacts(
+    nextSelectedId?: string | null,
+  ): Promise<{ ok: true } | { ok: false; error: Error }> {
     if (!id) {
-      return;
+      return { ok: false, error: new Error("Missing incident ID") };
     }
     setArtifactError(null);
     setIsLoadingArtifacts(true);
@@ -132,8 +152,11 @@ export default function IncidentOverviewPage() {
       setArtifacts(items);
       setSelectedArtifactId(nextSelectedId ?? items[0]?.id ?? null);
       setFocusedEvidence(null);
+      return { ok: true };
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to load artifacts"));
+      const loadError = err instanceof Error ? err : new Error("Failed to load artifacts");
+      setArtifactError(loadError);
+      return { ok: false, error: loadError };
     } finally {
       setIsLoadingArtifacts(false);
     }
@@ -143,46 +166,109 @@ export default function IncidentOverviewPage() {
     source_type: ArtifactSourceType;
     source_name: string;
     body: string;
-  }) {
+  }): Promise<ArtifactMutationResult> {
     if (!id) {
-      return;
+      const missingIdError = new Error("Missing incident ID");
+      setArtifactError(missingIdError);
+      return { status: "failed", error: missingIdError };
     }
     setArtifactError(null);
+    let artifact: Artifact;
     try {
-      const artifact = await api.createArtifact(id, payload);
-      await reloadArtifacts(artifact.id);
+      artifact = await api.createArtifact(id, payload);
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to add artifact"));
+      const createError = err instanceof Error ? err : new Error("Failed to add artifact");
+      setArtifactError(createError);
+      return { status: "failed", error: createError };
     }
+
+    setArtifacts((current) => {
+      const exists = current.some((item) => item.id === artifact.id);
+      return exists
+        ? current.map((item) => (item.id === artifact.id ? artifact : item))
+        : [...current, artifact];
+    });
+    setSelectedArtifactId(artifact.id);
+    setFocusedEvidence(null);
+
+    const refresh = await reloadArtifacts(artifact.id);
+    if (!refresh.ok) {
+      setArtifactError(
+        new Error(
+          `Saved "${artifact.source_name}", but failed to refresh the evidence list: ${refresh.error.message}`,
+        ),
+      );
+      return { status: "saved", artifact, refreshError: refresh.error };
+    }
+    return { status: "saved", artifact };
   }
 
   async function replaceArtifact(
     artifactId: string,
     payload: { source_type: ArtifactSourceType; source_name: string; body: string },
-  ) {
+  ): Promise<ArtifactMutationResult> {
     if (!id) {
-      return;
+      const missingIdError = new Error("Missing incident ID");
+      setArtifactError(missingIdError);
+      return { status: "failed", error: missingIdError };
     }
     setArtifactError(null);
+    let artifact: Artifact;
     try {
-      const artifact = await api.replaceArtifact(id, artifactId, payload);
-      await reloadArtifacts(artifact.id);
+      artifact = await api.replaceArtifact(id, artifactId, payload);
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to replace artifact"));
+      const replaceError = err instanceof Error ? err : new Error("Failed to replace artifact");
+      setArtifactError(replaceError);
+      return { status: "failed", error: replaceError };
     }
+
+    setArtifacts((current) =>
+      current.map((item) => (item.id === artifact.id ? artifact : item)),
+    );
+    setSelectedArtifactId(artifact.id);
+    setFocusedEvidence(null);
+
+    const refresh = await reloadArtifacts(artifact.id);
+    if (!refresh.ok) {
+      setArtifactError(
+        new Error(
+          `Saved "${artifact.source_name}", but failed to refresh the evidence list: ${refresh.error.message}`,
+        ),
+      );
+      return { status: "saved", artifact, refreshError: refresh.error };
+    }
+    return { status: "saved", artifact };
   }
 
-  async function deleteArtifact(artifactId: string) {
+  async function deleteArtifact(artifactId: string): Promise<ArtifactDeleteResult> {
     if (!id) {
-      return;
+      const missingIdError = new Error("Missing incident ID");
+      setArtifactError(missingIdError);
+      return { status: "failed", error: missingIdError };
     }
     setArtifactError(null);
     try {
       await api.deleteArtifact(id, artifactId);
-      await reloadArtifacts(null);
     } catch (err) {
-      setArtifactError(err instanceof Error ? err : new Error("Failed to delete artifact"));
+      const deleteError = err instanceof Error ? err : new Error("Failed to delete artifact");
+      setArtifactError(deleteError);
+      return { status: "failed", error: deleteError };
     }
+
+    setArtifacts((current) => current.filter((item) => item.id !== artifactId));
+    setSelectedArtifactId((current) => (current === artifactId ? null : current));
+    setFocusedEvidence((current) => (current?.artifactId === artifactId ? null : current));
+
+    const refresh = await reloadArtifacts(null);
+    if (!refresh.ok) {
+      setArtifactError(
+        new Error(
+          `Deleted evidence, but failed to refresh the evidence list: ${refresh.error.message}`,
+        ),
+      );
+      return { status: "deleted", refreshError: refresh.error };
+    }
+    return { status: "deleted" };
   }
 
   async function deleteIncident() {
@@ -306,12 +392,14 @@ export default function IncidentOverviewPage() {
 
       <Section
         title="Analysis runs"
-        description="Start an async run. Included evidence locks so citations stay anchored."
+        description="Select which evidence artifacts to include and start an async run. Included evidence locks so citations stay anchored."
       >
         <AnalysisRuns
           incidentId={id}
-          artifactCount={artifacts.length}
-          onRunStarted={() => reloadArtifacts(selectedArtifactId)}
+          artifacts={artifacts}
+          onRunStarted={async () => {
+            await reloadArtifacts(selectedArtifactId);
+          }}
           onFocusEvidence={focusEvidence}
         />
       </Section>
@@ -420,73 +508,93 @@ function EvidenceManager({
   error: Error | null;
   focusedEvidence: FocusedEvidence | null;
   onSelect: (artifactId: string) => void;
-  onAdd: (payload: { source_type: ArtifactSourceType; source_name: string; body: string }) => Promise<void>;
+  onAdd: (payload: {
+    source_type: ArtifactSourceType;
+    source_name: string;
+    body: string;
+  }) => Promise<ArtifactMutationResult>;
   onReplace: (
     artifactId: string,
     payload: { source_type: ArtifactSourceType; source_name: string; body: string },
-  ) => Promise<void>;
-  onDelete: (artifactId: string) => Promise<void>;
+  ) => Promise<ArtifactMutationResult>;
+  onDelete: (artifactId: string) => Promise<ArtifactDeleteResult>;
 }) {
   const [sourceType, setSourceType] = useState<ArtifactSourceType>("incident_notes");
   const [sourceName, setSourceName] = useState("");
   const [body, setBody] = useState("");
-  const [replaceBody, setReplaceBody] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isReplacing, setIsReplacing] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [bulkBusy, setBulkBusy] = useState(false);
-  const [bulkStatus, setBulkStatus] = useState<{ done: number; total: number; failed: string[] } | null>(
+  const [replaceDraft, setReplaceDraft] = useState<{ artifactId: string; body: string } | null>(
     null,
   );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isReplacing, setIsReplacing] = useState(false);
+  const [deletingArtifactId, setDeletingArtifactId] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState<{
+    succeeded: number;
+    processed: number;
+    total: number;
+    failures: Array<{ name: string; reason: string }>;
+  } | null>(null);
 
-  useEffect(() => {
-    if (selectedArtifact) {
-      setReplaceBody(selectedArtifact.body);
-    } else {
-      setReplaceBody("");
-    }
-  }, [selectedArtifact]);
+  const isMutating = isSubmitting || isReplacing || deletingArtifactId !== null || bulkBusy;
+  const replaceBody = selectedArtifact
+    ? replaceDraft?.artifactId === selectedArtifact.id
+      ? replaceDraft.body
+      : selectedArtifact.body
+    : "";
 
   async function submitArtifact() {
+    if (isMutating || !sourceName.trim() || !body.trim()) {
+      return;
+    }
     setIsSubmitting(true);
     try {
-      await onAdd({
+      const result = await onAdd({
         source_type: sourceType,
         source_name: sourceName.trim(),
         body,
       });
-      setSourceName("");
-      setBody("");
+      if (result.status === "saved") {
+        setSourceName("");
+        setBody("");
+      }
     } finally {
       setIsSubmitting(false);
     }
   }
 
   async function submitReplacement() {
-    if (!selectedArtifact) {
+    if (!selectedArtifact || isMutating) {
       return;
     }
     setIsReplacing(true);
     try {
-      await onReplace(selectedArtifact.id, {
+      const result = await onReplace(selectedArtifact.id, {
         source_type: selectedArtifact.source_type,
         source_name: selectedArtifact.source_name,
         body: replaceBody,
       });
+      if (result.status === "saved") {
+        setReplaceDraft(null);
+      }
     } finally {
       setIsReplacing(false);
     }
   }
 
   async function removeSelected() {
-    if (!selectedArtifact) {
+    if (!selectedArtifact || isMutating) {
       return;
     }
-    setIsDeleting(true);
+    const targetId = selectedArtifact.id;
+    setDeletingArtifactId(targetId);
     try {
-      await onDelete(selectedArtifact.id);
+      const result = await onDelete(targetId);
+      if (result.status === "deleted") {
+        setReplaceDraft((current) => (current?.artifactId === targetId ? null : current));
+      }
     } finally {
-      setIsDeleting(false);
+      setDeletingArtifactId(null);
     }
   }
 
@@ -494,42 +602,75 @@ function EvidenceManager({
     const files = Array.from(event.target.files ?? []);
     // Clearing the input lets the user select the same file again.
     event.target.value = "";
-    if (files.length === 0) {
+    if (files.length === 0 || isMutating) {
       return;
     }
     // Let the reviewer edit a single file before adding it.
     if (files.length === 1) {
       const file = files[0];
-      const text = await file.text();
-      setSourceName(file.name);
-      setBody(text);
-      setSourceType(inferSourceType(file.name));
+      setBulkStatus(null);
+      try {
+        const text = await file.text();
+        setSourceName(file.name);
+        setBody(text);
+        setSourceType(inferSourceType(file.name));
+      } catch (err) {
+        setBulkStatus({
+          succeeded: 0,
+          processed: 1,
+          total: 1,
+          failures: [
+            {
+              name: file.name,
+              reason: err instanceof Error ? err.message : "Could not read file",
+            },
+          ],
+        });
+      }
       return;
     }
     // For a batch, infer each file’s type from its name.
     setBulkBusy(true);
-    setBulkStatus({ done: 0, total: files.length, failed: [] });
-    const failed: string[] = [];
-    let done = 0;
-    for (const file of files) {
-      try {
-        const text = await file.text();
-        if (!text.trim()) {
-          throw new Error("empty file");
+    setBulkStatus({ succeeded: 0, processed: 0, total: files.length, failures: [] });
+    const failures: Array<{ name: string; reason: string }> = [];
+    let succeeded = 0;
+    let processed = 0;
+    try {
+      for (const file of files) {
+        try {
+          const text = await file.text();
+          if (!text.trim()) {
+            failures.push({ name: file.name, reason: "File is empty" });
+          } else {
+            const result = await onAdd({
+              source_type: inferSourceType(file.name),
+              source_name: file.name,
+              body: text,
+            });
+            if (result.status === "saved") {
+              succeeded += 1;
+            } else {
+              failures.push({ name: file.name, reason: result.error.message });
+            }
+          }
+        } catch (err) {
+          failures.push({
+            name: file.name,
+            reason: err instanceof Error ? err.message : "Failed to upload file",
+          });
+        } finally {
+          processed += 1;
+          setBulkStatus({
+            succeeded,
+            processed,
+            total: files.length,
+            failures: [...failures],
+          });
         }
-        await onAdd({
-          source_type: inferSourceType(file.name),
-          source_name: file.name,
-          body: text,
-        });
-      } catch {
-        failed.push(file.name);
-      } finally {
-        done += 1;
-        setBulkStatus({ done, total: files.length, failed: [...failed] });
       }
+    } finally {
+      setBulkBusy(false);
     }
-    setBulkBusy(false);
   }
 
   const replaceDirty = !!selectedArtifact && replaceBody !== selectedArtifact.body;
@@ -556,7 +697,7 @@ function EvidenceManager({
                 value={sourceType}
                 onChange={(event) => setSourceType(event.target.value as ArtifactSourceType)}
               >
-                {SOURCE_TYPES.map((source) => (
+                {ARTIFACT_SOURCE_TYPES.map((source) => (
                   <option key={source.value} value={source.value}>
                     {source.label}
                   </option>
@@ -580,7 +721,7 @@ function EvidenceManager({
                 type="file"
                 multiple
                 accept=".log,.txt,.md,.json,.csv,text/*"
-                disabled={bulkBusy}
+                disabled={isMutating}
                 onChange={(event) => {
                   void handleFiles(event);
                 }}
@@ -590,18 +731,33 @@ function EvidenceManager({
                 .log, .txt, .md, .json, .csv
               </span>
               {bulkStatus && (
-                <span
-                  className={`flex items-center gap-2 text-xs ${
-                    bulkBusy ? "text-slate-500" : bulkStatus.failed.length ? "text-rose-600" : "text-emerald-600"
+                <div
+                  className={`space-y-1 text-xs ${
+                    bulkBusy
+                      ? "text-slate-500"
+                      : bulkStatus.failures.length
+                        ? "text-rose-600"
+                        : "text-emerald-600"
                   }`}
                 >
-                  {bulkBusy && <Spinner />}
-                  {bulkBusy
-                    ? `Uploading ${bulkStatus.done} of ${bulkStatus.total}…`
-                    : bulkStatus.failed.length
-                      ? `Added ${bulkStatus.done - bulkStatus.failed.length} of ${bulkStatus.total}. Failed: ${bulkStatus.failed.join(", ")}`
-                      : `Added all ${bulkStatus.total} files.`}
-                </span>
+                  <span className="flex items-center gap-2">
+                    {bulkBusy && <Spinner />}
+                    {bulkBusy
+                      ? `Uploading ${bulkStatus.processed} of ${bulkStatus.total}…`
+                      : bulkStatus.failures.length
+                        ? `Added ${bulkStatus.succeeded} of ${bulkStatus.total} files (${bulkStatus.failures.length} failed).`
+                        : `Added all ${bulkStatus.total} files.`}
+                  </span>
+                  {bulkStatus.failures.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4">
+                      {bulkStatus.failures.map((failure, index) => (
+                        <li key={`${failure.name}-${index}`}>
+                          <span className="font-medium">{failure.name}</span>: {failure.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </label>
           </div>
@@ -621,7 +777,7 @@ function EvidenceManager({
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="submit"
-                disabled={isSubmitting || !sourceName.trim() || !body.trim()}
+                disabled={isMutating || !sourceName.trim() || !body.trim()}
                 className="button-primary"
               >
                 {isSubmitting ? "Adding..." : "Add evidence"}
@@ -685,7 +841,7 @@ function EvidenceManager({
                         {artifact.source_name}
                       </span>
                       <span className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                        <SourceTypePill sourceType={artifact.source_type} />
+                        <SourceTypeBadge sourceType={artifact.source_type} />
                         <span>{artifact.line_count} lines</span>
                       </span>
                     </button>
@@ -704,7 +860,7 @@ function EvidenceManager({
                       {selectedArtifact.source_name}
                     </h3>
                     <p className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                      <SourceTypePill sourceType={selectedArtifact.source_type} />
+                      <SourceTypeBadge sourceType={selectedArtifact.source_type} />
                       <span>{selectedArtifact.line_count} lines</span>
                       {isLocked && (
                         <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
@@ -722,10 +878,10 @@ function EvidenceManager({
                     onClick={() => {
                       void removeSelected();
                     }}
-                    disabled={isDeleting || isLocked}
+                    disabled={isMutating || isLocked}
                     className="button-danger"
                   >
-                    {isDeleting ? "Deleting..." : "Delete"}
+                    {deletingArtifactId === selectedArtifact.id ? "Deleting..." : "Delete"}
                   </button>
                 </div>
                 <LineViewer artifact={selectedArtifact} focusedEvidence={focusedEvidence} />
@@ -749,7 +905,12 @@ function EvidenceManager({
                     <span className="text-sm font-medium text-slate-700">Replacement text</span>
                     <textarea
                       value={replaceBody}
-                      onChange={(event) => setReplaceBody(event.target.value)}
+                      onChange={(event) =>
+                        setReplaceDraft({
+                          artifactId: selectedArtifact.id,
+                          body: event.target.value,
+                        })
+                      }
                       rows={6}
                       disabled={isLocked}
                       className="font-mono text-sm leading-6 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
@@ -759,7 +920,7 @@ function EvidenceManager({
                     <button
                       type="submit"
                       disabled={
-                        isReplacing || isLocked || !replaceBody.trim() || !replaceDirty
+                        isMutating || isLocked || !replaceBody.trim() || !replaceDirty
                       }
                       className="button-primary"
                     >
@@ -838,23 +999,6 @@ function LineViewer({
   );
 }
 
-function SourceTypePill({ sourceType }: { sourceType: ArtifactSourceType }) {
-  const map: Record<ArtifactSourceType, string> = {
-    incident_notes: "bg-slate-100 text-slate-700 ring-slate-200",
-    logs: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-    stack_trace: "bg-rose-50 text-rose-700 ring-rose-200",
-    deployment_notes: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-    other: "bg-slate-100 text-slate-600 ring-slate-200",
-  };
-  return (
-    <span className={`badge ${map[sourceType]}`}>{sourceTypeLabel(sourceType)}</span>
-  );
-}
-
-function sourceTypeLabel(sourceType: ArtifactSourceType) {
-  return SOURCE_TYPES.find((source) => source.value === sourceType)?.label ?? sourceType;
-}
-
 function inferSourceType(filename: string): ArtifactSourceType {
   const lower = filename.toLowerCase();
   if (lower.includes("stack") || lower.endsWith(".trace")) {
@@ -871,17 +1015,44 @@ function inferSourceType(filename: string): ArtifactSourceType {
 
 function AnalysisRuns({
   incidentId,
-  artifactCount,
+  artifacts,
   onRunStarted,
   onFocusEvidence,
 }: {
   incidentId: string;
-  artifactCount: number;
+  artifacts: Artifact[];
   onRunStarted: () => void | Promise<void>;
   onFocusEvidence: (ref: EvidenceRef) => void;
 }) {
   const queryClient = useQueryClient();
   const runsKey = ["analysis-runs", incidentId];
+  const selectorCardRef = useRef<HTMLDivElement | null>(null);
+  const [deselectedIds, setDeselectedIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setDeselectedIds(new Set());
+  }, [incidentId]);
+
+  useEffect(() => {
+    const activeIds = new Set(artifacts.map((artifact) => artifact.id));
+    setDeselectedIds((current) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of current) {
+        if (activeIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [artifacts]);
+
+  const selectedIds = useMemo(
+    () => artifacts.filter((artifact) => !deselectedIds.has(artifact.id)).map((a) => a.id),
+    [artifacts, deselectedIds],
+  );
 
   const runsQuery = useQuery<AnalysisRun[]>({
     queryKey: runsKey,
@@ -895,7 +1066,8 @@ function AnalysisRuns({
   });
 
   const startMutation = useMutation({
-    mutationFn: () => api.startAnalysisRun(incidentId),
+    mutationFn: (artifactIds: string[]) =>
+      api.startAnalysisRun(incidentId, { artifact_ids: artifactIds }),
     onSuccess: async () => {
       // Refetch after starting a run so the evidence lock is visible too.
       await queryClient.invalidateQueries({ queryKey: runsKey });
@@ -903,47 +1075,110 @@ function AnalysisRuns({
     },
   });
 
+  function toggleArtifact(artifactId: string) {
+    setDeselectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(artifactId)) {
+        next.delete(artifactId);
+      } else {
+        next.add(artifactId);
+      }
+      return next;
+    });
+  }
+
+  function selectAllArtifacts() {
+    setDeselectedIds(new Set());
+  }
+
+  function clearArtifactSelection() {
+    setDeselectedIds(new Set(artifacts.map((artifact) => artifact.id)));
+  }
+
+  function deselectArtifacts(artifactIds: string[]) {
+    setDeselectedIds((current) => {
+      const next = new Set(current);
+      for (const id of artifactIds) {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function scrollToSelector() {
+    selectorCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
   const runs = runsQuery.data ?? [];
-  const canStart = artifactCount > 0 && !startMutation.isPending;
-  const error =
-    (startMutation.error as Error | null) ?? (runsQuery.error as Error | null) ?? null;
+  const canStart = artifacts.length > 0 && selectedIds.length > 0 && !startMutation.isPending;
+  const budgetErrorDetail =
+    startMutation.error instanceof ApiError &&
+    isRetrievalBudgetExceededDetail(startMutation.error.detail)
+      ? startMutation.error.detail
+      : null;
+  const fallbackError = budgetErrorDetail
+    ? null
+    : (startMutation.error as Error | null) ?? (runsQuery.error as Error | null) ?? null;
 
   return (
     <div className="space-y-4">
-      <div className="card-padded flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-slate-900">Run analysis on current evidence</p>
-          <p className="mt-0.5 text-sm text-slate-600">
-            {artifactCount === 0
-              ? "Add at least one piece of evidence before starting a run."
-              : `Starts a run over ${artifactCount} artifact${artifactCount === 1 ? "" : "s"} and locks them.`}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {runs.length > 0 && (
+      <div ref={selectorCardRef} className="card-padded space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium text-slate-900">Run analysis on selected evidence</p>
+            <p className="mt-0.5 text-sm text-slate-600">
+              {artifacts.length === 0
+                ? "Add at least one piece of evidence before starting a run."
+                : "Selected artifacts are locked for the run so citations stay anchored."}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {runs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => runsQuery.refetch()}
+                disabled={runsQuery.isFetching}
+                className="button-secondary"
+              >
+                {runsQuery.isFetching ? "Refreshing..." : "Refresh status"}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => runsQuery.refetch()}
-              disabled={runsQuery.isFetching}
-              className="button-secondary"
+              onClick={() => startMutation.mutate(selectedIds)}
+              disabled={!canStart}
+              className="button-primary"
             >
-              {runsQuery.isFetching ? "Refreshing..." : "Refresh status"}
+              {startMutation.isPending ? "Starting..." : "Start analysis run"}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => startMutation.mutate()}
-            disabled={!canStart}
-            className="button-primary"
-          >
-            {startMutation.isPending ? "Starting..." : "Start analysis run"}
-          </button>
+          </div>
         </div>
+
+        {artifacts.length > 0 && (
+          <AnalysisEvidenceSelector
+            artifacts={artifacts}
+            selectedIds={selectedIds}
+            disabled={startMutation.isPending}
+            onToggle={toggleArtifact}
+            onSelectAll={selectAllArtifacts}
+            onClearSelection={clearArtifactSelection}
+          />
+        )}
       </div>
 
-      {error && (
+      {budgetErrorDetail && (
+        <RetrievalBudgetErrorPanel
+          detail={budgetErrorDetail}
+          selectedIds={selectedIds}
+          onDeselectArtifacts={deselectArtifacts}
+          onRetryWithSelected={() => startMutation.mutate(selectedIds)}
+          isRetrying={startMutation.isPending}
+        />
+      )}
+
+      {fallbackError && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          {error.message}
+          {fallbackError.message}
         </div>
       )}
 
@@ -951,7 +1186,7 @@ function AnalysisRuns({
         <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-6 text-center">
           <h3 className="text-sm font-semibold text-slate-900">No analysis runs yet</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Start a run to lock the current evidence and track its status here.
+            Start a run to lock the selected evidence and track its status here.
           </p>
         </div>
       ) : (
@@ -962,6 +1197,7 @@ function AnalysisRuns({
                 incidentId={incidentId}
                 run={run}
                 onFocusEvidence={onFocusEvidence}
+                onAdjustSelection={scrollToSelector}
               />
             </li>
           ))}
@@ -975,10 +1211,12 @@ function RunStatusCard({
   incidentId,
   run,
   onFocusEvidence,
+  onAdjustSelection,
 }: {
   incidentId: string;
   run: AnalysisRun;
   onFocusEvidence: (ref: EvidenceRef) => void;
+  onAdjustSelection?: () => void;
 }) {
   const eventsByStage = new Map<RunStage, RunStageEvent>();
   // Sequence numbers identify the latest attempt even if events arrive out of order.
@@ -1029,7 +1267,7 @@ function RunStatusCard({
       </div>
 
       {run.error && (
-        <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-2.5 text-xs text-rose-700">
+        <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-3 text-xs text-rose-700">
           {run.failure_code && (
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <span className="badge bg-rose-100 text-rose-800 ring-rose-300">
@@ -1043,6 +1281,32 @@ function RunStatusCard({
             </div>
           )}
           <p>{run.error}</p>
+          {run.failure_code === "budget_exhausted" && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-white/80 px-3 py-2 text-rose-900">
+              <p className="text-xs leading-relaxed">
+                {typeof run.experiment_metadata.reasoning_budget?.max_retrieval_chunks_per_role ===
+                  "number" && (
+                  <>
+                    Allowed retrieval budget:{" "}
+                    {run.experiment_metadata.reasoning_budget.max_retrieval_chunks_per_role}{" "}
+                    chunks per role.{" "}
+                  </>
+                )}
+                Deselect oversized artifacts in the evidence selector above and start a new run
+                without reloading or recreating the incident. Historical runs and locked evidence
+                stay preserved for auditability.
+              </p>
+              {onAdjustSelection && (
+                <button
+                  type="button"
+                  onClick={onAdjustSelection}
+                  className="button-secondary h-7 shrink-0 px-2.5 text-xs"
+                >
+                  Review evidence selection
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1865,11 +2129,15 @@ function HypothesisCard({
 
   async function submitNote() {
     const body = noteBody.trim();
-    if (!body) {
+    if (isSavingNote || !body) {
       return;
     }
-    await onAddNote(body);
-    setNoteBody("");
+    try {
+      await onAddNote(body);
+      setNoteBody("");
+    } catch {
+      // Failure is surfaced by noteMutation.onError via reviewError.
+    }
   }
 
   return (
@@ -2091,8 +2359,11 @@ function RunConclusion({
     queryFn: async () => {
       try {
         return await api.getRunConclusion(incidentId, runId);
-      } catch {
-        return null;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          return null;
+        }
+        throw err;
       }
     },
   });
@@ -2109,6 +2380,14 @@ function RunConclusion({
     return (
       <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
         <Spinner /> Loading root cause conclusion…
+      </div>
+    );
+  }
+
+  if (conclusionQuery.isError) {
+    return (
+      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
+        Root cause conclusion could not be loaded.
       </div>
     );
   }
@@ -2132,6 +2411,32 @@ function RunConclusion({
           void queryClient.invalidateQueries({
             queryKey: ["run-hypotheses", incidentId, runId],
           });
+          void queryClient.invalidateQueries({
+            queryKey: ["run-remediation", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["incident-disputed-conclusions", incidentId],
+          });
+        }}
+        onSuperseded={(created) => {
+          queryClient.setQueryData(["run-conclusion", incidentId, runId], created);
+          queryClient.setQueryData<Postmortem>(
+            ["run-postmortem", incidentId, runId],
+            (current) =>
+              current ? { ...current, conclusion_status: "finalized", conclusion: created } : current,
+          );
+          void queryClient.invalidateQueries({
+            queryKey: ["run-postmortem", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["run-hypotheses", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["run-remediation", incidentId, runId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["incident-disputed-conclusions", incidentId],
+          });
         }}
       />
     );
@@ -2143,9 +2448,15 @@ function RunConclusion({
       runId={runId}
       hypotheses={hypothesesQuery.data ?? []}
       supersedeCandidates={(disputedQuery.data ?? []).filter((c) => c.run_id !== runId)}
-      onFinalized={() => {
-        void queryClient.invalidateQueries({ queryKey: ["run-conclusion", incidentId, runId] });
+      onFinalized={(created) => {
+        queryClient.setQueryData(["run-conclusion", incidentId, runId], created);
+        queryClient.setQueryData<Postmortem>(
+          ["run-postmortem", incidentId, runId],
+          (current) =>
+            current ? { ...current, conclusion_status: "finalized", conclusion: created } : current,
+        );
         void queryClient.invalidateQueries({ queryKey: ["run-postmortem", incidentId, runId] });
+        void queryClient.invalidateQueries({ queryKey: ["run-remediation", incidentId, runId] });
         // A cross-run decision also changes the predecessor’s review status.
         void queryClient.invalidateQueries({
           queryKey: ["incident-disputed-conclusions", incidentId],
@@ -2317,9 +2628,10 @@ function RemediationProposalRow({
 }) {
   const [linkValue, setLinkValue] = useState("");
   const [rationale, setRationale] = useState(proposal.decision_rationale ?? "");
+  const validLinkValue = linkOptions.some((option) => option.value === linkValue) ? linkValue : "";
 
   function accept() {
-    const option = linkOptions.find((o) => o.value === linkValue);
+    const option = linkOptions.find((o) => o.value === validLinkValue);
     if (!option) {
       return;
     }
@@ -2363,7 +2675,7 @@ function RemediationProposalRow({
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={`Accept link target for ${proposal.description}`}
-            value={linkValue}
+            value={validLinkValue}
             onChange={(event) => setLinkValue(event.target.value)}
             className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
           >
@@ -2377,7 +2689,7 @@ function RemediationProposalRow({
           <button
             type="button"
             onClick={accept}
-            disabled={isDeciding || !linkValue}
+            disabled={isDeciding || !validLinkValue}
             className="button-secondary"
             title={
               linkOptions.length === 0
@@ -2423,6 +2735,7 @@ function ConclusionPanel({
   hypotheses,
   onFocusEvidence,
   onDisputed,
+  onSuperseded,
 }: {
   incidentId: string;
   runId: string;
@@ -2430,6 +2743,7 @@ function ConclusionPanel({
   hypotheses: Hypothesis[];
   onFocusEvidence: (ref: EvidenceRef) => void;
   onDisputed: () => void;
+  onSuperseded: (conclusion: RootCauseConclusion) => void;
 }) {
   const who = conclusion.finalized_by_display || conclusion.finalized_by;
   // A resolved dispute can still belong to a superseded conclusion.
@@ -2603,7 +2917,7 @@ function ConclusionPanel({
           incidentId={incidentId}
           runId={runId}
           hypotheses={hypotheses}
-          onFinalized={onDisputed}
+          onFinalized={onSuperseded}
           supersede={{
             conclusionId: conclusion.id,
             // Default to the most recent unresolved discrepancy.
@@ -2815,6 +3129,22 @@ function HumanAssumptionList({ assumptions }: { assumptions: HumanAssumption[] }
   );
 }
 
+function pruneByEligible<T>(
+  current: Record<string, T>,
+  byId: Map<string, Hypothesis>,
+): Record<string, T> {
+  const next: Record<string, T> = {};
+  let changed = false;
+  for (const [id, value] of Object.entries(current)) {
+    if (byId.has(id)) {
+      next[id] = value;
+    } else {
+      changed = true;
+    }
+  }
+  return changed ? next : current;
+}
+
 function ConclusionForm({
   incidentId,
   runId,
@@ -2826,7 +3156,7 @@ function ConclusionForm({
   incidentId: string;
   runId: string;
   hypotheses: Hypothesis[];
-  onFinalized: () => void;
+  onFinalized: (conclusion: RootCauseConclusion) => void;
   // Same-run supersession fixes the predecessor and discrepancy.
   supersede?: { conclusionId: string; discrepancyId: string };
   supersedeCandidates?: RootCauseConclusion[];
@@ -2851,8 +3181,14 @@ function ConclusionForm({
         }
       : undefined);
 
-  const eligible = hypotheses.filter(hypothesisIsFinalizable);
-  const byId = new Map(eligible.map((h) => [h.id, h]));
+  const eligible = useMemo(() => hypotheses.filter(hypothesisIsFinalizable), [hypotheses]);
+  const byId = useMemo(() => new Map(eligible.map((h) => [h.id, h])), [eligible]);
+
+  useEffect(() => {
+    setRoles((current) => pruneByEligible(current, byId));
+    setAcknowledgments((current) => pruneByEligible(current, byId));
+    setOverrides((current) => pruneByEligible(current, byId));
+  }, [byId]);
 
   // Mirror the API rules so the reviewer can qualify weak or critically challenged evidence.
   const needsAcknowledgment = (h: Hypothesis) => h.support_status === "partial";
@@ -2860,14 +3196,14 @@ function ConclusionForm({
     role === "failure_mechanism" && h.challenge?.severity === "critical";
 
   const factors: CausalFactorInput[] = Object.entries(roles)
-    .filter(([, role]) => role !== "none")
+    .filter(([hypothesis_id, role]) => byId.has(hypothesis_id) && role !== "none")
     .map(([hypothesis_id, role]) => {
-      const hypothesis = byId.get(hypothesis_id);
+      const hypothesis = byId.get(hypothesis_id)!;
       const input: CausalFactorInput = { hypothesis_id, role: role as CausalRole };
-      if (hypothesis && needsAcknowledgment(hypothesis)) {
+      if (needsAcknowledgment(hypothesis)) {
         input.partial_support_acknowledgment = (acknowledgments[hypothesis_id] ?? "").trim();
       }
-      if (hypothesis && needsOverride(hypothesis, role)) {
+      if (needsOverride(hypothesis, role)) {
         input.critical_challenge_override = (overrides[hypothesis_id] ?? "").trim();
       }
       return input;
@@ -2914,7 +3250,7 @@ function ConclusionForm({
       return api.finalizeRunConclusion(incidentId, runId, base);
     },
     onMutate: () => setError(null),
-    onSuccess: () => onFinalized(),
+    onSuccess: (created) => onFinalized(created),
     onError: (err) =>
       setError(
         err instanceof Error
@@ -2953,7 +3289,15 @@ function ConclusionForm({
           : "Accepting a hypothesis keeps it as credible; it does not declare a root cause. Finalize a conclusion from the accepted, evidence-backed hypotheses below by assigning exactly one failure mechanism plus any triggers and amplifying conditions. A finalized conclusion is immutable."}
       </p>
 
-      <div className="space-y-4 p-5">
+      <form
+        className="space-y-4 p-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canFinalize && !finalizeMutation.isPending) {
+            finalizeMutation.mutate();
+          }
+        }}
+      >
         {candidates.length > 0 && (
           <label className="block space-y-1.5">
             <span className="text-sm font-medium text-slate-700">Finalize as</span>
@@ -3127,8 +3471,7 @@ function ConclusionForm({
         )}
 
         <button
-          type="button"
-          onClick={() => finalizeMutation.mutate()}
+          type="submit"
           disabled={!canFinalize || finalizeMutation.isPending}
           className="button-primary"
         >
@@ -3140,7 +3483,7 @@ function ConclusionForm({
               ? "Finalize superseding conclusion"
               : "Finalize root cause conclusion"}
         </button>
-      </div>
+      </form>
     </div>
   );
 }

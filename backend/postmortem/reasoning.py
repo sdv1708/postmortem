@@ -144,7 +144,7 @@ class BudgetLedger:
                 substep=substep,
                 detail=(
                     f"role {role!r} exceeded its call budget of "
-                    f"{self._budget.max_calls_per_role}"
+                    f"{self._budget.max_calls_per_role} (attempted {usage.calls + 1})"
                 ),
             )
         if self._total_calls + 1 > self._budget.max_total_calls:
@@ -153,7 +153,7 @@ class BudgetLedger:
                 substep=substep,
                 detail=(
                     f"stage exceeded its total call budget of "
-                    f"{self._budget.max_total_calls}"
+                    f"{self._budget.max_total_calls} (attempted {self._total_calls + 1})"
                 ),
             )
         usage.calls += 1
@@ -167,7 +167,7 @@ class BudgetLedger:
                 substep=substep,
                 detail=(
                     f"role {role!r} exhausted its reserved repair budget of "
-                    f"{self._budget.repair_calls_per_role}"
+                    f"{self._budget.repair_calls_per_role} (attempted {usage.repair_calls + 1})"
                 ),
             )
         if self._total_calls + 1 > self._budget.max_total_calls:
@@ -176,7 +176,7 @@ class BudgetLedger:
                 substep=substep,
                 detail=(
                     f"stage exceeded its total call budget of "
-                    f"{self._budget.max_total_calls}"
+                    f"{self._budget.max_total_calls} (attempted {self._total_calls + 1})"
                 ),
             )
         usage.repair_calls += 1
@@ -200,7 +200,8 @@ class BudgetLedger:
                 substep=substep,
                 detail=(
                     f"role {role!r} exceeded its input-token budget of "
-                    f"{self._budget.max_input_tokens_per_role}"
+                    f"{self._budget.max_input_tokens_per_role} "
+                    f"(observed {role_usage.input_tokens} tokens)"
                 ),
             )
         if (
@@ -212,22 +213,35 @@ class BudgetLedger:
                 substep=substep,
                 detail=(
                     f"role {role!r} exceeded its output-token budget of "
-                    f"{self._budget.max_output_tokens_per_role}"
+                    f"{self._budget.max_output_tokens_per_role} "
+                    f"(observed {role_usage.output_tokens} tokens)"
                 ),
             )
 
-    def observe_retrieval(self, role: str, chunk_count: int, substep: str) -> None:
+    def observe_retrieval(
+        self,
+        role: str,
+        chunk_count: int,
+        substep: str,
+        *,
+        artifact_summary: str | None = None,
+    ) -> None:
         """Bound a single retrieval's breadth for a role."""
         role_usage = self._usage(role)
         role_usage.retrieval_chunks = max(role_usage.retrieval_chunks, chunk_count)
         if chunk_count > self._budget.max_retrieval_chunks_per_role:
+            detail = (
+                f"role {role!r} retrieved {chunk_count} chunks, exceeding its retrieval "
+                f"budget (max_retrieval_chunks_per_role) of "
+                f"{self._budget.max_retrieval_chunks_per_role} chunks"
+            )
+            if artifact_summary:
+                detail = f"{detail} ({artifact_summary})"
+            detail = f"{detail}. Deselect or split oversized artifact(s) and start a new run."
             raise CausalAnalysisError(
                 FAILURE_BUDGET_EXHAUSTED,
                 substep=substep,
-                detail=(
-                    f"role {role!r} exceeded its retrieval budget of "
-                    f"{self._budget.max_retrieval_chunks_per_role} chunks"
-                ),
+                detail=detail,
             )
 
     def snapshot(self) -> dict:

@@ -375,7 +375,14 @@ class PipelineStageRunner:
         # A single ledger accounts for every role in this causal stage.
         ledger = BudgetLedger(self._budget)
         system, user = build_rca_prompt(retrieval.artifacts, timeline)
-        ledger.observe_retrieval(ROLE_BUILDER, len(retrieval.chunks), "builder:generate")
+        ledger.observe_retrieval(
+            ROLE_BUILDER,
+            len(retrieval.chunks),
+            "builder:generate",
+            artifact_summary=_format_chunk_contributors(
+                retrieval.chunks, retrieval.artifacts or artifacts
+            ),
+        )
 
         # Feed validation errors to the builder on its one permitted repair attempt.
         last_response: dict = {}
@@ -647,8 +654,12 @@ class PipelineStageRunner:
                 )
 
         # Charge the full evidence set to the falsifier's retrieval budget.
+        run_chunks = self._run_chunk_refs(run)
         ledger.observe_retrieval(
-            ROLE_FALSIFIER, len(self._run_chunk_refs(run)), substep
+            ROLE_FALSIFIER,
+            len(run_chunks),
+            substep,
+            artifact_summary=_format_chunk_contributors(run_chunks, all_artifacts),
         )
         result = targeted_repair(
             role=ROLE_FALSIFIER,
@@ -662,7 +673,7 @@ class PipelineStageRunner:
             run,
             role=ROLE_FALSIFIER,
             substep=substep,
-            chunks=self._run_chunk_refs(run),
+            chunks=run_chunks,
             query=f"Falsification retrieval across all run artifacts for: {hypothesis.title}",
             strategy_version=FALSIFICATION_RETRIEVAL_STRATEGY,
             cited_ranges=[
@@ -1557,6 +1568,33 @@ def _has_dimensioned_rationale(rationale) -> bool:
         if not isinstance(value, str) or not value.strip():
             return False
     return True
+
+
+def _format_chunk_contributors(
+    chunks: list[RetrievedChunk] | tuple[RetrievedChunk, ...],
+    artifacts: list[Artifact] | tuple[Artifact, ...],
+    *,
+    max_items: int = 5,
+) -> str | None:
+    """Summarize per-artifact chunk counts without exposing raw evidence text."""
+    if not chunks:
+        return None
+    names_by_id = {artifact.id: artifact.source_name for artifact in artifacts}
+    counts: dict[str, int] = {}
+    order: dict[str, int] = {}
+    for chunk in chunks:
+        if chunk.artifact_id not in counts:
+            order[chunk.artifact_id] = len(order)
+            counts[chunk.artifact_id] = 0
+        counts[chunk.artifact_id] += 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], order[item[0]]))
+    parts = [
+        f"{names_by_id.get(artifact_id, artifact_id)}: {count} chunk{'' if count == 1 else 's'}"
+        for artifact_id, count in ranked[:max_items]
+    ]
+    if len(ranked) > max_items:
+        parts.append(f"+{len(ranked) - max_items} more")
+    return f"contributing artifacts: {', '.join(parts)}"
 
 
 def _dedupe(values: list[str]) -> list[str]:

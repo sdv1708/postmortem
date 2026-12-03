@@ -499,17 +499,129 @@ export interface ArtifactInput {
   body: string;
 }
 
+export interface RetrievalBudgetArtifactBreakdown {
+  artifact_id: string;
+  source_name: string;
+  source_type: ArtifactSourceType | string;
+  line_count: number;
+  chunk_count: number;
+  exceeds_limit: boolean;
+}
+
+export interface RetrievalBudgetExceededDetail {
+  code: "retrieval_budget_exceeded";
+  message: string;
+  budget: string;
+  limit: number;
+  actual_chunks: number;
+  chunking_strategy: string;
+  artifacts: RetrievalBudgetArtifactBreakdown[];
+}
+
+export function isRetrievalBudgetExceededDetail(
+  detail: unknown,
+): detail is RetrievalBudgetExceededDetail {
+  if (typeof detail !== "object" || detail === null) {
+    return false;
+  }
+  const record = detail as Record<string, unknown>;
+  return (
+    record.code === "retrieval_budget_exceeded" &&
+    typeof record.message === "string" &&
+    typeof record.limit === "number" &&
+    typeof record.actual_chunks === "number" &&
+    Array.isArray(record.artifacts)
+  );
+}
+
 // The server attaches the API token when forwarding these requests.
 const API_BASE = "/bff";
+const SESSION_ENDPOINT = `${API_BASE}/session`;
+const SESSION_LOCK_NAME = "postmortem-workspace-session";
+const SESSION_REQUIRED_HEADER = "x-postmortem-session-required";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail?: unknown;
+
+  constructor(status: number, message: string, detail?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+let sessionReady = false;
+let sessionPromise: Promise<void> | null = null;
+
+async function bootstrapSession(): Promise<void> {
+  const res = await fetch(SESSION_ENDPOINT, {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const parsed = await parseApiError(res);
+    throw new ApiError(res.status, parsed.message, parsed.detail);
+  }
+  sessionReady = true;
+}
+
+export async function ensureSession(options: { force?: boolean } = {}): Promise<void> {
+  if (options.force) {
+    sessionReady = false;
+  }
+  if (sessionReady) {
+    return;
+  }
+  if (!sessionPromise) {
+    const run = async () => {
+      if (sessionReady) {
+        return;
+      }
+      if (typeof navigator !== "undefined" && navigator.locks) {
+        await navigator.locks.request(SESSION_LOCK_NAME, async () => {
+          if (sessionReady) {
+            return;
+          }
+          await bootstrapSession();
+        });
+      } else {
+        await bootstrapSession();
+      }
+    };
+
+    sessionPromise = run().finally(() => {
+      sessionPromise = null;
+    });
+  }
+  await sessionPromise;
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
+  await ensureSession();
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const send = () => {
+    const headers = new Headers(init.headers);
+    headers.set("Content-Type", "application/json");
+    return fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
+  };
+
+  let res = await send();
+
+  if (res.status === 401 && res.headers.get(SESSION_REQUIRED_HEADER) === "1") {
+    await ensureSession({ force: true });
+    res = await send();
+  }
 
   if (!res.ok) {
-    throw new Error(await errorMessage(res));
+    const parsed = await parseApiError(res);
+    throw new ApiError(res.status, parsed.message, parsed.detail);
   }
 
   if (res.status === 204) {
@@ -518,19 +630,32 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function errorMessage(res: Response): Promise<string> {
+async function parseApiError(
+  res: Response,
+): Promise<{ message: string; detail?: unknown }> {
   try {
     const data = await res.json();
-    if (data && typeof data.detail === "string") {
-      return data.detail;
+    const detail =
+      data && typeof data === "object"
+        ? (data as { detail?: unknown }).detail
+        : undefined;
+    if (typeof detail === "string") {
+      return { message: detail, detail };
     }
-    if (Array.isArray(data?.detail) && data.detail[0]?.msg) {
-      return data.detail[0].msg as string;
+    if (Array.isArray(detail) && detail[0]?.msg) {
+      return { message: String(detail[0].msg), detail };
+    }
+    if (detail && typeof detail === "object") {
+      const msg = (detail as { message?: unknown }).message;
+      if (typeof msg === "string" && msg.trim().length > 0) {
+        return { message: msg, detail };
+      }
+      return { message: `Request failed (${res.status})`, detail };
     }
   } catch {
     // Fall back to the HTTP status text for non-JSON errors.
   }
-  return `Request failed (${res.status})`;
+  return { message: `Request failed (${res.status})` };
 }
 
 export const api = {
@@ -645,7 +770,7 @@ export const api = {
 
   startAnalysisRun(
     incidentId: string,
-    payload: { artifact_ids?: string[] } = {},
+    payload: { artifact_ids?: string[] | null } = {},
   ): Promise<AnalysisRun> {
     return request<AnalysisRun>(`/api/incidents/${incidentId}/analysis-runs`, {
       method: "POST",

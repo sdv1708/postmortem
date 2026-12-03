@@ -41,7 +41,7 @@ test("create incident and view it in the workflow hub", async ({ page }) => {
   await expect(page.getByRole("rowheader", { name: "2" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "14:32 api 500s spike" })).toBeVisible();
 
-  await page.getByLabel("Upload text file").setInputFiles({
+  await page.getByLabel("Upload files").setInputFiles({
     name: "deploy-notes.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("deploy v184 released\nrollback prepared"),
@@ -149,24 +149,24 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   await expect(
     page.getByText("Cache-node eviction shifted read load onto the primary database"),
   ).toBeVisible();
-  await expect(page.getByText("proposed alternative").first()).toBeVisible();
+  await expect(page.getByText("added by falsifier").first()).toBeVisible();
 
   await expect(page.getByText(/Review findings · unsupported · 1/)).toBeVisible();
 
-  await expect(page.getByText("Falsification challenge").first()).toBeVisible();
+  await expect(page.getByText("Stress test").first()).toBeVisible();
   await expect(page.getByText("material challenge").first()).toBeVisible();
   await expect(page.getByText("critical challenge").first()).toBeVisible();
   await expect(
     page.getByText(/max_connections unchanged at 40/),
   ).toBeVisible();
-  await expect(page.getByText("Evidence gaps").first()).toBeVisible();
-  await expect(page.getByText("Falsification tests").first()).toBeVisible();
+  await expect(page.getByText("What's missing").first()).toBeVisible();
+  await expect(page.getByText("Ways to test this").first()).toBeVisible();
   await expect(
     page.getByRole("button", { name: /deploy-notes\.md:4/ }).first(),
   ).toBeVisible();
 
-  await expect(page.getByText("Why this rank").first()).toBeVisible();
-  await expect(page.getByText("advisory rank 1").first()).toBeVisible();
+  await expect(page.getByText("How the agent ranked this").first()).toBeVisible();
+  await expect(page.getByText("plausibility #1").first()).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Export clean" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export audit" })).toBeVisible();
@@ -196,7 +196,7 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   expect(exported).toContain("**Status:** provisional");
 
   // Accepting a hypothesis and finalizing a cause are separate reviewer actions.
-  await page.getByRole("button", { name: "Accept" }).first().click();
+  await page.getByRole("button", { name: "Accept", exact: true }).first().click();
   const roleSelect = page.getByLabel(/Causal role for Deploy v184/);
   await expect(roleSelect).toBeVisible();
   await roleSelect.selectOption("failure_mechanism");
@@ -310,7 +310,7 @@ test("supersede a disputed conclusion with a reinterpretation", async ({ page })
   await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Accept" }).first().click();
+  await page.getByRole("button", { name: "Accept", exact: true }).first().click();
   await page.getByLabel(/Causal role for Deploy v184/).selectOption("failure_mechanism");
   await page
     .getByPlaceholder(/Summarize the causal account/)
@@ -364,7 +364,7 @@ test("supersede a disputed conclusion from a new analysis run", async ({ page })
   await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
   await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Accept" }).first().click();
+  await page.getByRole("button", { name: "Accept", exact: true }).first().click();
   await page.getByLabel(/Causal role for Deploy v184/).selectOption("failure_mechanism");
   await page
     .getByPlaceholder(/Summarize the causal account/)

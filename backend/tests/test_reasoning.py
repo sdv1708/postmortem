@@ -210,3 +210,22 @@ def test_gate_error_raised_during_production_is_repaired():
     )
     assert result == "recovered"
     assert attempts == 2
+
+
+def test_default_retrieval_budget_boundary_200_passes_and_201_fails():
+    ledger = BudgetLedger(DEFAULT_REASONING_BUDGET)
+    assert DEFAULT_REASONING_BUDGET.max_retrieval_chunks_per_role == 200
+    ledger.observe_retrieval("builder", 200, "builder:generate")
+    with pytest.raises(CausalAnalysisError) as excinfo:
+        ledger.observe_retrieval(
+            "builder",
+            201,
+            "builder:generate",
+            artifact_summary="contributing artifacts: big.log: 201 chunks",
+        )
+    assert excinfo.value.code == FAILURE_BUDGET_EXHAUSTED
+    assert excinfo.value.substep == "builder:generate"
+    assert "201" in excinfo.value.detail
+    assert "200" in excinfo.value.detail
+    assert "max_retrieval_chunks_per_role" in excinfo.value.detail
+    assert "big.log" in excinfo.value.detail
