@@ -364,24 +364,41 @@ class PipelineStageRunner:
             artifacts=artifacts,
             timeline_events=timeline,
         )
+        available_by_id = {artifact.id: artifact for artifact in retrieval.artifacts}
+        effective_chunks = tuple(
+            chunk
+            for chunk in retrieval.chunks
+            if chunk.artifact_id in available_by_id
+        )
+        if effective_chunks:
+            seen_artifact_ids = list(
+                dict.fromkeys(chunk.artifact_id for chunk in effective_chunks)
+            )
+            prompt_artifacts = tuple(
+                available_by_id[artifact_id] for artifact_id in seen_artifact_ids
+            )
+        else:
+            prompt_artifacts = tuple(retrieval.artifacts)
         log_event(
             logger,
             logging.INFO,
             "stage_generating_rca_prompt_ready",
             run_id=run.id,
-            artifact_count=len(retrieval.artifacts),
+            artifact_count=len(prompt_artifacts),
             timeline_event_count=len(timeline),
             retrieval_strategy=self._retrieval.version,
         )
         # A single ledger accounts for every role in this causal stage.
         ledger = BudgetLedger(self._budget)
-        system, user = build_rca_prompt(retrieval.artifacts, timeline)
+        system, user = build_rca_prompt(
+            prompt_artifacts, timeline, chunks=effective_chunks
+        )
         ledger.observe_retrieval(
             ROLE_BUILDER,
-            len(retrieval.chunks),
+            len(effective_chunks),
             "builder:generate",
             artifact_summary=_format_chunk_contributors(
-                retrieval.chunks, retrieval.artifacts or artifacts
+                effective_chunks, prompt_artifacts or artifacts
             ),
         )
 
@@ -437,7 +454,7 @@ class PipelineStageRunner:
             run,
             role=ROLE_BUILDER,
             substep="generate",
-            chunks=retrieval.chunks,
+            chunks=effective_chunks,
             query=retrieval.query or "RCA candidate retrieval",
             strategy_version=self._retrieval.version,
             cited_ranges=self._builder_cited_ranges(output),
@@ -454,7 +471,7 @@ class PipelineStageRunner:
             ledger=ledger,
         )
 
-        by_id = {artifact.id: artifact for artifact in retrieval.artifacts}
+        by_id = {artifact.id: artifact for artifact in prompt_artifacts}
         warning_codes: list[str] = []
         hypotheses: list[Hypothesis] = []
         # Allocate the run's remediation slots in hypothesis order.

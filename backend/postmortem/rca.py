@@ -1,8 +1,13 @@
 from __future__ import annotations
 
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from .retrieval import RetrievedChunk
 
 PROMPT_VERSION: Final[str] = "rca-5"
 
@@ -140,19 +145,100 @@ The JSON object must match this shape:
 """
 
 
+def _format_artifact_block(
+    artifact_id: str, source_type: str, source_name: str, numbered: str
+) -> str:
+    return f"### Artifact {artifact_id} — {source_name} ({source_type})\n{numbered}"
+
+
 def _render_artifact(artifact_id: str, source_type: str, source_name: str, body: str) -> str:
     lines = body.split("\n")
     numbered = "\n".join(f"{index}: {line}" for index, line in enumerate(lines, start=1))
-    return (
-        f"### Artifact {artifact_id} — {source_name} ({source_type})\n{numbered}"
-    )
+    return _format_artifact_block(artifact_id, source_type, source_name, numbered)
 
 
-def build_rca_prompt(artifacts, timeline_events) -> tuple[str, str]:
+def _merge_line_ranges(
+    ranges: list[tuple[int, int]], total_lines: int
+) -> list[tuple[int, int]]:
+    """Clamp 1-based inclusive ranges to [1, total_lines] and merge overlapping or adjacent spans."""
+    if total_lines <= 0:
+        return []
+    clamped: list[tuple[int, int]] = []
+    for start, end in ranges:
+        if end < start:
+            continue
+        clamped_start = max(1, start)
+        clamped_end = min(total_lines, end)
+        if clamped_start <= clamped_end:
+            clamped.append((clamped_start, clamped_end))
+    if not clamped:
+        return []
+    clamped.sort()
+    merged: list[tuple[int, int]] = [clamped[0]]
+    for start, end in clamped[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + 1:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _render_artifact_ranges(
+    artifact_id: str,
+    source_type: str,
+    source_name: str,
+    body: str,
+    ranges: list[tuple[int, int]],
+) -> str | None:
+    lines = body.split("\n")
+    merged = _merge_line_ranges(ranges, len(lines))
+    if not merged:
+        return None
+    spans = [
+        "\n".join(
+            f"{line_no}: {lines[line_no - 1]}"
+            for line_no in range(start, end + 1)
+        )
+        for start, end in merged
+    ]
+    return _format_artifact_block(artifact_id, source_type, source_name, "\n...\n".join(spans))
+
+
+def build_rca_prompt(
+    artifacts,
+    timeline_events,
+    chunks: Sequence[RetrievedChunk] | None = None,
+) -> tuple[str, str]:
     """Assemble the (system, user) prompt from a run's normalized evidence."""
-    evidence = "\n\n".join(
-        _render_artifact(a.id, a.source_type, a.source_name, a.body) for a in artifacts
-    )
+    chunk_list = list(chunks) if chunks is not None else []
+    if not chunk_list:
+        rendered_artifacts = [
+            _render_artifact(a.id, a.source_type, a.source_name, a.body) for a in artifacts
+        ]
+    else:
+        by_id = {a.id: a for a in artifacts}
+        ranges_by_artifact: dict[str, list[tuple[int, int]]] = {}
+        for chunk in chunk_list:
+            if chunk.artifact_id not in by_id:
+                continue
+            ranges_by_artifact.setdefault(chunk.artifact_id, []).append(
+                (chunk.line_start, chunk.line_end)
+            )
+        rendered_artifacts = []
+        for artifact_id, ranges in ranges_by_artifact.items():
+            artifact = by_id[artifact_id]
+            rendered = _render_artifact_ranges(
+                artifact.id,
+                artifact.source_type,
+                artifact.source_name,
+                artifact.body,
+                ranges,
+            )
+            if rendered is not None:
+                rendered_artifacts.append(rendered)
+
+    evidence = "\n\n".join(rendered_artifacts)
 
     if timeline_events:
         timeline = "\n".join(
