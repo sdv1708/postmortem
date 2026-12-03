@@ -7,7 +7,8 @@ from __future__ import annotations
 import json
 
 from postmortem.falsification import LLMFalsifier
-from postmortem.models import Hypothesis, Postmortem, EvidenceChunk, TimelineEvent
+from postmortem.models import EvidenceChunk, Hypothesis, ModelCallRecord, Postmortem, TimelineEvent
+from postmortem.provenance import ROLE_BUILDER, ROLE_FALSIFIER, ROLE_SUPPORT_VERIFIER
 from postmortem.ranking import (
     AdvisoryRankingOutput,
     DeterministicAdvisoryRanker,
@@ -16,9 +17,11 @@ from postmortem.ranking import (
     RankingRationale,
 )
 from postmortem.llm import FakeLLMClient
-from postmortem.reasoning import ReasoningBudget
+from postmortem.reasoning import BudgetLedger, ReasoningBudget
 from postmortem.schemas import AnalysisRunCreate, ArtifactCreate, IncidentCreate
-from postmortem.services import AnalysisService, ArtifactService, IncidentService
+from postmortem.services import AnalysisService, ArtifactService, IncidentService, StagedRunExecutor
+from postmortem.services.stages import PipelineStageRunner
+from postmortem.verification import CitationIntegrityStatus
 
 from tests._fakes import FakeClaimSupportVerifier, FakeFalsifier, FakeIncidentFactExtractor
 
@@ -54,6 +57,20 @@ def _challenge_json() -> str:
 
 def _support_json() -> str:
     return json.dumps({"status": "supported", "rationale": "The cited lines support it."})
+
+
+def _uncited_hypothesis() -> str:
+    return json.dumps(
+        {
+            "hypotheses": [
+                {
+                    "title": "Uncited guess",
+                    "summary": "No evidence cited.",
+                    "supporting_evidence": [],
+                }
+            ]
+        }
+    )
 
 
 BODY = (
@@ -350,6 +367,127 @@ def test_zero_builder_call_budget_fails_at_builder_substep(fresh_session):
     assert run.failed_substep == "builder:generate"
     # The gate fired before the builder persisted anything.
     assert _hypotheses(fresh_session, run.id) == []
+
+
+def test_support_verifier_not_called_when_call_budget_is_exhausted(fresh_session):
+    incident = _incident(fresh_session)
+    artifact = _add(fresh_session, incident.id)
+    fresh_session.commit()
+
+    spy_verifier = FakeClaimSupportVerifier()
+    # Two-call budget: builder (1) + falsifier (1) consume both slots before support verification.
+    run = AnalysisService(
+        fresh_session,
+        llm_client=FakeLLMClient([_one_hypothesis(artifact.id)]),
+        claim_support_verifier=spy_verifier,
+        incident_fact_extractor=FakeIncidentFactExtractor(),
+        falsifier=FakeFalsifier(),
+        reasoning_budget=ReasoningBudget(max_total_calls=2),
+    ).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+
+    assert run.status == "failed"
+    assert run.failure_code == "budget_exhausted"
+    assert run.failed_substep.startswith("support:")
+    assert spy_verifier.calls == []
+    assert (
+        fresh_session.query(ModelCallRecord)
+        .filter_by(run_id=run.id, role=ROLE_SUPPORT_VERIFIER)
+        .count()
+        == 0
+    )
+    assert fresh_session.query(Postmortem).filter_by(run_id=run.id).count() == 0
+
+
+def test_no_evidence_hypothesis_classified_unsupported_for_free_on_exhausted_budget(
+    fresh_session,
+):
+    incident = _incident(fresh_session)
+    artifact = _add(fresh_session, incident.id)
+    fresh_session.commit()
+
+    spy_verifier = FakeClaimSupportVerifier()
+    # Builder (1) + falsifier (1) consume both slots; the uncited hypothesis still receives
+    # its deterministic unsupported classification without charging the ledger or invoking the spy.
+    run = AnalysisService(
+        fresh_session,
+        llm_client=FakeLLMClient([_uncited_hypothesis()]),
+        claim_support_verifier=spy_verifier,
+        incident_fact_extractor=FakeIncidentFactExtractor(),
+        falsifier=FakeFalsifier(),
+        reasoning_budget=ReasoningBudget(max_total_calls=2),
+    ).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+
+    assert spy_verifier.calls == []
+    hyps = _hypotheses(fresh_session, run.id)
+    assert len(hyps) == 1
+    assert hyps[0].support_status == "unsupported"
+    assert run.status == "failed"
+    assert run.failure_code == "budget_exhausted"
+    assert run.failed_substep == "ranker:rank"
+    assert (
+        fresh_session.query(ModelCallRecord)
+        .filter_by(run_id=run.id, role=ROLE_SUPPORT_VERIFIER)
+        .count()
+        == 0
+    )
+
+
+def test_unverified_citations_classified_unsupported_for_free_on_exhausted_budget(
+    fresh_session,
+):
+    class _BrokenCitationVerifier:
+        def verify(self, target, artifact_bodies):
+            return CitationIntegrityStatus.SNIPPET_MISMATCH
+
+    incident = _incident(fresh_session)
+    artifact = _add(fresh_session, incident.id)
+    fresh_session.commit()
+
+    spy_verifier = FakeClaimSupportVerifier()
+    runner = PipelineStageRunner(
+        fresh_session,
+        llm_client=FakeLLMClient([_one_hypothesis(artifact.id)]),
+        verifier=_BrokenCitationVerifier(),
+        claim_support_verifier=spy_verifier,
+        incident_fact_extractor=FakeIncidentFactExtractor(),
+        falsifier=FakeFalsifier(),
+        reasoning_budget=ReasoningBudget(max_total_calls=2),
+    )
+    run = AnalysisService(
+        fresh_session,
+        executor=StagedRunExecutor(stage_runner=runner),
+        reasoning_budget=ReasoningBudget(max_total_calls=2),
+    ).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+
+    assert spy_verifier.calls == []
+    hyps = _hypotheses(fresh_session, run.id)
+    assert len(hyps) == 1
+    assert hyps[0].support_status == "unsupported"
+    assert run.status == "failed"
+    assert run.failure_code == "budget_exhausted"
+    assert run.failed_substep == "ranker:rank"
+
+    # Also confirm directly against an exhausted ledger that _classify_claim charges 0 calls.
+    ledger = BudgetLedger(ReasoningBudget(max_total_calls=2))
+    ledger.charge_call(ROLE_BUILDER, "builder:generate")
+    ledger.charge_call(ROLE_FALSIFIER, f"challenge:initial:{hyps[0].id}")
+    warnings: list[str] = []
+    consulted = runner._classify_claim(
+        hyps[0],
+        f"{hyps[0].title}: {hyps[0].summary}",
+        warnings,
+        before_verify=lambda: ledger.charge_call(
+            ROLE_SUPPORT_VERIFIER, f"support:{hyps[0].id}"
+        ),
+    )
+    assert consulted is False
+    assert hyps[0].support_status == "unsupported"
+    assert spy_verifier.calls == []
+    assert ledger.snapshot()["total_calls"] == 2
+    assert ROLE_SUPPORT_VERIFIER not in ledger.snapshot()["roles"]
 
 
 # --- Recorded budget on success ---------------------------------------------

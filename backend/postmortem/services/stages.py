@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from pydantic import ValidationError
@@ -780,10 +781,14 @@ class PipelineStageRunner:
         provisional_warnings: list[str] = []
         for hypothesis in hypotheses:
             consulted = self._classify_claim(
-                hypothesis, f"{hypothesis.title}: {hypothesis.summary}", provisional_warnings
+                hypothesis,
+                f"{hypothesis.title}: {hypothesis.summary}",
+                provisional_warnings,
+                before_verify=lambda hid=hypothesis.id: ledger.charge_call(
+                    ROLE_SUPPORT_VERIFIER, f"support:{hid}"
+                ),
             )
             if consulted:
-                ledger.charge_call(ROLE_SUPPORT_VERIFIER, f"support:{hypothesis.id}")
                 # Keep verified citation references in diagnostics. The support rationale
                 # may quote evidence and belongs on the claim.
                 support_trace = self._record_support_trace(run, hypothesis)
@@ -1181,7 +1186,14 @@ class PipelineStageRunner:
         elif support_status == ClaimSupportStatus.PARTIAL.value:
             warning_codes.append("partial_claim_support")
 
-    def _classify_claim(self, claim, claim_text: str, warning_codes: list[str]) -> bool:
+    def _classify_claim(
+        self,
+        claim,
+        claim_text: str,
+        warning_codes: list[str],
+        *,
+        before_verify: Callable[[], None] | None = None,
+    ) -> bool:
         """Classify support using verified supporting snippets. Return True only when
         the semantic verifier was consulted.
         """
@@ -1207,6 +1219,8 @@ class PipelineStageRunner:
             )
             warning_codes.append("unsupported_claim")
             return False
+        if before_verify is not None:
+            before_verify()
         judgment = self._claim_support.verify(
             ClaimToVerify(
                 claim_text=claim_text,
