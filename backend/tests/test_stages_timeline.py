@@ -243,3 +243,47 @@ def test_list_timeline_service_orders_by_sequence(fresh_session):
     events = service.list_timeline(incident.id, run.id)
     assert [e.sequence for e in events] == [1, 2]
     assert events[0].normalized_ts < events[1].normalized_ts
+
+
+def test_timeline_orders_mixed_offsets_and_surfaces_malformed_zone_as_uncertain(fresh_session):
+    incident = _incident(fresh_session)
+    _add(
+        fresh_session,
+        incident.id,
+        "logs",
+        "mixed-tz.log",
+        "2026-05-09T14:28+02:00 deploy started\n"
+        "2026-05-09T14:28+25:00 malformed offset alert\n"
+        "2026-05-09T07:15:30-05:00 preflight check passed\n"
+        "2026-05-09T13:00:00Z api 500s climbing",
+    )
+    fresh_session.commit()
+
+    run = AnalysisService(fresh_session).start_run(incident.id, AnalysisRunCreate())
+    fresh_session.commit()
+
+    events = _timeline(fresh_session, run.id)
+    assert len(events) == 4
+
+    # Chronological UTC order: 12:15:30Z (-05:00) < 12:28:00Z (+02:00) < 13:00:00Z (Z),
+    # followed by the uncertain malformed-zone event.
+    assert _utc(events[0].normalized_ts) == datetime(2026, 5, 9, 12, 15, 30, tzinfo=timezone.utc)
+    assert events[0].original_ts_text == "2026-05-09T07:15:30-05:00"
+    assert events[0].description == "preflight check passed"
+    assert events[0].uncertain is False
+
+    assert _utc(events[1].normalized_ts) == datetime(2026, 5, 9, 12, 28, 0, tzinfo=timezone.utc)
+    assert events[1].original_ts_text == "2026-05-09T14:28+02:00"
+    assert events[1].description == "deploy started"
+    assert events[1].uncertain is False
+
+    assert _utc(events[2].normalized_ts) == datetime(2026, 5, 9, 13, 0, 0, tzinfo=timezone.utc)
+    assert events[2].original_ts_text == "2026-05-09T13:00:00Z"
+    assert events[2].description == "api 500s climbing"
+    assert events[2].uncertain is False
+
+    assert events[3].normalized_ts is None
+    assert events[3].original_ts_text == "2026-05-09T14:28+25:00"
+    assert events[3].description == "malformed offset alert"
+    assert events[3].uncertain is True
+    assert events[3].evidence_refs[0].confidence_score == 0.5
