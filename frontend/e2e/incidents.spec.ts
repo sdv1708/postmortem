@@ -465,3 +465,89 @@ test("home page links into the incident list", async ({ page }) => {
   await expect(page).toHaveURL(/\/incidents$/);
   await expect(page.getByRole("heading", { name: "Incidents" })).toBeVisible();
 });
+
+test("timeline preserves explicit offsets across precisions and flags malformed zones", async ({
+  page,
+}) => {
+  await page.goto(`${BASE}/incidents/new`, { waitUntil: "networkidle" });
+
+  const title = `Timezone offset ordering ${Date.now()}`;
+  await page.getByLabel("Title").fill(title);
+  await page.getByLabel("Severity").selectOption("sev2");
+  await page.getByLabel("Summary").fill("Verify PM-007 offset normalization and malformed zone handling.");
+  await page.getByRole("button", { name: "Create incident" }).click();
+
+  await page.waitForURL(/\/incidents\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+
+  const logBody = [
+    "2026-05-09T14:28+02:00 deploy started",
+    "2026-05-09T14:28+25:00 malformed offset alert",
+    "2026-05-09T07:15:30-05:00 preflight check passed",
+    "2026-05-09T14:28:31+02:00 canary verified",
+    "2026-05-09T07:20-05:30 queue drained",
+    "2026-05-09T14:28:31BADZONE unknown zone log",
+  ].join("\n");
+
+  await page.getByLabel("Source type").selectOption("logs");
+  await page.getByLabel("Source name").fill("mixed-offsets.log");
+  await page.getByLabel("Artifact text").fill(logBody);
+  await page.getByRole("button", { name: "Add evidence" }).click();
+  await expect(page.getByRole("button", { name: /mixed-offsets\.log/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Start analysis run" }).click();
+  await expect(page.getByText("succeeded", { exact: true })).toBeVisible();
+
+  const timelineToggle = page.getByRole("button", { name: /Timeline candidates · 6/ });
+  await expect(timelineToggle).toBeVisible();
+
+  const rows = timelineToggle.locator("xpath=following-sibling::ol[1]/li");
+  await expect(rows).toHaveCount(6);
+
+  // 1. Second-precision negative offset: 07:15:30-05:00 -> 12:15:30Z
+  await expect(rows.nth(0)).toContainText("2026-05-09T12:15:30Z");
+  await expect(rows.nth(0)).toContainText("preflight check passed");
+  await expect(rows.nth(0)).not.toContainText("inferred");
+
+  // 2. Minute-precision positive offset: 14:28+02:00 -> 12:28:00Z (not 14:28:00Z)
+  await expect(rows.nth(1)).toContainText("2026-05-09T12:28:00Z");
+  await expect(rows.nth(1)).not.toContainText("2026-05-09T14:28:00Z");
+  await expect(rows.nth(1)).toContainText("deploy started");
+  await expect(rows.nth(1)).not.toContainText("inferred");
+
+  // 3. Second-precision positive offset: 14:28:31+02:00 -> 12:28:31Z
+  await expect(rows.nth(2)).toContainText("2026-05-09T12:28:31Z");
+  await expect(rows.nth(2)).toContainText("canary verified");
+  await expect(rows.nth(2)).not.toContainText("inferred");
+
+  // 4. Minute-precision negative offset: 07:20-05:30 -> 12:50:00Z
+  await expect(rows.nth(3)).toContainText("2026-05-09T12:50:00Z");
+  await expect(rows.nth(3)).toContainText("queue drained");
+  await expect(rows.nth(3)).not.toContainText("inferred");
+
+  // 5. Out-of-range numeric offset: surfaced as uncertain with original spelling preserved
+  await expect(rows.nth(4)).toContainText("2026-05-09T14:28+25:00");
+  await expect(rows.nth(4)).toContainText("inferred");
+  await expect(rows.nth(4)).toContainText("malformed offset alert");
+  await expect(rows.nth(4)).not.toContainText("2026-05-09T14:28:00Z");
+
+  // 6. Malformed zone suffix: surfaced as uncertain with original spelling preserved
+  await expect(rows.nth(5)).toContainText("2026-05-09T14:28:31BADZONE");
+  await expect(rows.nth(5)).toContainText("inferred");
+  await expect(rows.nth(5)).toContainText("unknown zone log");
+  await expect(rows.nth(5)).not.toContainText("2026-05-09T14:28:31Z");
+
+  // Verify the exported audit Markdown preserves UTC conversions and original malformed spellings.
+  const auditDownload = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export audit" }).click(),
+  ]).then(([d]) => d);
+  const auditMarkdown = await streamToString(await auditDownload.createReadStream());
+  expect(auditMarkdown).toContain("2026-05-09T12:15:30Z");
+  expect(auditMarkdown).toContain("2026-05-09T12:28:00Z");
+  expect(auditMarkdown).toContain("2026-05-09T12:28:31Z");
+  expect(auditMarkdown).toContain("2026-05-09T12:50:00Z");
+  expect(auditMarkdown).toContain("2026-05-09T14:28+25:00");
+  expect(auditMarkdown).toContain("2026-05-09T14:28:31BADZONE");
+  expect(auditMarkdown).not.toContain("2026-05-09T14:28:00Z");
+});

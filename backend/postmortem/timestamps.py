@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 @dataclass(frozen=True)
@@ -14,22 +14,25 @@ class ParsedTimestamp:
     inferred: bool
 
 
-# Absolute formats, tried most-specific first. Each entry is (regex, strptime
-# format). Patterns are anchored to the start of the line because log/deploy
-# lines lead with their timestamp. The date/time separator (space or "T") is
-# normalized to a space before strptime, so the formats use a space.
-_ABSOLUTE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
-    # 2026-05-09T14:28:31Z / 2026-05-09 14:28:31 (optional fractional seconds)
-    (re.compile(r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?"), "%Y-%m-%d %H:%M:%S"),
-    # 2026-05-09 14:28 (no seconds)
-    (re.compile(r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})(?!:)"), "%Y-%m-%d %H:%M"),
-]
-
-# A numeric tz offset, optionally after fractional seconds. The fractional part
-# is matched (so the offset still anchors) but dropped before parsing.
-_OFFSET_PATTERN = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})(?:\.\d+)?([+-]\d{2}:?\d{2})"
+# Leading ISO-like date+time token, optionally with seconds, fractional seconds,
+# and any immediately attached zone/offset suffix (including malformed ones so
+# they are never silently dropped onto a naive UTC fallback).
+# Group 1: YYYY-MM-DD[ Tt]HH:MM
+# Group 2: optional SS (seconds)
+# Group 3: trailing attached non-delimiter suffix (zone, offset, or malformed tail)
+_ISO_TOKEN_PATTERN = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}[ Tt]\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?([^\s,;|\]]*)"
 )
+
+# Optional space-separated numeric offset after a naive date+time (e.g.
+# "2026-05-09 14:28 +02:00" or "2026-05-09 14:28:31 -0500"). Restricted to
+# offset-like shapes so prose like "- deploy" or "-5 retries" is untouched.
+_SPACED_OFFSET_PATTERN = re.compile(
+    r"^([ \t]+)([+-](?:\d{4}|\d{1,2}:\d{1,2})[^\s,;|\]]*)(?=[\s,;|\]]|$)"
+)
+
+# Strict numeric timezone offset: ±HH:MM or ±HHMM.
+_NUMERIC_OFFSET_PATTERN = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 
 # Time-only, no date: real clock time but missing the day, so it is anchored only
 # relative to other evidence. Inferred/uncertain. The full match (incl. any
@@ -44,6 +47,24 @@ _RELATIVE_PATTERN = re.compile(
 )
 
 
+def _parse_zone(zone: str) -> timezone | None:
+    """Parse an explicit timezone designator (empty, Z/z, or ±HH:MM / ±HHMM).
+
+    Returns None when the zone string is malformed or out of range.
+    """
+    if not zone or zone in ("Z", "z"):
+        return timezone.utc
+    match = _NUMERIC_OFFSET_PATTERN.fullmatch(zone)
+    if not match:
+        return None
+    hours = int(match.group(2))
+    minutes = int(match.group(3))
+    if hours > 23 or minutes > 59:
+        return None
+    sign = 1 if match.group(1) == "+" else -1
+    return timezone(timedelta(hours=sign * hours, minutes=sign * minutes))
+
+
 def parse_timestamp(line: str) -> ParsedTimestamp | None:
     """Best-effort deterministic timestamp parse for a single evidence line.
 
@@ -53,33 +74,50 @@ def parse_timestamp(line: str) -> ParsedTimestamp | None:
     if not stripped:
         return None
 
-    offset = _OFFSET_PATTERN.match(stripped)
-    if offset:
-        base = offset.group(1).replace("T", " ")
-        tz = offset.group(2).replace(":", "")
+    iso = _ISO_TOKEN_PATTERN.match(stripped)
+    if iso:
+        raw_token = iso.group(0)
+        date_hm = iso.group(1)
+        seconds = iso.group(2)
+        suffix = iso.group(3)
+
+        if not suffix:
+            rest = stripped[len(raw_token):]
+            spaced = _SPACED_OFFSET_PATTERN.match(rest)
+            if spaced:
+                suffix = spaced.group(2)
+                raw_token = raw_token + spaced.group(0)
+
+        # Allow a single trailing ":" log delimiter after a valid timestamp/zone
+        # (e.g. "2026-05-09T14:28+02:00: msg"), without stripping colons that
+        # belong to a truncated offset like "+02:".
+        if suffix.endswith(":") and _parse_zone(suffix[:-1]) is not None:
+            suffix = suffix[:-1]
+            raw_token = raw_token[:-1]
+
+        base = date_hm.replace("T", " ").replace("t", " ")
+        if seconds is not None:
+            base = f"{base}:{seconds}"
+            fmt = "%Y-%m-%d %H:%M:%S"
+        else:
+            fmt = "%Y-%m-%d %H:%M"
+
         try:
-            dt = datetime.strptime(f"{base}{tz}", "%Y-%m-%d %H:%M:%S%z")
+            dt = datetime.strptime(base, fmt)
         except ValueError:
-            dt = None
-        if dt is not None:
+            return None
+
+        tz = _parse_zone(suffix)
+        if tz is None:
             return ParsedTimestamp(
-                original_text=offset.group(0),
-                normalized=dt.astimezone(timezone.utc),
-                inferred=False,
+                original_text=raw_token,
+                normalized=None,
+                inferred=True,
             )
 
-    for pattern, fmt in _ABSOLUTE_PATTERNS:
-        match = pattern.match(stripped)
-        if not match:
-            continue
-        raw = match.group(1).replace("T", " ")
-        try:
-            dt = datetime.strptime(raw, fmt)
-        except ValueError:
-            continue
         return ParsedTimestamp(
-            original_text=match.group(0),
-            normalized=dt.replace(tzinfo=timezone.utc),
+            original_text=raw_token,
+            normalized=dt.replace(tzinfo=tz).astimezone(timezone.utc),
             inferred=False,
         )
 

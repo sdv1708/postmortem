@@ -1,22 +1,22 @@
-# Incident Deletion
+# PM-007: Fix Timestamp Offset and Malformed Zone Parsing
 
 ## Plan
-- [x] Add a backend incident delete command that returns 204 for draft incidents and a clear conflict once analysis history exists.
-- [x] Add API/client coverage so the frontend can call `DELETE /api/incidents/{id}` safely.
-- [x] Add frontend delete controls for created incidents, with loading and failure states.
-- [x] Verify with focused backend tests and frontend type checking.
+- [x] Run baseline timestamp and timeline tests to confirm environment and reproduce PM-007.
+- [x] Update `backend/postmortem/timestamps.py` to parse the entire leading timestamp token before accepting it, support minute and second precision with positive/negative offsets and `Z`/`z`, preserve exact `original_text`, and return `normalized=None, inferred=True` for invalid offsets / malformed zones instead of falling through to confident UTC.
+- [x] Add unit tests in `backend/tests/test_timestamps.py` and timeline integration tests in `backend/tests/test_stages_timeline.py` covering minute and second precision, positive and negative offsets, original spelling preservation, chronological ordering, and malformed zones.
+- [x] Add a Playwright E2E test in `frontend/e2e/incidents.spec.ts` verifying UTC normalization, chronological ordering across offsets, preserved spelling, and `inferred` ambiguity badge for malformed zones.
+- [x] Run backend tests and Playwright verification against live backend + frontend servers, then clean up temporary servers and `_e2e.db`.
 
 ## Review
-- Added `DELETE /api/incidents/{id}`. Draft incidents delete with 204; analyzed incidents without finalized human conclusions now delete with their run outputs and evidence. Incidents with finalized human conclusions still return 409 because those conclusion rows are append-only.
-- Added frontend delete actions on the incident list and incident detail page. The detail-page action covers the create redirect path immediately after POST.
-- Added backend API tests for successful delete, missing incident, and analysis-run conflict.
-- Added a Playwright create/delete scenario.
+- Replaced the split `_OFFSET_PATTERN` + `_ABSOLUTE_PATTERNS` fallthrough in `backend/postmortem/timestamps.py` with a single-pass leading ISO timestamp token parser (`_ISO_TOKEN_PATTERN`, `_SPACED_OFFSET_PATTERN`, `_parse_zone`).
+  - Parses minute precision (`HH:MM`) and second precision (`HH:MM:SS`, optional fractional seconds) with `Z`/`z`, explicit positive/negative numeric offsets (`±HH:MM` or `±HHMM`, attached or space-separated), or naive UTC.
+  - Preserves the full original token spelling in `ParsedTimestamp.original_text`.
+  - Surfaces invalid numeric offsets (e.g., `+25:00`, `-24:00`, `+02:99`, `+02`, `+2:00`) and malformed zones (e.g., `EST`, `ZZ`, `BADZONE`, `+bad`) as `ParsedTimestamp(original_text=raw_token, normalized=None, inferred=True)` instead of falling through to a confident UTC result.
+  - Rejects invalid calendar dates/times (e.g., `14:28:99+02:00`, `2026-02-31T14:28+02:00`) with `None` without falling back to minute-only parsing.
 - Verification run:
-  - `pytest test_delete_created_incident` passed.
-  - `pytest test_delete_unknown_incident_returns_404` passed.
-  - `pytest test_delete_incident_with_analysis_run` passed.
-  - Focused delete group (`created`, `unknown`, `with analysis run`) passed.
-  - `npm run typecheck` passed.
-  - Local server smoke test passed: create incident, add evidence, start analysis to `succeeded`, delete incident returned 204.
-  - Full `test_api_incidents.py` run timed out in this Windows environment after pytest temp/stdout handling; the new tests were verified individually.
-  - `npm run lint` did not run because the existing `next lint` script resolves `lint` as an invalid project directory.
+  - `pytest backend/tests/test_timestamps.py backend/tests/test_stages_timeline.py backend/tests/test_chunking.py`: 36 passed.
+  - `pytest backend/tests/test_drafting.py backend/tests/test_evaluation.py backend/tests/test_scenarios.py`: 61 passed.
+  - `pytest backend/tests/test_verification.py backend/tests/test_claim_support.py backend/tests/test_provenance.py backend/tests/test_ranking.py backend/tests/test_falsification.py backend/tests/test_reasoning.py`: 43 passed.
+  - Playwright E2E (`timeline preserves explicit offsets across precisions and flags malformed zones`): passed against both `next start` (6.7s) and `next dev` (7.5s), verifying chronological UTC ordering, preserved original spellings, `inferred` badges for `+25:00` and `BADZONE`, and exported audit Markdown.
+  - Full Playwright suite (`frontend/e2e/incidents.spec.ts`): 6 passed (including the new PM-007 test); 3 pre-existing unrelated failures (`Upload text file`, `Falsification challenge`, and strict-mode `Incidents` heading selector on empty state).
+  - Confirmed temporary `backend/_e2e.db` removed and servers terminated cleanly.
