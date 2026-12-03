@@ -103,9 +103,16 @@ def execute_analysis_run_background(
         try:
             run = session.get(AnalysisRun, run_id)
             if run is not None and run.status not in {"succeeded", "failed"}:
+                now = datetime.now(timezone.utc)
+                error_text = str(exc) or exc.__class__.__name__
+                for event in run.stage_events:
+                    if event.status == "running":
+                        event.status = "failed"
+                        event.completed_at = now
+                        event.error = error_text
                 run.status = "failed"
-                run.error = str(exc) or exc.__class__.__name__
-                run.completed_at = datetime.now(timezone.utc)
+                run.error = error_text
+                run.completed_at = now
                 session.commit()
         except Exception:
             session.rollback()

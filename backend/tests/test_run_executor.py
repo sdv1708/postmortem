@@ -254,3 +254,279 @@ def test_staged_executor_raises_typed_stage_failed_error(fresh_session):
         StagedRunExecutor(stage_runner=runner).execute(run, recorder)
     assert excinfo.value.stage == "normalizing_evidence"
     assert "always down" in excinfo.value.error
+
+
+def test_restart_immediately_after_admission_reconciles_queued_run_without_duplicating_work(
+    tmp_path,
+):
+    from postmortem.app import create_app
+    from postmortem.config import Settings
+    from postmortem.models import RunArtifact
+    from postmortem.pipeline import FAILURE_SERVER_RESTARTED
+
+    database_url = f"sqlite:///{tmp_path}/restart-admission.db"
+    settings = Settings(
+        database_url=database_url, api_token=None, dev_bypass=True, cors_origins=()
+    )
+
+    app1 = create_app(settings)
+    try:
+        with app1.state.session_factory() as session:
+            incident = _incident_with_artifact(session)
+            run = AnalysisService(session).start_run(
+                incident.id, AnalysisRunCreate(), execute_inline=False
+            )
+            session.commit()
+            run_id = run.id
+            incident_id = incident.id
+            assert run.status == "queued"
+    finally:
+        app1.state.engine.dispose()
+
+    # Simulate a server restart immediately after admission before background execution starts.
+    app2 = create_app(settings)
+    try:
+        with app2.state.session_factory() as session:
+            reconciled = session.get(AnalysisRun, run_id)
+            assert reconciled is not None
+            assert reconciled.status == "failed"
+            assert reconciled.failure_code == FAILURE_SERVER_RESTARTED
+            assert reconciled.failed_substep is None
+            assert reconciled.completed_at is not None
+            assert "server restart" in (reconciled.error or "").lower()
+
+            # Evidence locks committed at admission are preserved.
+            locks = session.query(RunArtifact).filter_by(run_id=run_id).all()
+            assert len(locks) == 1
+            artifact = session.query(Artifact).filter_by(incident_id=incident_id).first()
+            assert artifact is not None and artifact.included_in_analysis_run is True
+
+            # Late or duplicate execution attempts must not run any stage work.
+            calls: list[str] = []
+
+            def counting_runner(stage, attempt, run):
+                calls.append(f"{stage}:{attempt}")
+                return None
+
+            AnalysisService(
+                session, executor=StagedRunExecutor(stage_runner=counting_runner)
+            ).execute_run(run_id, commit_progress=True)
+            assert calls == []
+            first_completed_at = reconciled.completed_at
+            first_error = reconciled.error
+    finally:
+        app2.state.engine.dispose()
+
+    # A second restart is idempotent and leaves the reconciled run untouched.
+    app3 = create_app(settings)
+    try:
+        with app3.state.session_factory() as session:
+            still_failed = session.get(AnalysisRun, run_id)
+            assert still_failed is not None
+            assert still_failed.status == "failed"
+            assert still_failed.failure_code == FAILURE_SERVER_RESTARTED
+            assert still_failed.completed_at == first_completed_at
+            assert still_failed.error == first_error
+    finally:
+        app3.state.engine.dispose()
+
+
+def test_restart_after_stage_commit_preserves_completed_evidence_and_stops_without_replaying(
+    tmp_path,
+):
+    from postmortem.app import create_app
+    from postmortem.config import Settings
+    from postmortem.models import EvidenceChunk, EvidenceRef, TimelineEvent
+    from postmortem.pipeline import FAILURE_SERVER_RESTARTED
+    from postmortem.services import PipelineStageRunner
+
+    database_url = f"sqlite:///{tmp_path}/restart-mid-stage.db"
+    settings = Settings(
+        database_url=database_url, api_token=None, dev_bypass=True, cors_origins=()
+    )
+
+    class _SimulatedProcessKill(BaseException):
+        pass
+
+    app1 = create_app(settings)
+    try:
+        with app1.state.session_factory() as session:
+            incident = IncidentService(session).create(IncidentCreate(title="Restart mid-run"))
+            ArtifactService(session).create(
+                incident.id,
+                ArtifactCreate(
+                    source_type="logs",
+                    source_name="api.log",
+                    body="2026-06-01T14:30:00Z ERROR connection pool exhausted\n2026-06-01T14:31:00Z WARN retry spike",
+                ),
+            )
+            session.commit()
+            run = AnalysisService(session).start_run(
+                incident.id, AnalysisRunCreate(), execute_inline=False
+            )
+            session.commit()
+            run_id = run.id
+            incident_id = incident.id
+
+            real_runner = PipelineStageRunner(session)
+
+            def crash_during_causal(stage, attempt, current_run):
+                if stage == "analyzing_causal_hypotheses":
+                    # Stage 3 has already committed its 'running' event via StageRecorder.
+                    raise _SimulatedProcessKill("SIGKILL")
+                return real_runner(stage, attempt, current_run)
+
+            with pytest.raises(_SimulatedProcessKill):
+                AnalysisService(
+                    session, executor=StagedRunExecutor(stage_runner=crash_during_causal)
+                ).execute_run(run_id, commit_progress=True)
+    finally:
+        app1.state.engine.dispose()
+
+    # Simulate server restart after stages 1-2 committed and stage 3 was in flight.
+    app2 = create_app(settings)
+    try:
+        with app2.state.session_factory() as session:
+            reconciled = session.get(AnalysisRun, run_id)
+            assert reconciled is not None
+            assert reconciled.status == "failed"
+            assert reconciled.failure_code == FAILURE_SERVER_RESTARTED
+            assert reconciled.failed_substep == "analyzing_causal_hypotheses"
+            assert reconciled.completed_at is not None
+            assert "normalizing_evidence" in (reconciled.error or "")
+            assert "extracting_incident_facts" in (reconciled.error or "")
+
+            events = _events(session, run_id)
+            assert [(e.stage, e.status) for e in events] == [
+                ("normalizing_evidence", "succeeded"),
+                ("extracting_incident_facts", "succeeded"),
+                ("analyzing_causal_hypotheses", "failed"),
+            ]
+            interrupted = events[-1]
+            assert interrupted.completed_at is not None
+            assert interrupted.duration_ms is not None and interrupted.duration_ms >= 0
+            assert "server restart" in (interrupted.error or "").lower()
+
+            # All outputs committed by completed stages survive intact.
+            chunks = session.query(EvidenceChunk).filter_by(run_id=run_id).all()
+            timeline = session.query(TimelineEvent).filter_by(run_id=run_id).all()
+            assert len(chunks) >= 1
+            assert len(timeline) >= 1
+            refs = (
+                session.query(EvidenceRef)
+                .filter(EvidenceRef.timeline_event_id.in_([t.id for t in timeline]))
+                .all()
+            )
+            assert len(refs) >= 1
+
+            # Attempting to re-execute the reconciled run performs zero work.
+            calls: list[str] = []
+
+            def counting_runner(stage, attempt, current_run):
+                calls.append(f"{stage}:{attempt}")
+                return None
+
+            AnalysisService(
+                session, executor=StagedRunExecutor(stage_runner=counting_runner)
+            ).execute_run(run_id, commit_progress=True)
+            assert calls == []
+
+            # A new run on the same incident still succeeds cleanly.
+            fresh_run = AnalysisService(session).start_run(incident_id, AnalysisRunCreate())
+            session.commit()
+            assert fresh_run.status == "succeeded"
+    finally:
+        app2.state.engine.dispose()
+
+
+def test_restart_between_committed_stages_records_next_pending_stage(tmp_path):
+    from postmortem.app import create_app
+    from postmortem.config import Settings
+    from postmortem.pipeline import FAILURE_SERVER_RESTARTED
+
+    database_url = f"sqlite:///{tmp_path}/restart-between-stages.db"
+    settings = Settings(
+        database_url=database_url, api_token=None, dev_bypass=True, cors_origins=()
+    )
+
+    app1 = create_app(settings)
+    try:
+        with app1.state.session_factory() as session:
+            incident = _incident_with_artifact(session)
+            run = AnalysisService(session).start_run(
+                incident.id, AnalysisRunCreate(), execute_inline=False
+            )
+            run.status = "running"
+            recorder = StageRecorder(session, run, commit_on_change=True)
+            event = recorder.begin("normalizing_evidence", attempt=1)
+            recorder.succeed(event)
+            session.commit()
+            run_id = run.id
+    finally:
+        app1.state.engine.dispose()
+
+    app2 = create_app(settings)
+    try:
+        with app2.state.session_factory() as session:
+            reconciled = session.get(AnalysisRun, run_id)
+            assert reconciled is not None
+            assert reconciled.status == "failed"
+            assert reconciled.failure_code == FAILURE_SERVER_RESTARTED
+            assert reconciled.failed_substep == "extracting_incident_facts"
+            events = _events(session, run_id)
+            assert [(e.stage, e.status) for e in events] == [
+                ("normalizing_evidence", "succeeded")
+            ]
+    finally:
+        app2.state.engine.dispose()
+
+
+def test_execute_run_atomic_claim_prevents_duplicate_execution(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+
+    from postmortem.app import create_app
+    from postmortem.config import Settings
+
+    database_url = f"sqlite:///{tmp_path}/atomic-claim.db"
+    app = create_app(
+        Settings(database_url=database_url, api_token=None, dev_bypass=True, cors_origins=())
+    )
+    try:
+        with app.state.session_factory() as session:
+            incident = _incident_with_artifact(session)
+            run = AnalysisService(session).start_run(
+                incident.id, AnalysisRunCreate(), execute_inline=False
+            )
+            session.commit()
+            run_id = run.id
+
+        barrier = Barrier(2)
+        calls: list[str] = []
+        calls_lock = Lock()
+
+        def worker():
+            session = app.state.session_factory()
+            try:
+                def counting_runner(stage, attempt, current_run):
+                    with calls_lock:
+                        calls.append(f"{stage}:{attempt}")
+                    return None
+
+                barrier.wait()
+                AnalysisService(
+                    session, executor=StagedRunExecutor(stage_runner=counting_runner)
+                ).execute_run(run_id, commit_progress=True)
+                session.commit()
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(worker) for _ in range(2)]
+            for future in futures:
+                future.result()
+
+        # Exactly one worker claimed and executed the six stages.
+        assert calls == [f"{stage}:1" for stage in RUN_STAGES]
+    finally:
+        app.state.engine.dispose()

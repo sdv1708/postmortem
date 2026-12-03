@@ -16,7 +16,7 @@ from .auth import configure_auth
 from .config import Settings
 from .db import Base, ensure_schema_compatibility, make_engine, make_session_factory
 from .logging import configure_logging, log_event, request_context
-from .services import ensure_default_workspace
+from .services import ensure_default_workspace, reconcile_interrupted_runs
 
 
 logger = logging.getLogger("postmortem.app")
@@ -49,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     with session_factory() as session:
         ensure_default_workspace(session)
+        reconcile_interrupted_runs(session)
         session.commit()
 
     app = FastAPI(title="Postmortem Agent", version="0.0.1")
