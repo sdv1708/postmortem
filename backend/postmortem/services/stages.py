@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from pydantic import ValidationError
@@ -230,6 +231,7 @@ class PipelineStageRunner:
         self._clear_timeline(run)
         # Remove the prior attempt's records before regenerating this stage.
         self._clear_provenance(run, STAGE2_ROLES)
+        self._llm_recorder.drain()
         artifacts = self._run_artifacts(run)
         candidates: list[_Candidate] = []
         for artifact in artifacts:
@@ -298,7 +300,17 @@ class PipelineStageRunner:
                 .order_by(TimelineEvent.sequence.asc())
             )
         )
-        output = self._fact_extractor.extract(artifacts=artifacts, timeline_events=timeline)
+        try:
+            output = self._fact_extractor.extract(artifacts=artifacts, timeline_events=timeline)
+        except Exception:
+            self._record_failed_captures(
+                run,
+                role=ROLE_INCIDENT_FACTS,
+                substep="extract",
+                prompt_version=INCIDENT_FACTS_PROMPT_VERSION,
+                schema_version=INCIDENT_FACTS_SCHEMA_VERSION,
+            )
+            raise
         # Drain the extractor's capture before the next stage uses the same recording
         # client.
         self._record_model_call(
@@ -363,29 +375,46 @@ class PipelineStageRunner:
             artifacts=artifacts,
             timeline_events=timeline,
         )
+        available_by_id = {artifact.id: artifact for artifact in retrieval.artifacts}
+        effective_chunks = tuple(
+            chunk
+            for chunk in retrieval.chunks
+            if chunk.artifact_id in available_by_id
+        )
+        if effective_chunks:
+            seen_artifact_ids = list(
+                dict.fromkeys(chunk.artifact_id for chunk in effective_chunks)
+            )
+            prompt_artifacts = tuple(
+                available_by_id[artifact_id] for artifact_id in seen_artifact_ids
+            )
+        else:
+            prompt_artifacts = tuple(retrieval.artifacts)
         log_event(
             logger,
             logging.INFO,
             "stage_generating_rca_prompt_ready",
             run_id=run.id,
-            artifact_count=len(retrieval.artifacts),
+            artifact_count=len(prompt_artifacts),
             timeline_event_count=len(timeline),
             retrieval_strategy=self._retrieval.version,
         )
         # A single ledger accounts for every role in this causal stage.
         ledger = BudgetLedger(self._budget)
-        system, user = build_rca_prompt(retrieval.artifacts, timeline)
+        system, user = build_rca_prompt(
+            prompt_artifacts, timeline, chunks=effective_chunks
+        )
         ledger.observe_retrieval(
             ROLE_BUILDER,
-            len(retrieval.chunks),
+            len(effective_chunks),
             "builder:generate",
             artifact_summary=_format_chunk_contributors(
-                retrieval.chunks, retrieval.artifacts or artifacts
+                effective_chunks, prompt_artifacts or artifacts
             ),
         )
 
         # Feed validation errors to the builder on its one permitted repair attempt.
-        last_response: dict = {}
+        builder_usages: list[dict | None] = []
 
         def build_builder(feedback: tuple[str, ...]) -> RcaGenerationOutput:
             response = self._llm.complete(
@@ -393,7 +422,7 @@ class PipelineStageRunner:
                 user=append_repair_feedback(user, feedback),
                 max_output_tokens=output_token_cap_for(ROLE_BUILDER),
             )
-            last_response["usage"] = response.usage
+            builder_usages.append(response.usage)
             try:
                 return RcaGenerationOutput.model_validate_json(response.text)
             except ValidationError as exc:
@@ -421,14 +450,24 @@ class PipelineStageRunner:
                     [f"builder generated duplicate hypotheses: {duplicates}"],
                 )
 
-        output = targeted_repair(
-            role=ROLE_BUILDER,
-            substep="builder:generate",
-            ledger=ledger,
-            produce=build_builder,
-            validate=validate_builder,
-        )
-        response_usage = last_response.get("usage")
+        try:
+            output = targeted_repair(
+                role=ROLE_BUILDER,
+                substep="builder:generate",
+                ledger=ledger,
+                produce=build_builder,
+                validate=validate_builder,
+            )
+        except Exception:
+            self._record_failed_captures(
+                run,
+                role=ROLE_BUILDER,
+                substep="generate",
+                prompt_version=PROMPT_VERSION,
+                schema_version=RCA_SCHEMA_VERSION,
+            )
+            raise
+        response_usage = _aggregate_usage(builder_usages)
 
         # Record both retrieved and cited chunks so a missing source can be distinguished
         # from an ignored one.
@@ -436,7 +475,7 @@ class PipelineStageRunner:
             run,
             role=ROLE_BUILDER,
             substep="generate",
-            chunks=retrieval.chunks,
+            chunks=effective_chunks,
             query=retrieval.query or "RCA candidate retrieval",
             strategy_version=self._retrieval.version,
             cited_ranges=self._builder_cited_ranges(output),
@@ -453,7 +492,7 @@ class PipelineStageRunner:
             ledger=ledger,
         )
 
-        by_id = {artifact.id: artifact for artifact in retrieval.artifacts}
+        by_id = {artifact.id: artifact for artifact in prompt_artifacts}
         warning_codes: list[str] = []
         hypotheses: list[Hypothesis] = []
         # Allocate the run's remediation slots in hypothesis order.
@@ -661,13 +700,23 @@ class PipelineStageRunner:
             substep,
             artifact_summary=_format_chunk_contributors(run_chunks, all_artifacts),
         )
-        result = targeted_repair(
-            role=ROLE_FALSIFIER,
-            substep=substep,
-            ledger=ledger,
-            produce=produce_challenge,
-            validate=validate_challenge,
-        )
+        try:
+            result = targeted_repair(
+                role=ROLE_FALSIFIER,
+                substep=substep,
+                ledger=ledger,
+                produce=produce_challenge,
+                validate=validate_challenge,
+            )
+        except Exception:
+            self._record_failed_captures(
+                run,
+                role=ROLE_FALSIFIER,
+                substep=substep,
+                prompt_version=FALSIFICATION_PROMPT_VERSION,
+                schema_version=FALSIFICATION_SCHEMA_VERSION,
+            )
+            raise
         # Record which of the available chunks the falsifier cited.
         falsifier_trace = self._record_retrieval(
             run,
@@ -779,11 +828,25 @@ class PipelineStageRunner:
         # The final audit emits warnings from these same judgments.
         provisional_warnings: list[str] = []
         for hypothesis in hypotheses:
-            consulted = self._classify_claim(
-                hypothesis, f"{hypothesis.title}: {hypothesis.summary}", provisional_warnings
-            )
+            try:
+                consulted = self._classify_claim(
+                    hypothesis,
+                    f"{hypothesis.title}: {hypothesis.summary}",
+                    provisional_warnings,
+                    before_verify=lambda hid=hypothesis.id: ledger.charge_call(
+                        ROLE_SUPPORT_VERIFIER, f"support:{hid}"
+                    ),
+                )
+            except Exception:
+                self._record_failed_captures(
+                    run,
+                    role=ROLE_SUPPORT_VERIFIER,
+                    substep=f"support:{hypothesis.id}",
+                    prompt_version=CLAIM_SUPPORT_PROMPT_VERSION,
+                    schema_version=CLAIM_SUPPORT_SCHEMA_VERSION,
+                )
+                raise
             if consulted:
-                ledger.charge_call(ROLE_SUPPORT_VERIFIER, f"support:{hypothesis.id}")
                 # Keep verified citation references in diagnostics. The support rationale
                 # may quote evidence and belongs on the claim.
                 support_trace = self._record_support_trace(run, hypothesis)
@@ -834,13 +897,23 @@ class PipelineStageRunner:
                     ],
                 )
 
-        output = targeted_repair(
-            role=ROLE_RANKER,
-            substep="ranker:rank",
-            ledger=ledger,
-            produce=produce_ranking,
-            validate=validate_ranking,
-        )
+        try:
+            output = targeted_repair(
+                role=ROLE_RANKER,
+                substep="ranker:rank",
+                ledger=ledger,
+                produce=produce_ranking,
+                validate=validate_ranking,
+            )
+        except Exception:
+            self._record_failed_captures(
+                run,
+                role=ROLE_RANKER,
+                substep="rank",
+                prompt_version=self._ranker.version,
+                schema_version=ADVISORY_RANKING_SCHEMA_VERSION,
+            )
+            raise
 
         by_id = {hypothesis.id: hypothesis for hypothesis in hypotheses}
         for position, entry in enumerate(output.rankings, start=1):
@@ -1181,7 +1254,14 @@ class PipelineStageRunner:
         elif support_status == ClaimSupportStatus.PARTIAL.value:
             warning_codes.append("partial_claim_support")
 
-    def _classify_claim(self, claim, claim_text: str, warning_codes: list[str]) -> bool:
+    def _classify_claim(
+        self,
+        claim,
+        claim_text: str,
+        warning_codes: list[str],
+        *,
+        before_verify: Callable[[], None] | None = None,
+    ) -> bool:
         """Classify support using verified supporting snippets. Return True only when
         the semantic verifier was consulted.
         """
@@ -1207,6 +1287,8 @@ class PipelineStageRunner:
             )
             warning_codes.append("unsupported_claim")
             return False
+        if before_verify is not None:
+            before_verify()
         judgment = self._claim_support.verify(
             ClaimToVerify(
                 claim_text=claim_text,
@@ -1356,6 +1438,71 @@ class PipelineStageRunner:
             cited_ranges=ranges,
         )
 
+    def _build_model_call_record(
+        self,
+        run: AnalysisRun,
+        *,
+        role: str,
+        substep: str,
+        prompt_version: str,
+        schema_version: str,
+        model_identity: str,
+        input_hash: str | None,
+        output_hash: str | None,
+        usage: dict | None,
+        outcome: str,
+        structured_output: dict | None,
+        retrieval_trace: RetrievalTrace | None,
+    ) -> ModelCallRecord:
+        return ModelCallRecord(
+            run_id=run.id,
+            sequence=self._next_provenance_sequence(run),
+            role=role,
+            substep=substep,
+            prompt_version=prompt_version,
+            schema_version=schema_version,
+            model_identity=model_identity,
+            input_hash=input_hash,
+            output_hash=output_hash,
+            usage=usage,
+            outcome=outcome,
+            structured_output=structured_output,
+            retrieval_trace_id=retrieval_trace.id if retrieval_trace is not None else None,
+        )
+
+    def _record_failed_captures(
+        self,
+        run: AnalysisRun,
+        *,
+        role: str,
+        substep: str,
+        prompt_version: str,
+        schema_version: str,
+        retrieval_trace: RetrievalTrace | None = None,
+    ) -> None:
+        """Persist any buffered provider completions when a role fails before normal recording."""
+        captures = self._llm_recorder.drain()
+        if not captures or not self._session.is_active:
+            return
+        for cap in captures:
+            self._session.add(
+                self._build_model_call_record(
+                    run,
+                    role=role,
+                    substep=substep,
+                    prompt_version=prompt_version,
+                    schema_version=schema_version,
+                    model_identity=cap.model_identity,
+                    input_hash=cap.input_hash,
+                    output_hash=cap.output_hash,
+                    usage=cap.usage,
+                    outcome="failed",
+                    structured_output=None,
+                    retrieval_trace=retrieval_trace,
+                )
+            )
+        self._session.flush()
+
     def _record_model_call(
         self,
         run: AnalysisRun,
@@ -1369,32 +1516,56 @@ class PipelineStageRunner:
         retrieval_trace: RetrievalTrace | None = None,
         ledger: BudgetLedger | None = None,
     ) -> ModelCallRecord:
-        """Record the role's last completion and its retrieval trace. Charge all
-        buffered completions, including repairs, to the budget. Deterministic roles
-        use their version as identity and have no provider usage.
+        """Record every captured provider completion for the role and charge all usage
+        to the budget. Deterministic roles use their version as identity and have no
+        provider usage.
         """
         captures = self._llm_recorder.drain()
-        capture = captures[-1] if captures else None
+        if not captures:
+            record = self._build_model_call_record(
+                run,
+                role=role,
+                substep=substep,
+                prompt_version=prompt_version,
+                schema_version=schema_version,
+                model_identity=fallback_identity,
+                input_hash=None,
+                output_hash=None,
+                usage=None,
+                outcome="succeeded",
+                structured_output=structured_output,
+                retrieval_trace=retrieval_trace,
+            )
+            self._session.add(record)
+            self._session.flush()
+            return record
+
+        last_record: ModelCallRecord | None = None
+        last_index = len(captures) - 1
+        for index, cap in enumerate(captures):
+            is_final = index == last_index
+            record = self._build_model_call_record(
+                run,
+                role=role,
+                substep=substep,
+                prompt_version=prompt_version,
+                schema_version=schema_version,
+                model_identity=cap.model_identity,
+                input_hash=cap.input_hash,
+                output_hash=cap.output_hash,
+                usage=cap.usage,
+                outcome="succeeded" if is_final else "failed",
+                structured_output=structured_output if is_final else None,
+                retrieval_trace=retrieval_trace,
+            )
+            self._session.add(record)
+            last_record = record
+        self._session.flush()
         if ledger is not None:
             for cap in captures:
                 ledger.observe_usage(role, cap.usage, substep)
-        record = ModelCallRecord(
-            run_id=run.id,
-            sequence=self._next_provenance_sequence(run),
-            role=role,
-            substep=substep,
-            prompt_version=prompt_version,
-            schema_version=schema_version,
-            model_identity=capture.model_identity if capture else fallback_identity,
-            input_hash=capture.input_hash if capture else None,
-            output_hash=capture.output_hash if capture else None,
-            usage=capture.usage if capture else None,
-            structured_output=structured_output,
-            retrieval_trace_id=retrieval_trace.id if retrieval_trace is not None else None,
-        )
-        self._session.add(record)
-        self._session.flush()
-        return record
+        assert last_record is not None
+        return last_record
 
     def _clear_provenance(self, run: AnalysisRun, roles: frozenset[str]) -> None:
         """Clear previous records for the roles this stage will rerun."""
@@ -1595,6 +1766,36 @@ def _format_chunk_contributors(
     if len(ranked) > max_items:
         parts.append(f"+{len(ranked) - max_items} more")
     return f"contributing artifacts: {', '.join(parts)}"
+
+
+def _merge_usage_dicts(target: dict, source: dict) -> None:
+    """Accumulate numeric token counters and nested usage breakdowns in place."""
+    for key, value in source.items():
+        if isinstance(value, dict):
+            existing = target.get(key)
+            if isinstance(existing, dict):
+                _merge_usage_dicts(existing, value)
+            else:
+                nested: dict = {}
+                _merge_usage_dicts(nested, value)
+                target[key] = nested
+        elif not isinstance(value, bool) and isinstance(value, (int, float)):
+            prev = target.get(key)
+            if not isinstance(prev, bool) and isinstance(prev, (int, float)):
+                target[key] = prev + value
+            else:
+                target[key] = value
+        else:
+            target[key] = value
+
+
+def _aggregate_usage(usages: list[dict | None]) -> dict | None:
+    """Combine provider usage dicts across multiple attempts of one role."""
+    merged: dict = {}
+    for usage in usages:
+        if usage:
+            _merge_usage_dicts(merged, usage)
+    return merged or None
 
 
 def _dedupe(values: list[str]) -> list[str]:

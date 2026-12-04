@@ -109,6 +109,10 @@ class AnalysisRun(Base):
     # evidence.
     failure_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
     failed_substep: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Instance ownership and lease expiry guard restart reconciliation when multiple
+    # backend processes share a database.
+    owner_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     pipeline_version: Mapped[str] = mapped_column(String(64), nullable=False)
     prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -260,6 +264,7 @@ class ModelCallRecord(Base):
     input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     output_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False, default="succeeded")
     # The validated structured output the role returned (a Role Handoff): the
     # model's own assertions and line-range citations, never Artifact text.
     structured_output: Mapped[dict | None] = mapped_column(JSON, nullable=True)
