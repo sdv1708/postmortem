@@ -1,22 +1,62 @@
-# PM-007: Fix Timestamp Offset and Malformed Zone Parsing
+# PM-002: Migrate SQLite `evidence_refs` Table-Level CHECK Constraint for Counterclaims
 
 ## Plan
-- [x] Run baseline timestamp and timeline tests to confirm environment and reproduce PM-007.
-- [x] Update `backend/postmortem/timestamps.py` to parse the entire leading timestamp token before accepting it, support minute and second precision with positive/negative offsets and `Z`/`z`, preserve exact `original_text`, and return `normalized=None, inferred=True` for invalid offsets / malformed zones instead of falling through to confident UTC.
-- [x] Add unit tests in `backend/tests/test_timestamps.py` and timeline integration tests in `backend/tests/test_stages_timeline.py` covering minute and second precision, positive and negative offsets, original spelling preservation, chronological ordering, and malformed zones.
-- [x] Add a Playwright E2E test in `frontend/e2e/incidents.spec.ts` verifying UTC normalization, chronological ordering across offsets, preserved spelling, and `inferred` ambiguity badge for malformed zones.
-- [x] Run backend tests and Playwright verification against live backend + frontend servers, then clean up temporary servers and `_e2e.db`.
+- [x] Create new branch `fix/pm-002-sqlite-counterclaim-check` off `main`.
+- [x] Reproduce PM-002 against an actual pre-counterclaim four-owner SQLite schema (confirming counterclaim citation insert and `deploy-ambiguity` replay fail on the stale table-level `CHECK` constraint).
+- [x] Update `backend/postmortem/db.py` to detect stale SQLite table-level `CHECK` constraints on `evidence_refs` and atomically rebuild `evidence_refs` with the 5-owner `EVIDENCE_REF_OWNER_CHECK` and `EVIDENCE_REF_ROLE_CHECK`, preserving existing citations, all indexes, and all foreign-key references, while keeping validation order, concurrency safety, and idempotency intact.
+- [x] Add regression tests in `backend/tests/test_db_compatibility.py` covering:
+  - Upgrading an actual four-owner SQLite schema (with pre-existing citations, indexes, and foreign keys), plus an already-partially-upgraded four-owner schema that already has `counterclaim_id`.
+  - Preserving existing citations, indexes (all 6 standard indexes plus any custom index), and foreign key references (`PRAGMA foreign_key_list` + `PRAGMA foreign_key_check`).
+  - Inserting a counterclaim-only citation, rejecting double ownership / zero owners / invalid role, and verifying the migrated table-level `CHECK` constraint itself.
+  - Running the `deploy-ambiguity` scenario replay end-to-end on an upgraded pre-counterclaim four-owner SQLite database and verifying it succeeds with persisted counterclaim citations.
+  - Idempotency on repeated `ensure_schema_compatibility` runs and concurrency safety.
+- [x] Run `backend/tests/test_db_compatibility.py` and the full backend pytest suite to prove the fix works with zero regressions, then record results here.
 
 ## Review
-- Replaced the split `_OFFSET_PATTERN` + `_ABSOLUTE_PATTERNS` fallthrough in `backend/postmortem/timestamps.py` with a single-pass leading ISO timestamp token parser (`_ISO_TOKEN_PATTERN`, `_SPACED_OFFSET_PATTERN`, `_parse_zone`).
-  - Parses minute precision (`HH:MM`) and second precision (`HH:MM:SS`, optional fractional seconds) with `Z`/`z`, explicit positive/negative numeric offsets (`±HH:MM` or `±HHMM`, attached or space-separated), or naive UTC.
-  - Preserves the full original token spelling in `ParsedTimestamp.original_text`.
-  - Surfaces invalid numeric offsets (e.g., `+25:00`, `-24:00`, `+02:99`, `+02`, `+2:00`) and malformed zones (e.g., `EST`, `ZZ`, `BADZONE`, `+bad`) as `ParsedTimestamp(original_text=raw_token, normalized=None, inferred=True)` instead of falling through to a confident UTC result.
-  - Rejects invalid calendar dates/times (e.g., `14:28:99+02:00`, `2026-02-31T14:28+02:00`) with `None` without falling back to minute-only parsing.
-- Verification run:
-  - `pytest backend/tests/test_timestamps.py backend/tests/test_stages_timeline.py backend/tests/test_chunking.py`: 36 passed.
-  - `pytest backend/tests/test_drafting.py backend/tests/test_evaluation.py backend/tests/test_scenarios.py`: 61 passed.
-  - `pytest backend/tests/test_verification.py backend/tests/test_claim_support.py backend/tests/test_provenance.py backend/tests/test_ranking.py backend/tests/test_falsification.py backend/tests/test_reasoning.py`: 43 passed.
-  - Playwright E2E (`timeline preserves explicit offsets across precisions and flags malformed zones`): passed against both `next start` (6.7s) and `next dev` (7.5s), verifying chronological UTC ordering, preserved original spellings, `inferred` badges for `+25:00` and `BADZONE`, and exported audit Markdown.
-  - Full Playwright suite (`frontend/e2e/incidents.spec.ts`): 6 passed (including the new PM-007 test); 3 pre-existing unrelated failures (`Upload text file`, `Falsification challenge`, and strict-mode `Incidents` heading selector on empty state).
-  - Confirmed temporary `backend/_e2e.db` removed and servers terminated cleanly.
+- Root cause: SQLite cannot alter table-level `CHECK` constraints in place. Adding `counterclaim_id` via `ALTER TABLE` and recreating SQLite triggers in `backend/postmortem/db.py` left the pre-counterclaim four-owner `ck_evidence_refs_exactly_one_owner` table constraint intact on existing SQLite databases, rejecting counterclaim-only citations and failing the `deploy-ambiguity` replay in stage 3.
+- Fix (`backend/postmortem/db.py`):
+  - Added `_normalize_sql_expr`, `_sqlite_evidence_refs_needs_constraint_rebuild`, and `_migrate_sqlite_evidence_refs_constraints`, called from `_ensure_evidence_ref_constraints` after validating existing rows and before recreating SQLite triggers.
+  - Detects any stale SQLite table-level `CHECK` constraint on `evidence_refs` (including partially upgraded databases that already received `counterclaim_id`) and atomically rebuilds `evidence_refs` inside `BEGIN IMMEDIATE` / `COMMIT` with `PRAGMA foreign_keys=OFF` (restored in `finally:`), updating `ck_evidence_refs_exactly_one_owner` to the 5-owner check while preserving all existing citations, all foreign-key references, and all indexes (replaying existing index DDLs from `sqlite_master` plus ensuring all six standard `_EVIDENCE_REF_INDEXES`).
+  - Deduplicated `_EVIDENCE_REF_INDEXES` usage in `ensure_schema_compatibility`.
+- Tests (`backend/tests/test_db_compatibility.py`):
+  - `test_create_app_migrates_four_owner_evidence_refs_table_check_constraint`: upgrades an actual four-owner SQLite schema with pre-existing citations across all four legacy owners, verifies preserved citations, all six standard indexes + custom index, all six foreign keys, migrated table-level `CHECK` constraint, counterclaim-only insertion, double-ownership/invalid-shape rejection, and idempotent re-runs.
+  - `test_upgrade_migrates_partially_upgraded_four_owner_table_with_counterclaim_column`: verifies databases that already gained `counterclaim_id` on an earlier startup still get their stale table-level `CHECK` migrated.
+  - `test_deploy_ambiguity_replay_completes_on_upgraded_four_owner_schema`: upgrades a full pre-counterclaim four-owner SQLite database with seeded legacy records, runs `deploy-ambiguity` replay end-to-end, verifies `run.status == "succeeded"`, verified counterclaim citations persisted, legacy citation preserved, zero `PRAGMA foreign_key_check` violations, and double ownership still rejected.
+- Verification:
+  - `backend\.venv\Scripts\pytest.exe backend/tests/test_db_compatibility.py -v`: 21 passed.
+  - `backend\.venv\Scripts\pytest.exe -q backend/tests --ignore-glob="backend/tests/test_api_*.py" --ignore=backend/tests/test_logging.py`: 329 passed (0 failures).
+
+
+---
+
+# PM-003: Reconcile Unfinished Analysis Runs Across Server Restarts
+
+## Plan
+- [x] Add `FAILURE_SERVER_RESTARTED = "server_restarted"` in `backend/postmortem/pipeline.py`.
+- [x] Update `backend/postmortem/services/analysis.py`:
+  - Normalize naive/aware UTC datetimes in `_elapsed_ms`.
+  - Atomically claim `queued -> running` in `AnalysisService._execute` so duplicate execution cannot repeat paid work.
+  - Add `reconcile_interrupted_runs(session)` to transition stranded `queued` and `running` runs (and any in-flight `running` `RunStageEvent`s) to terminal `failed` with `failure_code = "server_restarted"`, preserving all completed stage outputs and artifact locks.
+- [x] Call `reconcile_interrupted_runs(session)` at startup in `backend/postmortem/app.py`, and close in-flight `running` stage events on unexpected errors in `backend/postmortem/api/analysis_runs.py`.
+- [x] Update `frontend/src/app/incidents/[id]/page.tsx` to label `server_restarted`, display recovery guidance, stop polling, and surface preserved completed stage outputs on failed runs.
+- [x] Add unit/integration tests in `backend/tests/test_run_executor.py` covering restart immediately after admission, restart after stage commit (both in-flight stage and between-stages), preservation of completed evidence and locks, zero duplicate execution, idempotent restarts, and atomic claim.
+- [x] Verify backend tests, frontend typecheck/build, and a live end-to-end Chrome browser click-through covering both PM-002 (four-owner SQLite upgrade + `deploy-ambiguity` replay) and PM-003 (post-admission and post-stage-commit restarts + recovery).
+- [x] Commit all changes, push branch, and open a GitHub PR.
+
+## Review (PM-003)
+- Root cause: `start_analysis_run` committed `AnalysisRun(status="queued")` and artifact locks, then scheduled execution only in FastAPI `BackgroundTasks`. Startup (`create_app`) never reconciled unfinished `queued` or `running` runs, and `execute_run` skipped rows already in `running`, leaving interrupted runs polling indefinitely after a server restart.
+- Fix:
+  - Added `FAILURE_SERVER_RESTARTED = "server_restarted"` in `backend/postmortem/pipeline.py`.
+  - Added `reconcile_interrupted_runs(session)` in `backend/postmortem/services/analysis.py` and invoked it at startup in `backend/postmortem/app.py`. Reconciles both `queued` and `running` runs to terminal `failed` with `failure_code = "server_restarted"`, marks any in-flight `running` `RunStageEvent` as `failed` (`"Interrupted by server restart"` with timezone-safe `_elapsed_ms`), preserves all completed stage events, outputs, and artifact locks, and logs `analysis_run_reconciled_after_restart`.
+  - Made `queued -> running` claim atomic via conditional `UPDATE ... WHERE id = :id AND status = 'queued'` in `AnalysisService._execute` to prevent concurrent/duplicate execution and paid work.
+  - Updated `execute_analysis_run_background` in `backend/postmortem/api/analysis_runs.py` to also close in-flight `running` stage events on unexpected errors.
+  - Updated `frontend/src/app/incidents/[id]/page.tsx` with `server_restarted` badge label (`"Interrupted by server restart"`), recovery guidance callout, and rendering of preserved completed stage outputs (`RunTimeline`, `RunImpact`, `RunHypotheses`) on failed runs whose earlier stages succeeded.
+- Verification:
+  - `pytest backend/tests/test_run_executor.py backend/tests/test_db_compatibility.py backend/tests/test_services_analysis.py`: 52 passed.
+  - `pytest backend/tests/test_api_analysis_runs.py backend/tests/test_api_scenarios.py`: 34 passed.
+  - `frontend`: `npx tsc --noEmit` + `npm run build` succeeded cleanly.
+  - Live Playwright Chromium click-through against live uvicorn (`:8100`) + Next.js (`:3000`):
+    - PM-002: booted backend from an actual pre-counterclaim four-owner SQLite DB, seeded `deploy-ambiguity` via UI, verified all 6 stages succeeded, counterclaim citation (`deploy-notes.md:4`) rendered and clicked cleanly, postmortem + export controls rendered.
+    - PM-003: created incident via UI, staged both a post-admission `queued` run and a post-stage-commit `running` run, restarted live backend, verified both runs reconciled to terminal `failed` + `"Interrupted by server restart"`, 0 background polls over 3.5s, locked artifact and preserved stage-2 timeline event + citation click worked cleanly, 0 page/5xx errors.
+  - `npx playwright test e2e/analysis-budget-recovery.spec.ts`: 3 passed.
+

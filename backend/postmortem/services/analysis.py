@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..chunking import ChunkingStrategy, SourceAwareLineWindowChunker
@@ -25,8 +25,10 @@ from ..models import (
     ReviewerNote,
     RootCauseConclusion,
     RunArtifact,
+    RunStageEvent,
     TimelineEvent,
 )
+from ..pipeline import FAILURE_SERVER_RESTARTED, RUN_STAGES
 from ..rca import PROMPT_VERSION
 from ..reasoning import DEFAULT_REASONING_BUDGET, ReasoningBudget
 from ..retrieval import (
@@ -486,8 +488,23 @@ class AnalysisService:
 
     def _execute(self, run: AnalysisRun, *, commit_progress: bool = False) -> None:
         started = _utcnow()
-        run.status = "running"
-        run.started_at = started
+        # Atomically claim queued -> running so concurrent callers cannot duplicate paid work.
+        claimed = self._session.execute(
+            update(AnalysisRun)
+            .where(AnalysisRun.id == run.id, AnalysisRun.status == "queued")
+            .values(status="running", started_at=started, updated_at=started)
+            .execution_options(synchronize_session="fetch")
+        )
+        if claimed.rowcount != 1:
+            self._session.refresh(run)
+            log_event(
+                logger,
+                logging.INFO,
+                "analysis_run_execute_skipped",
+                run_id=run.id,
+                status=run.status,
+            )
+            return
         self._session.flush()
         if commit_progress:
             self._session.commit()
@@ -563,7 +580,100 @@ class AnalysisService:
 def _elapsed_ms(start: datetime | None, end: datetime | None) -> int | None:
     if start is None or end is None:
         return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
     return max(0, int((end - start).total_seconds() * 1000))
+
+
+def _interrupted_substep(
+    previous_status: str,
+    stage_events: list[RunStageEvent],
+    interrupted_stage: str | None,
+) -> str | None:
+    if interrupted_stage is not None:
+        return interrupted_stage
+    if previous_status == "queued" and not stage_events:
+        return None
+    completed = {event.stage for event in stage_events if event.status == "succeeded"}
+    for stage in RUN_STAGES:
+        if stage not in completed:
+            return stage
+    return "finalizing_run"
+
+
+def reconcile_interrupted_runs(session: Session) -> list[AnalysisRun]:
+    """Transition runs stranded in queued/running across a server restart to a
+    terminal failed state. Preserves completed stage outputs and artifact locks,
+    stops client polling, and avoids duplicating paid model calls.
+    """
+    stmt = (
+        select(AnalysisRun)
+        .where(AnalysisRun.status.in_(("queued", "running")))
+        .order_by(AnalysisRun.created_at.asc())
+    )
+    unfinished = list(session.scalars(stmt))
+    if not unfinished:
+        return []
+
+    now = _utcnow()
+    for run in unfinished:
+        previous_status = run.status
+        events = list(run.stage_events)
+        interrupted_stage: str | None = None
+        for event in events:
+            if event.status == "running":
+                event.status = "failed"
+                event.completed_at = now
+                event.duration_ms = _elapsed_ms(event.started_at, now)
+                event.error = "Interrupted by server restart"
+                interrupted_stage = event.stage
+
+        completed_stages = [
+            stage
+            for stage in RUN_STAGES
+            if any(event.stage == stage and event.status == "succeeded" for event in events)
+        ]
+        failed_substep = _interrupted_substep(previous_status, events, interrupted_stage)
+
+        if previous_status == "queued" and not events:
+            message = (
+                "Analysis run was interrupted by a server restart before execution started. "
+                "Locked evidence is preserved; start a new run to retry."
+            )
+        elif completed_stages:
+            completed_list = ", ".join(completed_stages)
+            message = (
+                f"Analysis run was interrupted by a server restart after completing "
+                f"{len(completed_stages)} stage(s) ({completed_list}). "
+                "Completed stage outputs and locked evidence are preserved; "
+                "start a new run to complete analysis without duplicating prior work."
+            )
+        else:
+            message = (
+                "Analysis run was interrupted by a server restart before any stage completed. "
+                "Locked evidence is preserved; start a new run to retry."
+            )
+
+        run.status = "failed"
+        run.failure_code = FAILURE_SERVER_RESTARTED
+        run.failed_substep = failed_substep
+        run.error = message
+        run.completed_at = now
+        log_event(
+            logger,
+            logging.WARNING,
+            "analysis_run_reconciled_after_restart",
+            run_id=run.id,
+            incident_id=run.incident_id,
+            previous_status=previous_status,
+            completed_stage_count=len(completed_stages),
+            failed_substep=failed_substep,
+        )
+
+    session.flush()
+    return unfinished
 
 
 def _hypotheses_in_advisory_order(run_id: str):

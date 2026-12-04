@@ -1307,6 +1307,24 @@ function RunStatusCard({
               )}
             </div>
           )}
+          {run.failure_code === "server_restarted" && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-white/80 px-3 py-2 text-rose-900">
+              <p className="text-xs leading-relaxed">
+                This run stopped because the server restarted before it finished. Completed stage
+                outputs and locked evidence are preserved below. Polling has stopped so you can
+                review any completed evidence and start a fresh run when ready.
+              </p>
+              {onAdjustSelection && (
+                <button
+                  type="button"
+                  onClick={onAdjustSelection}
+                  className="button-secondary h-7 shrink-0 px-2.5 text-xs"
+                >
+                  Review evidence selection
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1337,6 +1355,34 @@ function RunStatusCard({
           );
         })}
       </ol>
+
+      {run.status === "failed" &&
+        (eventsByStage.get("extracting_incident_facts")?.status === "succeeded" ||
+          eventsByStage.get("analyzing_causal_hypotheses")?.status === "succeeded") && (
+          <SectionToggleContext.Provider value={toggleCommand}>
+            {eventsByStage.get("extracting_incident_facts")?.status === "succeeded" && (
+              <>
+                <RunTimeline
+                  incidentId={incidentId}
+                  runId={run.id}
+                  onFocusEvidence={onFocusEvidence}
+                />
+                <RunImpact
+                  incidentId={incidentId}
+                  runId={run.id}
+                  onFocusEvidence={onFocusEvidence}
+                />
+              </>
+            )}
+            {eventsByStage.get("analyzing_causal_hypotheses")?.status === "succeeded" && (
+              <RunHypotheses
+                incidentId={incidentId}
+                runId={run.id}
+                onFocusEvidence={onFocusEvidence}
+              />
+            )}
+          </SectionToggleContext.Provider>
+        )}
 
       {run.status === "succeeded" && (
         <SectionToggleContext.Provider value={toggleCommand}>
@@ -3989,6 +4035,7 @@ function failureCodeLabel(code: string): string {
     repair_exhausted: "Repair exhausted",
     budget_exhausted: "Reasoning budget exhausted",
     limit_exceeded: "Limit exceeded",
+    server_restarted: "Interrupted by server restart",
   };
   return map[code] ?? code;
 }

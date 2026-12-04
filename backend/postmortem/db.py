@@ -41,6 +41,15 @@ _IMMUTABLE_APPEND_ONLY_TABLES = (
     "human_assumptions",
 )
 
+_EVIDENCE_REF_INDEXES = {
+    "timeline_event_id": "ix_evidence_refs_timeline_event_id",
+    "hypothesis_id": "ix_evidence_refs_hypothesis_id",
+    "impact_claim_id": "ix_evidence_refs_impact_claim_id",
+    "action_item_id": "ix_evidence_refs_action_item_id",
+    "counterclaim_id": "ix_evidence_refs_counterclaim_id",
+    "artifact_id": "ix_evidence_refs_artifact_id",
+}
+
 
 class Base(DeclarativeBase):
     pass
@@ -92,6 +101,127 @@ def _is_duplicate_object_error(exc: DBAPIError) -> bool:
     ) == "42710"
 
 
+def _normalize_sql_expr(expr: str) -> str:
+    return " ".join(expr.split()).lower()
+
+
+def _sqlite_evidence_refs_needs_constraint_rebuild(connection) -> bool:
+    checks = inspect(connection).get_check_constraints("evidence_refs")
+    if not checks:
+        return False
+    expected = {
+        _normalize_sql_expr(EVIDENCE_REF_OWNER_CHECK),
+        _normalize_sql_expr(EVIDENCE_REF_ROLE_CHECK),
+    }
+    actual = {
+        _normalize_sql_expr(check["sqltext"])
+        for check in checks
+        if check.get("sqltext")
+    }
+    return not actual.issubset(expected)
+
+
+def _migrate_sqlite_evidence_refs_constraints(engine: Engine) -> None:
+    """Rebuild SQLite evidence_refs when an older table-level CHECK constraint
+    remains (such as the pre-counterclaim four-owner check). Preserves existing
+    citations, indexes, and foreign-key references.
+    """
+    with engine.connect() as connection:
+        if not _sqlite_evidence_refs_needs_constraint_rebuild(connection):
+            return
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        prev_foreign_keys = connection.exec_driver_sql("PRAGMA foreign_keys").scalar()
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        in_tx = False
+        try:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            in_tx = True
+            # Re-check after acquiring the write lock in case a concurrent startup
+            # already rebuilt the table.
+            if not _sqlite_evidence_refs_needs_constraint_rebuild(connection):
+                connection.exec_driver_sql("ROLLBACK")
+                in_tx = False
+                return
+
+            existing_index_sql = [
+                row[0]
+                for row in connection.exec_driver_sql(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'index' AND tbl_name = 'evidence_refs' AND sql IS NOT NULL"
+                ).fetchall()
+            ]
+            connection.exec_driver_sql("DROP TABLE IF EXISTS evidence_refs_new")
+            connection.exec_driver_sql(
+                f"""
+                CREATE TABLE evidence_refs_new (
+                    id VARCHAR(36) NOT NULL,
+                    timeline_event_id VARCHAR(36),
+                    hypothesis_id VARCHAR(36),
+                    impact_claim_id VARCHAR(36),
+                    action_item_id VARCHAR(36),
+                    counterclaim_id VARCHAR(36),
+                    role VARCHAR(16) NOT NULL DEFAULT 'supporting',
+                    artifact_id VARCHAR(36) NOT NULL,
+                    source_name VARCHAR(255) NOT NULL,
+                    line_start INTEGER NOT NULL,
+                    line_end INTEGER NOT NULL,
+                    snippet TEXT NOT NULL,
+                    confidence_score FLOAT NOT NULL,
+                    verifier_status VARCHAR(24) NOT NULL DEFAULT 'unverified',
+                    created_at DATETIME NOT NULL,
+                    PRIMARY KEY (id),
+                    CONSTRAINT ck_evidence_refs_exactly_one_owner CHECK ({EVIDENCE_REF_OWNER_CHECK}),
+                    CONSTRAINT ck_evidence_refs_allowed_role CHECK ({EVIDENCE_REF_ROLE_CHECK}),
+                    FOREIGN KEY(timeline_event_id) REFERENCES timeline_events (id) ON DELETE CASCADE,
+                    FOREIGN KEY(hypothesis_id) REFERENCES hypotheses (id) ON DELETE CASCADE,
+                    FOREIGN KEY(impact_claim_id) REFERENCES impact_claims (id) ON DELETE CASCADE,
+                    FOREIGN KEY(action_item_id) REFERENCES action_items (id) ON DELETE CASCADE,
+                    FOREIGN KEY(counterclaim_id) REFERENCES counterclaims (id) ON DELETE CASCADE,
+                    FOREIGN KEY(artifact_id) REFERENCES artifacts (id) ON DELETE RESTRICT
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO evidence_refs_new (
+                    id, timeline_event_id, hypothesis_id, impact_claim_id,
+                    action_item_id, counterclaim_id, role, artifact_id,
+                    source_name, line_start, line_end, snippet,
+                    confidence_score, verifier_status, created_at
+                )
+                SELECT
+                    id, timeline_event_id, hypothesis_id, impact_claim_id,
+                    action_item_id, counterclaim_id,
+                    COALESCE(role, 'supporting'),
+                    artifact_id, source_name, line_start, line_end, snippet,
+                    confidence_score,
+                    COALESCE(verifier_status, 'unverified'),
+                    created_at
+                FROM evidence_refs
+                """
+            )
+            connection.exec_driver_sql("DROP TABLE evidence_refs")
+            connection.exec_driver_sql(
+                "ALTER TABLE evidence_refs_new RENAME TO evidence_refs"
+            )
+            for index_sql in existing_index_sql:
+                connection.exec_driver_sql(index_sql)
+            for column, index in _EVIDENCE_REF_INDEXES.items():
+                connection.exec_driver_sql(
+                    f"CREATE INDEX IF NOT EXISTS {index} ON evidence_refs ({column})"
+                )
+            connection.exec_driver_sql("COMMIT")
+            in_tx = False
+        except Exception:
+            if in_tx:
+                connection.exec_driver_sql("ROLLBACK")
+            raise
+        finally:
+            fk_state = "ON" if prev_foreign_keys else "OFF"
+            connection.exec_driver_sql(f"PRAGMA foreign_keys={fk_state}")
+
+
 def _ensure_evidence_ref_constraints(engine: Engine) -> None:
     if engine.dialect.name == "sqlite":
         checks = {
@@ -110,6 +240,8 @@ def _ensure_evidence_ref_constraints(engine: Engine) -> None:
             )
             if invalid_count:
                 raise RuntimeError("existing evidence_refs violate ownership or role constraints")
+        _migrate_sqlite_evidence_refs_constraints(engine)
+        with engine.begin() as connection:
             for name, condition in checks.items():
                 for column in (
                     "timeline_event_id",
@@ -495,14 +627,8 @@ def ensure_schema_compatibility(engine: Engine) -> None:
         },
     )
 
-    indexes = {
-        "hypothesis_id": "ix_evidence_refs_hypothesis_id",
-        "impact_claim_id": "ix_evidence_refs_impact_claim_id",
-        "action_item_id": "ix_evidence_refs_action_item_id",
-        "counterclaim_id": "ix_evidence_refs_counterclaim_id",
-    }
     with engine.begin() as connection:
-        for column, index in indexes.items():
+        for column, index in _EVIDENCE_REF_INDEXES.items():
             connection.execute(
                 text(f"CREATE INDEX IF NOT EXISTS {index} ON evidence_refs ({column})")
             )

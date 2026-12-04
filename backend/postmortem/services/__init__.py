@@ -1,6 +1,7 @@
 from .analysis import (
     AnalysisRunNotFoundError,
     AnalysisService,
+    FAILURE_SERVER_RESTARTED,
     HypothesisNotFoundError,
     NoArtifactsError,
     PostmortemNotFoundError,
@@ -10,6 +11,7 @@ from .analysis import (
     impact_claim_read,
     model_call_record_read,
     postmortem_read,
+    reconcile_interrupted_runs,
     retrieval_trace_read,
     reviewer_note_read,
     run_artifact_ids,
@@ -67,6 +69,7 @@ from .workspaces import ensure_default_workspace
 __all__ = [
     "AnalysisRunNotFoundError",
     "AnalysisService",
+    "FAILURE_SERVER_RESTARTED",
     "ConclusionAlreadyFinalizedError",
     "ConclusionNotFoundError",
     "ConclusionNotReadyError",
@@ -93,6 +96,7 @@ __all__ = [
     "impact_claim_read",
     "model_call_record_read",
     "postmortem_read",
+    "reconcile_interrupted_runs",
     "retrieval_trace_read",
     "reviewer_note_read",
     "run_artifact_ids",

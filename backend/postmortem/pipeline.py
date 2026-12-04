@@ -12,3 +12,6 @@ RUN_STAGES: Final[tuple[str, ...]] = (
     "drafting_postmortem",
     "flagging_unsupported_claims",
 )
+
+# Terminal failure code set when startup reconciles a run stranded by a restart.
+FAILURE_SERVER_RESTARTED: Final[str] = "server_restarted"
