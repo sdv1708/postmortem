@@ -154,7 +154,6 @@ def execute_analysis_run_background(
                 run.status = "failed"
                 run.error = error_text
                 run.completed_at = now
-                run.lease_expires_at = None
                 session.commit()
         except Exception:
             session.rollback()

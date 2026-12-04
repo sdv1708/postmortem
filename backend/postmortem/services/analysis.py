@@ -2,12 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
-import os
-import socket
-import sys
-import uuid
-from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -561,25 +556,11 @@ class AnalysisService:
 
     def _execute(self, run: AnalysisRun, *, commit_progress: bool = False) -> None:
         started = _utcnow()
-        run_id = run.id
-        incident_id = run.incident_id
-        claim_conditions = [AnalysisRun.id == run_id, AnalysisRun.status == "queued"]
-        claim_values: dict[str, object] = {
-            "status": "running",
-            "started_at": started,
-            "updated_at": started,
-        }
-        if self._owner_id is not None:
-            claim_conditions.append(
-                (AnalysisRun.owner_id.is_(None)) | (AnalysisRun.owner_id == self._owner_id)
-            )
-            claim_values["owner_id"] = self._owner_id
-            claim_values["lease_expires_at"] = started + timedelta(seconds=self._lease_ttl_seconds)
         # Atomically claim queued -> running so concurrent callers cannot duplicate paid work.
         claimed = self._session.execute(
             update(AnalysisRun)
-            .where(*claim_conditions)
-            .values(**claim_values)
+            .where(AnalysisRun.id == run.id, AnalysisRun.status == "queued")
+            .values(status="running", started_at=started, updated_at=started)
             .execution_options(synchronize_session="fetch")
         )
         if claimed.rowcount != 1:
@@ -588,7 +569,7 @@ class AnalysisService:
                 logger,
                 logging.INFO,
                 "analysis_run_execute_skipped",
-                run_id=run_id,
+                run_id=run.id,
                 status=run.status,
             )
             return
@@ -748,87 +729,30 @@ def _interrupted_substep(
     return "finalizing_run"
 
 
-def renew_run_lease(
-    session: Session,
-    run_id: str,
-    owner_id: str,
-    *,
-    ttl_seconds: int = RUN_LEASE_TTL_SECONDS,
-) -> bool:
-    """Extend the lease for an actively executing run owned by ``owner_id``."""
-    now = _utcnow()
-    new_expiry = now + timedelta(seconds=ttl_seconds)
-    updated = session.execute(
-        update(AnalysisRun)
-        .where(
-            AnalysisRun.id == run_id,
-            AnalysisRun.status == "running",
-            AnalysisRun.owner_id == owner_id,
-        )
-        .values(lease_expires_at=new_expiry, updated_at=now)
-    )
-    return updated.rowcount == 1
-
-
-def _is_run_abandoned(
-    run: AnalysisRun,
-    *,
-    now: datetime,
-    current_host: str,
-    is_pid_alive: Callable[[int], bool],
-) -> bool:
-    """Return True only when a queued/running run is unowned, expired, or from a dead local PID."""
-    if run.owner_id is None and run.lease_expires_at is None:
-        return True
-    if run.lease_expires_at is not None and _as_utc(run.lease_expires_at) <= now:
-        return True
-    parsed = _parse_owner_host_pid(run.owner_id)
-    if parsed is not None:
-        owner_host, owner_pid = parsed
-        if owner_host == current_host and not is_pid_alive(owner_pid):
-            return True
-    return False
-
-
-def reconcile_interrupted_runs(
-    session: Session,
-    *,
-    now: datetime | None = None,
-    current_host: str | None = None,
-    is_pid_alive: Callable[[int], bool] = _is_process_alive,
-) -> list[AnalysisRun]:
-    """Transition abandoned runs stranded in queued/running across a server restart
-    to a terminal failed state. Active runs owned by a live process with an
-    unexpired lease are left untouched.
+def reconcile_interrupted_runs(session: Session) -> list[AnalysisRun]:
+    """Transition runs stranded in queued/running across a server restart to a
+    terminal failed state. Preserves completed stage outputs and artifact locks,
+    stops client polling, and avoids duplicating paid model calls.
     """
     stmt = (
         select(AnalysisRun)
         .where(AnalysisRun.status.in_(("queued", "running")))
         .order_by(AnalysisRun.created_at.asc())
     )
-    candidates = list(session.scalars(stmt))
-    if not candidates:
+    unfinished = list(session.scalars(stmt))
+    if not unfinished:
         return []
 
-    check_time = _as_utc(now) if now is not None else _utcnow()
-    host = current_host if current_host is not None else socket.gethostname()
-    abandoned = [
-        run
-        for run in candidates
-        if _is_run_abandoned(run, now=check_time, current_host=host, is_pid_alive=is_pid_alive)
-    ]
-    if not abandoned:
-        return []
-
-    for run in abandoned:
+    now = _utcnow()
+    for run in unfinished:
         previous_status = run.status
         events = list(run.stage_events)
         interrupted_stage: str | None = None
         for event in events:
             if event.status == "running":
                 event.status = "failed"
-                event.completed_at = check_time
-                event.duration_ms = _elapsed_ms(event.started_at, check_time)
+                event.completed_at = now
+                event.duration_ms = _elapsed_ms(event.started_at, now)
                 event.error = "Interrupted by server restart"
                 interrupted_stage = event.stage
 
@@ -862,8 +786,7 @@ def reconcile_interrupted_runs(
         run.failure_code = FAILURE_SERVER_RESTARTED
         run.failed_substep = failed_substep
         run.error = message
-        run.completed_at = check_time
-        run.lease_expires_at = None
+        run.completed_at = now
         log_event(
             logger,
             logging.WARNING,
@@ -876,7 +799,7 @@ def reconcile_interrupted_runs(
         )
 
     session.flush()
-    return abandoned
+    return unfinished
 
 
 def _hypotheses_in_advisory_order(run_id: str):

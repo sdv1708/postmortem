@@ -16,7 +16,7 @@ from .auth import configure_auth
 from .config import Settings
 from .db import Base, ensure_schema_compatibility, make_engine, make_session_factory
 from .logging import configure_logging, log_event, request_context
-from .services import ensure_default_workspace, make_instance_id, reconcile_interrupted_runs
+from .services import ensure_default_workspace, reconcile_interrupted_runs
 
 
 logger = logging.getLogger("postmortem.app")
