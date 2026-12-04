@@ -60,3 +60,90 @@
     - PM-003: created incident via UI, staged both a post-admission `queued` run and a post-stage-commit `running` run, restarted live backend, verified both runs reconciled to terminal `failed` + `"Interrupted by server restart"`, 0 background polls over 3.5s, locked artifact and preserved stage-2 timeline event + citation click worked cleanly, 0 page/5xx errors.
   - `npx playwright test e2e/analysis-budget-recovery.spec.ts`: 3 passed.
 
+---
+
+# PM-010: Reserve Support Verifier Budget Before Dispatch
+
+## Plan
+- [x] Cherry-pick `e1dbdcfe2887df848cbe098cfbf7428645ceaa51` (`61a5b4e`) cleanly into `d:\postmortem`.
+- [x] Verify `PipelineStageRunner._classify_claim` reserves support verifier budget via `before_verify` strictly before `self._claim_support.verify(...)` while keeping deterministic `not supporting` and `not verified_supporting` early-return branches free.
+- [x] Run the full backend pytest suite (`backend/tests`).
+- [x] Run frontend typecheck (`npx tsc --noEmit`) and production build (`npm run build`).
+- [x] Run live Windows Playwright E2E suite against uvicorn (`:8000`) and `next start` (`:3000`) with clean `backend/_e2e.db`, then tear down servers and remove `backend/_e2e.db`.
+
+## Review (PM-010)
+- Integrated commit `61a5b4e` (cherry-picked from `e1dbdcfe2887df848cbe098cfbf7428645ceaa51`).
+- Verification:
+  - Backend pytest (`backend/tests`): **471 passed, 0 failed** (336 non-API tests + 135 `test_api_*.py` and `test_logging.py` tests).
+  - Frontend: `npx tsc --noEmit` + `npm run build` succeeded cleanly (exit 0).
+  - Live Windows Playwright E2E (`npx playwright test`): **20 passed, 5 failed** (0 regressions from PM-010; all 5 failures are pre-existing frontend/E2E issues on the base branch):
+    1. `e2e/bff-session-race.spec.ts:110`: strict-mode violation (`getByRole('heading', { name: 'Incidents' })` matches both `<h1>Incidents</h1>` and `<h3>No incidents yet</h3>`).
+    2. `e2e/incidents.spec.ts:89`: strict-mode violation (`getByRole('button', { name: 'Delete' })` matches both `Delete incident` and `Delete`).
+    3. `e2e/incidents.spec.ts:243`: expects `/Decided by human/`, whereas the UI renders `Decided by single-user on ...` (verified both in full run and isolated rerun).
+    4. `e2e/incidents.spec.ts:499`: hit HTTP 429 `"rate limit exceeded, retry shortly"` from `frontend/src/app/bff/[...path]/route.ts` (`RATE_LIMIT_MAX_MUTATIONS = 30` per 60s across 5 parallel Playwright workers); passes (`1 passed`) when run isolated (`task-194`).
+    5. `e2e/conclusion-draft.spec.ts:530`: timed out at 30s under 5-worker parallel run; passes (`3 passed` in 5.6s) when run isolated (`task-185`).
+
+
+---
+
+# PM-012: Align Builder Prompt Ranges with Retrieval Trace
+
+## Plan
+- [x] Verify cherry-picked commit `572861b` (`5fd4231c0ab823c4e7114fb0b973c6169b0fbdc5`) in `d:\postmortem` (`backend/postmortem/rca.py`, `backend/postmortem/services/stages.py`, `backend/tests/test_rca.py`, `backend/tests/test_stages_provenance.py`).
+- [x] Clean up any leftover `.pytest_tmp_*` directories, `backend/_e2e.db`, or stale processes.
+- [x] Run the full backend pytest suite (`backend/tests`).
+- [x] Run frontend typecheck (`npx tsc --noEmit`) and production build (`npm run build`).
+- [x] Run live Windows Playwright E2E suite (`npx playwright test --workers=1`) against uvicorn (`POSTMORTEM_DEV_BYPASS=1`, clean `backend/_e2e.db`, offline LLM mode) and `next start` (`:3000`), then tear down servers and remove `backend/_e2e.db`.
+
+## Review (PM-012)
+- Integrated commit `572861b` (cherry-picked from `5fd4231c0ab823c4e7114fb0b973c6169b0fbdc5`).
+- Verification:
+  - Backend pytest (`backend/tests`): **477 passed, 0 failed** (342 non-API tests in 191.38s + 135 `test_api_*.py` and `test_logging.py` tests in 172.18s; +6 new PM-012 tests over PM-010's 471).
+  - Frontend: `npx tsc --noEmit` + `npm run build` succeeded cleanly (exit 0).
+  - Live Windows Playwright E2E (`npx playwright test --workers=1`, uvicorn on `:8100` in offline LLM mode because `:8000` was occupied by an unrelated host service, `next start` on `:3000`, `backend/_e2e.db` cleaned up afterward): **22 passed, 3 failed** (0 regressions from PM-012; all 3 failures are pre-existing base-branch frontend/E2E issues):
+    1. `e2e/incidents.spec.ts:49`: `setInputFiles` (`deploy-notes.txt`) raced with the preceding `Add evidence` (`api-errors.log`) `onSuccess` state reset clearing `sourceName` back to `""`.
+    2. `e2e/incidents.spec.ts:243`: expects `/Decided by human/`, whereas the UI renders `Decided by single-user on ...` (pre-existing base-branch mismatch).
+    3. `e2e/incidents.spec.ts:542`: hit HTTP 429 `"rate limit exceeded, retry shortly"` in the Export audit step from `frontend/src/app/bff/[...path]/route.ts` (`RATE_LIMIT_MAX_MUTATIONS = 30` per 60s across `incidents.spec.ts` executing in 1.2m); passes (`1 passed` in 4.7s) when run isolated.
+
+
+---
+
+# PM-011: Persist All Attempted Model Calls Including Repairs
+
+## Plan
+- [x] Cherry-pick `fd0153023d7f22c76cfb386e2e00181aa8bad3b2` (`b6997dd`) into `d:\postmortem` and resolve conflicts in `backend/postmortem/services/stages.py` (preserving PM-010's `before_verify` and PM-012's `effective_chunks`/`build_rca_prompt` alignment) and `backend/tests/test_stages_provenance.py`.
+- [x] Run the full backend pytest suite (`backend/tests`).
+- [x] Run frontend typecheck (`npx tsc --noEmit`) and production build (`npm run build`).
+- [x] Run live Windows Playwright E2E suite (`npx playwright test --workers=1`) against uvicorn (`:8100`, `POSTMORTEM_DEV_BYPASS=1`, clean `backend/_e2e.db`, offline LLM mode) and `next start` (`:3000`), then tear down servers and remove `backend/_e2e.db`.
+
+## Review (PM-011)
+- Integrated commit `b6997dd` (cherry-picked from `fd0153023d7f22c76cfb386e2e00181aa8bad3b2`), resolving `stages.py` and `test_stages_provenance.py` cleanly alongside PM-010 and PM-012.
+- Verification:
+  - Backend pytest (`backend/tests`): **482 passed, 0 failed** (346 non-API tests in 178.21s + 136 `test_api_*.py` and `test_logging.py` tests in 163.57s; +5 new PM-011 tests over PM-012's 477).
+  - Frontend: `npx tsc --noEmit` + `npm run build` succeeded cleanly (exit 0).
+  - Live Windows Playwright E2E (`npx playwright test --workers=1`, uvicorn on `:8100` in offline LLM mode + `next start` on `:3000`, `backend/_e2e.db` cleaned up afterward): **21 passed, 4 failed** (0 regressions from PM-011; all 4 failures are pre-existing base-branch frontend/E2E issues):
+    1. `e2e/incidents.spec.ts:49`: `setInputFiles` (`deploy-notes.txt`) raced with the preceding `Add evidence` (`api-errors.log`) `onSuccess` state reset clearing `sourceName` back to `""`.
+    2. `e2e/incidents.spec.ts:243`: expects `/Decided by human/`, whereas the UI renders `Decided by single-user on ...`.
+    3. `e2e/incidents.spec.ts:466`: strict-mode violation (`getByRole('heading', { name: 'Incidents' })` matches both `<h1>Incidents</h1>` and `<h3>No incidents yet</h3>` in a fresh session).
+    4. `e2e/incidents.spec.ts:542`: hit HTTP 429 `"rate limit exceeded, retry shortly"` in the Export audit step from `frontend/src/app/bff/[...path]/route.ts` (`RATE_LIMIT_MAX_MUTATIONS = 30` per 60s across `incidents.spec.ts` executing in 1.2m); passes (`1 passed` in 6.2s) when run isolated.
+
+
+---
+
+# Restrict Restart Reconciliation to Abandoned Runs (PR Review P1)
+
+## Plan
+- [x] Add `owner_id` and `lease_expires_at` columns (plus `ix_analysis_runs_owner_id` index) to `AnalysisRun` in `backend/postmortem/models.py` and schema-compatibility migration in `backend/postmortem/db.py`.
+- [x] Implement process ownership (`make_instance_id`), cross-platform local PID liveness check (`_is_process_alive`), lease renewal (`renew_run_lease`), and ownership-guarded claim/failure/finalization in `backend/postmortem/services/analysis.py`.
+- [x] Filter `reconcile_interrupted_runs` to only abandoned runs (unowned, expired lease, or same-host confirmed-dead PID), leaving live-instance runs untouched.
+- [x] Wire `app.state.instance_id` in `backend/postmortem/app.py` and background lease heartbeat thread in `backend/postmortem/api/analysis_runs.py`.
+- [x] Add regression tests in `backend/tests/test_run_executor.py` and `backend/tests/test_db_compatibility.py`, verify full backend pytest suite, commit, and push.
+
+## Review
+- Root cause: `reconcile_interrupted_runs` transitioned every `queued` and `running` row at `create_app()` startup without checking process ownership, lease, or liveness, and `AnalysisService._execute` overwrote `run.status = "succeeded"` without verifying ownership.
+- Verification:
+  - Non-API backend tests: **351 passed, 0 failed**.
+  - API and logging tests (`test_api_*.py` + `test_logging.py`): **136 passed, 0 failed** (130 across 10 API suites + logging, plus 6 in `test_api_tenancy.py`).
+  - Total backend pytest suite: **487 passed, 0 failed**.
+
+

@@ -109,6 +109,10 @@ class AnalysisRun(Base):
     # evidence.
     failure_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
     failed_substep: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Instance ownership and lease expiry guard restart reconciliation when multiple
+    # backend processes share a database.
+    owner_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     pipeline_version: Mapped[str] = mapped_column(String(64), nullable=False)
     prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)

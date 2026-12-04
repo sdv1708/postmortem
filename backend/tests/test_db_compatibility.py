@@ -1267,3 +1267,50 @@ def test_create_app_migrates_legacy_model_call_records_outcome_column(tmp_path):
     finally:
         app.state.engine.dispose()
         engine.dispose()
+
+
+def test_create_app_migrates_legacy_analysis_runs_ownership_and_lease_columns(tmp_path):
+    database_url = f"sqlite:///{tmp_path}/legacy-analysis-runs-lease.db"
+    engine = make_engine(database_url)
+    _create_issue_6_evidence_refs_table(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE analysis_runs (
+                    id VARCHAR(36) NOT NULL PRIMARY KEY,
+                    incident_id VARCHAR(36) NOT NULL,
+                    status VARCHAR(16) NOT NULL,
+                    error TEXT,
+                    failure_code VARCHAR(48),
+                    failed_substep VARCHAR(128),
+                    pipeline_version VARCHAR(64) NOT NULL,
+                    prompt_version VARCHAR(64) NOT NULL,
+                    model_provider VARCHAR(64) NOT NULL,
+                    retrieval_strategy VARCHAR(64) NOT NULL,
+                    chunking_strategy VARCHAR(64) NOT NULL,
+                    verifier_version VARCHAR(64) NOT NULL,
+                    reasoning_budget JSON,
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    started_at DATETIME,
+                    completed_at DATETIME
+                )
+                """
+            )
+        )
+
+    app = create_app(
+        Settings(database_url=database_url, api_token=None, dev_bypass=True, cors_origins=())
+    )
+    try:
+        columns = {
+            column["name"] for column in inspect(engine).get_columns("analysis_runs")
+        }
+        assert {"owner_id", "lease_expires_at"} <= columns
+        indexes = {index["name"] for index in inspect(engine).get_indexes("analysis_runs")}
+        assert "ix_analysis_runs_owner_id" in indexes
+        ensure_schema_compatibility(engine)
+    finally:
+        app.state.engine.dispose()
+        engine.dispose()
