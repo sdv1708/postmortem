@@ -18,54 +18,59 @@ export function artifactSourceTypeLabel(sourceType: ArtifactSourceType | string)
   );
 }
 
+// A source type is a category, not a state. One quiet neutral tag for every type.
 export function SourceTypeBadge({
   sourceType,
 }: {
   sourceType: ArtifactSourceType | string;
 }) {
-  const map: Record<string, string> = {
-    incident_notes: "bg-slate-100 text-slate-700 ring-slate-200",
-    logs: "bg-indigo-50 text-indigo-700 ring-indigo-200",
-    stack_trace: "bg-rose-50 text-rose-700 ring-rose-200",
-    deployment_notes: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-    other: "bg-slate-100 text-slate-600 ring-slate-200",
-  };
-  const cls = map[sourceType] ?? "bg-slate-100 text-slate-600 ring-slate-200";
-  return <span className={`badge ${cls}`}>{artifactSourceTypeLabel(sourceType)}</span>;
+  return (
+    <span className="badge bg-stone-100 text-stone-700 ring-stone-200">
+      {artifactSourceTypeLabel(sourceType)}
+    </span>
+  );
 }
 
+// Severity: a dot carries the color, the raw value stays as mono text.
+const SEVERITY_DOT: Record<Severity, string> = {
+  sev0: "bg-red-600",
+  sev1: "bg-red-500",
+  sev2: "bg-amber-500",
+  sev3: "bg-stone-400",
+  sev4: "bg-stone-300",
+};
+
 export function SeverityBadge({ severity }: { severity: Severity | null }) {
-  const map: Record<Severity, { color: string; dot: string }> = {
-    sev0: { color: "bg-rose-50 text-rose-700 ring-rose-200", dot: "bg-rose-500" },
-    sev1: { color: "bg-orange-50 text-orange-700 ring-orange-200", dot: "bg-orange-500" },
-    sev2: { color: "bg-amber-50 text-amber-700 ring-amber-200", dot: "bg-amber-500" },
-    sev3: { color: "bg-sky-50 text-sky-700 ring-sky-200", dot: "bg-sky-500" },
-    sev4: { color: "bg-slate-50 text-slate-700 ring-slate-200", dot: "bg-slate-400" },
-  };
   if (!severity) {
     return (
-      <span className="badge bg-slate-50 text-slate-500 ring-slate-200">
-        <span className="badge-dot bg-slate-300" />
+      <span className="inline-flex items-center gap-2 whitespace-nowrap font-mono text-xs tabular-nums text-stone-500">
+        <span aria-hidden className="badge-dot bg-stone-300" />
         unspecified
       </span>
     );
   }
-  const cfg = map[severity];
   return (
-    <span className={`badge ${cfg.color}`}>
-      <span className={`badge-dot ${cfg.dot}`} />
+    <span className="inline-flex items-center gap-2 whitespace-nowrap font-mono text-xs tabular-nums text-stone-700">
+      <span aria-hidden className={`badge-dot ${SEVERITY_DOT[severity]}`} />
       {severity}
     </span>
   );
 }
 
+// Status: a dot plus the raw status text.
+const STATUS_DOT: Record<IncidentStatus, string> = {
+  open: "bg-red-500",
+  investigating: "bg-amber-500",
+  mitigated: "bg-ink-600",
+  resolved: "bg-emerald-500",
+  closed: "bg-stone-400",
+};
+
 export function StatusBadge({ status }: { status: IncidentStatus }) {
-  const map: Record<IncidentStatus, string> = {
-    open: "bg-rose-50 text-rose-700 ring-rose-200",
-    investigating: "bg-amber-50 text-amber-700 ring-amber-200",
-    mitigated: "bg-sky-50 text-sky-700 ring-sky-200",
-    resolved: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-    closed: "bg-slate-100 text-slate-600 ring-slate-200",
-  };
-  return <span className={`badge ${map[status]}`}>{status}</span>;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-stone-700">
+      <span aria-hidden className={`badge-dot ${STATUS_DOT[status]}`} />
+      {status}
+    </span>
+  );
 }

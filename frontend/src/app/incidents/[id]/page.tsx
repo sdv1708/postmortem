@@ -302,9 +302,12 @@ export default function IncidentOverviewPage() {
 
   if (error) {
     return (
-      <div className="card-padded border-rose-200 bg-rose-50/40">
-        <h3 className="text-sm font-semibold text-rose-700">Failed to load incident</h3>
-        <p className="mt-1 text-sm text-rose-600">{error.message}</p>
+      <div className="card-padded shadow-[inset_2px_0_0_#dc2626]">
+        <h3 className="flex items-center gap-2 text-sm font-medium text-stone-900">
+          <span className="badge-dot bg-red-500" aria-hidden="true" />
+          Failed to load incident
+        </h3>
+        <p className="mt-1 text-sm text-red-700">{error.message}</p>
         <Link href="/incidents" className="button-secondary mt-4">
           Back to all incidents
         </Link>
@@ -317,27 +320,25 @@ export default function IncidentOverviewPage() {
   }
 
   return (
-    <div className="space-y-10">
-      <header className="space-y-4">
+    <div className="space-y-12">
+      <header className="space-y-5">
         <Link
           href="/incidents"
-          className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900"
+          className="inline-flex items-center gap-2 text-sm text-stone-500 transition-colors hover:text-stone-900"
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M19 12H5" />
-            <path d="m12 19-7-7 7-7" />
-          </svg>
+          <Icon name="arrow-left" />
           Back to all incidents
         </Link>
 
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-3">
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-900">{incident.title}</h1>
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stone-200 pb-5">
+          <div className="min-w-0 space-y-3">
+            <h1 className="page-title">{incident.title}</h1>
+            <div className="flex flex-wrap items-center gap-3">
               <SeverityBadge severity={incident.severity} />
               <StatusControl incident={incident} onUpdated={setIncident} />
-              <span className="text-xs text-slate-500">
-                Created {new Date(incident.created_at).toLocaleString()}
+              <span className="meta">
+                Created{" "}
+                <time dateTime={incident.created_at}>{formatTimestamp(incident.created_at)}</time>
               </span>
             </div>
           </div>
@@ -349,27 +350,28 @@ export default function IncidentOverviewPage() {
               void deleteIncident();
             }}
           >
-            {isDeletingIncident ? "Deleting..." : "Delete incident"}
+            {isDeletingIncident ? "Deleting…" : "Delete incident"}
           </button>
         </div>
 
         {deleteIncidentError && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          <p className="flex items-center gap-2 text-sm text-red-700">
+            <Icon name="alert-circle" className="text-red-600" />
             {deleteIncidentError}
-          </div>
+          </p>
         )}
 
         {incident.summary && (
-          <div className="card-padded">
-            <p className="label mb-1.5">Summary</p>
-            <p className="text-sm leading-relaxed text-slate-700">{incident.summary}</p>
+          <div className="max-w-3xl">
+            <p className="label mb-1">Summary</p>
+            <p className="text-[15px] leading-relaxed text-stone-700">{incident.summary}</p>
           </div>
         )}
       </header>
 
       <Section
         title="Evidence"
-        description="Attach logs, notes, and traces. Each line gets a permanent address you can cite from."
+        description="Logs, notes and traces. Every line has a fixed number that claims can cite."
       >
         <EvidenceManager
           artifacts={artifacts}
@@ -392,7 +394,7 @@ export default function IncidentOverviewPage() {
 
       <Section
         title="Analysis runs"
-        description="Select which evidence artifacts to include and start an async run. Included evidence locks so citations stay anchored."
+        description="Choose the evidence for a run. Included evidence locks, so its line numbers stay fixed for citations."
       >
         <AnalysisRuns
           incidentId={id}
@@ -405,11 +407,11 @@ export default function IncidentOverviewPage() {
       </Section>
 
       <Section title="Postmortem" description="Drafted from evidence with line-level citations.">
-        <div className="card-padded text-sm text-slate-600">
-          Each succeeded analysis run above drafts a structured postmortem — summary, timeline,
-          impact, ranked hypotheses, remediation, and open questions — with clean and audit
-          Markdown exports. Open a run to review and export it.
-        </div>
+        <p className="max-w-3xl text-sm leading-relaxed text-stone-600">
+          Each succeeded analysis run above drafts a structured postmortem: summary, timeline,
+          impact, ranked hypotheses, remediation and open questions. Open a run to review it and
+          export it as clean or audit Markdown.
+        </p>
       </Section>
     </div>
   );
@@ -451,14 +453,14 @@ function StatusControl({
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex items-center gap-2">
       <StatusBadge status={incident.status} />
       <select
         aria-label="Incident status"
         value={incident.status}
         disabled={isSaving}
         onChange={(event) => void changeStatus(event.target.value as IncidentStatus)}
-        className="rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-700 disabled:opacity-60"
+        className="h-7 w-auto rounded-md border-stone-200 py-0 pl-2 pr-7 text-xs text-stone-700 disabled:opacity-60"
       >
         {INCIDENT_STATUS_OPTIONS.map((status) => (
           <option key={status} value={status}>
@@ -467,23 +469,26 @@ function StatusControl({
         ))}
       </select>
       {isSaving && <Spinner />}
-      {error && <span className="text-xs text-rose-600">{error}</span>}
+      {error && <span className="text-xs text-red-700">{error}</span>}
     </span>
   );
 }
 
 function DetailSkeleton() {
   return (
-    <div className="space-y-6">
-      <div className="h-4 w-32 animate-pulse rounded bg-slate-200" />
-      <div className="h-8 w-2/3 animate-pulse rounded bg-slate-200" />
-      <div className="flex gap-2">
-        <div className="h-5 w-20 animate-pulse rounded-full bg-slate-200" />
-        <div className="h-5 w-24 animate-pulse rounded-full bg-slate-200" />
+    <div className="space-y-5" aria-busy="true">
+      <div className="h-4 w-32 rounded bg-stone-100" />
+      <div className="space-y-3 border-b border-stone-200 pb-5">
+        <div className="h-9 w-2/3 rounded-md bg-stone-100" />
+        <div className="flex gap-2">
+          <div className="h-5 w-12 rounded-[5px] bg-stone-100" />
+          <div className="h-5 w-20 rounded-[5px] bg-stone-100" />
+          <div className="h-5 w-32 rounded-[5px] bg-stone-100" />
+        </div>
       </div>
-      <div className="card-padded">
-        <div className="h-3 w-full animate-pulse rounded bg-slate-200" />
-        <div className="mt-2 h-3 w-5/6 animate-pulse rounded bg-slate-200" />
+      <div className="max-w-3xl space-y-2">
+        <div className="h-3 w-full rounded bg-stone-100" />
+        <div className="h-3 w-5/6 rounded bg-stone-100" />
       </div>
     </div>
   );
@@ -685,14 +690,14 @@ function EvidenceManager({
           void submitArtifact();
         }}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/60 px-5 py-3">
-          <h3 className="text-sm font-semibold text-slate-900">Add evidence</h3>
-          <span className="text-xs text-slate-500">Paste text, or upload one or many files</span>
+        <div className="flex items-center justify-between gap-4 border-b border-stone-200 px-5 py-3">
+          <h3 className="text-sm font-medium text-stone-900">Add evidence</h3>
+          <span className="text-xs text-stone-500">Paste text, or upload one or more files</span>
         </div>
         <div className="grid gap-5 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <div className="space-y-4">
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Source type</span>
+            <label className="block space-y-2">
+              <span className="text-sm font-medium text-stone-700">Source type</span>
               <select
                 value={sourceType}
                 onChange={(event) => setSourceType(event.target.value as ArtifactSourceType)}
@@ -705,8 +710,8 @@ function EvidenceManager({
               </select>
             </label>
 
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Source name</span>
+            <label className="block space-y-2">
+              <span className="text-sm font-medium text-stone-700">Source name</span>
               <input
                 value={sourceName}
                 onChange={(event) => setSourceName(event.target.value)}
@@ -715,8 +720,8 @@ function EvidenceManager({
               />
             </label>
 
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Upload files</span>
+            <label className="block space-y-2">
+              <span className="text-sm font-medium text-stone-700">Upload files</span>
               <input
                 type="file"
                 multiple
@@ -726,18 +731,18 @@ function EvidenceManager({
                   void handleFiles(event);
                 }}
               />
-              <span className="block text-xs text-slate-500">
-                Pick several at once to add them all — one file drops into the box to edit first.
-                .log, .txt, .md, .json, .csv
+              <span className="block text-xs leading-5 text-stone-500">
+                One file opens in the editor first. Several files are added at once.{" "}
+                <span className="font-mono">.log .txt .md .json .csv</span>
               </span>
               {bulkStatus && (
                 <div
                   className={`space-y-1 text-xs ${
                     bulkBusy
-                      ? "text-slate-500"
+                      ? "text-stone-500"
                       : bulkStatus.failures.length
-                        ? "text-rose-600"
-                        : "text-emerald-600"
+                        ? "text-red-700"
+                        : "text-emerald-700"
                   }`}
                 >
                   <span className="flex items-center gap-2">
@@ -749,7 +754,7 @@ function EvidenceManager({
                         : `Added all ${bulkStatus.total} files.`}
                   </span>
                   {bulkStatus.failures.length > 0 && (
-                    <ul className="list-disc space-y-0.5 pl-4">
+                    <ul className="list-disc space-y-1 pl-4">
                       {bulkStatus.failures.map((failure, index) => (
                         <li key={`${failure.name}-${index}`}>
                           <span className="font-medium">{failure.name}</span>: {failure.reason}
@@ -763,14 +768,14 @@ function EvidenceManager({
           </div>
 
           <div className="flex flex-col">
-            <label className="flex flex-1 flex-col space-y-1.5">
-              <span className="text-sm font-medium text-slate-700">Artifact text</span>
+            <label className="flex flex-1 flex-col space-y-2">
+              <span className="text-sm font-medium text-stone-700">Artifact text</span>
               <textarea
                 value={body}
                 onChange={(event) => setBody(event.target.value)}
                 rows={10}
-                className="flex-1 font-mono text-sm leading-6"
-                placeholder="Paste incident notes, logs, stack traces, or deployment notes."
+                className="flex-1 font-mono text-[13px] leading-6"
+                placeholder="Paste notes, logs, a stack trace or deploy notes"
                 required
               />
             </label>
@@ -780,20 +785,16 @@ function EvidenceManager({
                 disabled={isMutating || !sourceName.trim() || !body.trim()}
                 className="button-primary"
               >
-                {isSubmitting ? "Adding..." : "Add evidence"}
+                {isSubmitting ? "Adding…" : "Add evidence"}
               </button>
               {isLoading && (
-                <span className="inline-flex items-center gap-2 text-sm text-slate-500">
-                  <Spinner /> Loading evidence...
+                <span className="inline-flex items-center gap-2 text-sm text-stone-500">
+                  <Spinner /> Loading evidence…
                 </span>
               )}
               {error && (
-                <span className="inline-flex items-center gap-1.5 text-sm text-rose-600">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <path d="M12 8v4" />
-                    <path d="M12 16h.01" />
-                  </svg>
+                <span className="inline-flex items-center gap-2 text-sm text-red-700">
+                  <Icon name="alert-circle" className="text-red-600" />
                   {error.message}
                 </span>
               )}
@@ -803,23 +804,22 @@ function EvidenceManager({
       </form>
 
       {artifacts.length === 0 && !isLoading && (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-8 text-center">
-          <h3 className="text-sm font-semibold text-slate-900">No evidence yet</h3>
-          <p className="mt-1 text-sm text-slate-600">
-            No evidence has been added to this incident yet.
+        <div className="rounded-xl border border-dashed border-stone-300 px-5 py-10 text-center">
+          <h3 className="text-sm font-medium text-stone-900">No evidence yet</h3>
+          <p className="mt-1 text-sm text-stone-600">
+            Add a log, a note or a trace above. Each line gets a number you can cite.
           </p>
         </div>
       )}
 
       {artifacts.length > 0 && (
         <div className="grid gap-4 lg:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]">
-          <aside className="card overflow-hidden">
-            <div className="border-b border-slate-200 bg-slate-50/60 px-4 py-2.5">
-              <p className="text-xs font-semibold tracking-wide text-slate-500">
-                Artifacts · {artifacts.length}
-              </p>
+          <aside className="card self-start overflow-hidden">
+            <div className="flex items-baseline justify-between gap-2 border-b border-stone-200 px-5 py-3">
+              <p className="text-sm font-medium text-stone-900">Artifacts</p>
+              <span className="meta">{artifacts.length}</span>
             </div>
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-stone-100">
               {artifacts.map((artifact) => {
                 const active = artifact.id === selectedArtifactId;
                 return (
@@ -827,22 +827,19 @@ function EvidenceManager({
                     <button
                       type="button"
                       onClick={() => onSelect(artifact.id)}
-                      className={`block w-full px-4 py-3 text-left transition focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500/30 ${
+                      aria-current={active ? "true" : undefined}
+                      className={`block w-full px-5 py-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink-500/40 ${
                         active
-                          ? "bg-indigo-50/60 ring-1 ring-inset ring-indigo-200"
-                          : "hover:bg-slate-50"
+                          ? "bg-stone-100 shadow-[inset_2px_0_0_#2f4ea3]"
+                          : "hover:bg-stone-50"
                       }`}
                     >
-                      <span
-                        className={`block truncate text-sm font-medium ${
-                          active ? "text-indigo-900" : "text-slate-900"
-                        }`}
-                      >
+                      <span className="block truncate text-sm font-medium text-stone-900">
                         {artifact.source_name}
                       </span>
-                      <span className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                      <span className="mt-1 flex items-center gap-2 text-xs text-stone-500">
                         <SourceTypeBadge sourceType={artifact.source_type} />
-                        <span>{artifact.line_count} lines</span>
+                        <span className="font-mono tabular-nums">{artifact.line_count} lines</span>
                       </span>
                     </button>
                   </li>
@@ -852,22 +849,21 @@ function EvidenceManager({
           </aside>
 
           {selectedArtifact && (
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <div className="card overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-3">
                   <div className="min-w-0">
-                    <h3 className="truncate text-sm font-semibold text-slate-900">
+                    <h3 className="truncate font-mono text-sm font-medium text-stone-900">
                       {selectedArtifact.source_name}
                     </h3>
-                    <p className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                    <p className="mt-1 flex items-center gap-3 text-xs text-stone-500">
                       <SourceTypeBadge sourceType={selectedArtifact.source_type} />
-                      <span>{selectedArtifact.line_count} lines</span>
+                      <span className="font-mono tabular-nums">
+                        {selectedArtifact.line_count} lines
+                      </span>
                       {isLocked && (
-                        <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                          </svg>
+                        <span className="inline-flex items-center gap-1 text-amber-700">
+                          <Icon name="lock" size={14} className="text-amber-600" />
                           Locked · in analysis
                         </span>
                       )}
@@ -881,7 +877,7 @@ function EvidenceManager({
                     disabled={isMutating || isLocked}
                     className="button-danger"
                   >
-                    {deletingArtifactId === selectedArtifact.id ? "Deleting..." : "Delete"}
+                    {deletingArtifactId === selectedArtifact.id ? "Deleting…" : "Delete"}
                   </button>
                 </div>
                 <LineViewer artifact={selectedArtifact} focusedEvidence={focusedEvidence} />
@@ -894,15 +890,18 @@ function EvidenceManager({
                   void submitReplacement();
                 }}
               >
-                <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/60 px-5 py-3">
-                  <h3 className="text-sm font-semibold text-slate-900">Edit evidence</h3>
+                <div className="flex items-center justify-between border-b border-stone-200 px-5 py-3">
+                  <h3 className="text-sm font-medium text-stone-900">Edit evidence</h3>
                   {replaceDirty && !isLocked && (
-                    <span className="text-xs font-medium text-amber-600">Unsaved changes</span>
+                    <span className="inline-flex items-center gap-2 text-xs text-amber-700">
+                      <span className="badge-dot bg-amber-500" aria-hidden="true" />
+                      Unsaved changes
+                    </span>
                   )}
                 </div>
                 <div className="space-y-4 p-5">
-                  <label className="block space-y-1.5">
-                    <span className="text-sm font-medium text-slate-700">Replacement text</span>
+                  <label className="block space-y-2">
+                    <span className="text-sm font-medium text-stone-700">Replacement text</span>
                     <textarea
                       value={replaceBody}
                       onChange={(event) =>
@@ -913,7 +912,7 @@ function EvidenceManager({
                       }
                       rows={6}
                       disabled={isLocked}
-                      className="font-mono text-sm leading-6 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500"
+                      className="font-mono text-[13px] leading-6 disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-500"
                     />
                   </label>
                   <div className="flex items-center gap-3">
@@ -924,11 +923,11 @@ function EvidenceManager({
                       }
                       className="button-primary"
                     >
-                      {isReplacing ? "Replacing..." : "Replace evidence"}
+                      {isReplacing ? "Replacing…" : "Replace evidence"}
                     </button>
                     {isLocked && (
-                      <span className="text-xs text-slate-500">
-                        This artifact is included in an analysis run and is locked.
+                      <span className="text-xs text-stone-500">
+                        An analysis run includes this artifact, so it is locked
                       </span>
                     )}
                   </div>
@@ -960,7 +959,7 @@ function LineViewer({
 
   return (
     <div className="scroll-area max-h-[28rem] overflow-auto">
-      <table className="w-full border-collapse font-mono text-[13px]">
+      <table className="w-full border-collapse font-mono text-[13px] tabular-nums">
         <tbody>
           {artifact.lines.map((line) => {
             const isFocused =
@@ -971,21 +970,23 @@ function LineViewer({
               <tr
                 id={`artifact-${artifact.id}-line-${line.number}`}
                 key={line.number}
-                className="group border-b border-slate-100 last:border-b-0"
+                className="group border-b border-stone-100 last:border-b-0"
               >
                 <th
                   scope="row"
-                  className={`w-14 select-none border-r border-slate-200 px-3 py-1.5 text-right align-top text-xs font-normal ${
+                  className={`w-14 select-none border-r border-stone-200 py-1 pl-3 pr-3 text-right align-top text-xs leading-6 tabular-nums ${
                     isFocused
-                      ? "bg-amber-100/70 text-amber-800"
-                      : "bg-slate-50/70 text-slate-400 group-hover:text-slate-500"
+                      ? "line-cited bg-amber-100/70 font-medium text-ink-700"
+                      : "bg-stone-50 font-normal text-stone-400 group-hover:text-stone-600"
                   }`}
                 >
                   {line.number}
                 </th>
                 <td
-                  className={`whitespace-pre-wrap break-words px-4 py-1.5 align-top leading-6 text-slate-800 ${
-                    isFocused ? "bg-amber-50" : "group-hover:bg-slate-50/40"
+                  className={`whitespace-pre-wrap break-words px-4 py-1 align-top leading-6 ${
+                    isFocused
+                      ? "bg-amber-50 text-stone-900"
+                      : "text-stone-700 transition-colors group-hover:bg-stone-50"
                   }`}
                 >
                   {line.text || " "}
@@ -1125,11 +1126,11 @@ function AnalysisRuns({
       <div ref={selectorCardRef} className="card-padded space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-sm font-medium text-slate-900">Run analysis on selected evidence</p>
-            <p className="mt-0.5 text-sm text-slate-600">
+            <p className="text-sm font-medium text-stone-900">Run analysis on selected evidence</p>
+            <p className="mt-1 text-sm text-stone-600">
               {artifacts.length === 0
-                ? "Add at least one piece of evidence before starting a run."
-                : "Selected artifacts are locked for the run so citations stay anchored."}
+                ? "Add at least one piece of evidence before you start a run."
+                : "A run locks the selected artifacts, so their line numbers stay fixed."}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -1140,7 +1141,7 @@ function AnalysisRuns({
                 disabled={runsQuery.isFetching}
                 className="button-secondary"
               >
-                {runsQuery.isFetching ? "Refreshing..." : "Refresh status"}
+                {runsQuery.isFetching ? "Refreshing…" : "Refresh status"}
               </button>
             )}
             <button
@@ -1149,7 +1150,7 @@ function AnalysisRuns({
               disabled={!canStart}
               className="button-primary"
             >
-              {startMutation.isPending ? "Starting..." : "Start analysis run"}
+              {startMutation.isPending ? "Starting…" : "Start analysis run"}
             </button>
           </div>
         </div>
@@ -1177,16 +1178,17 @@ function AnalysisRuns({
       )}
 
       {fallbackError && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+        <p className="flex items-center gap-2 text-sm text-red-700">
+          <Icon name="alert-circle" className="text-red-600" />
           {fallbackError.message}
-        </div>
+        </p>
       )}
 
       {runs.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 p-6 text-center">
-          <h3 className="text-sm font-semibold text-slate-900">No analysis runs yet</h3>
-          <p className="mt-1 text-sm text-slate-600">
-            Start a run to lock the selected evidence and track its status here.
+        <div className="rounded-xl border border-dashed border-stone-300 px-5 py-10 text-center">
+          <h3 className="text-sm font-medium text-stone-900">No analysis runs yet</h3>
+          <p className="mt-1 text-sm text-stone-600">
+            Start a run to lock the selected evidence and follow its progress here.
           </p>
         </div>
       ) : (
@@ -1237,53 +1239,58 @@ function RunStatusCard({
 
   return (
     <div className="card overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/60 px-5 py-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-3">
+        <div className="flex flex-wrap items-center gap-3">
           <RunStatusBadge status={run.status} />
-          <span className="text-xs text-slate-500">
-            {run.artifact_ids.length} artifact{run.artifact_ids.length === 1 ? "" : "s"} ·{" "}
+          <span className="text-xs text-stone-500">
+            <span className="font-mono tabular-nums">
+              {run.artifact_ids.length} artifact{run.artifact_ids.length === 1 ? "" : "s"}
+            </span>
+            <span className="text-stone-300"> · </span>
             <Tip text="The version of the analysis pipeline that produced this run. Recorded so results stay comparable as the pipeline evolves.">
-              <span className="cursor-help underline decoration-dotted underline-offset-2">
+              <span className="cursor-help font-mono underline decoration-stone-300 decoration-dotted underline-offset-2">
                 {run.experiment_metadata.pipeline_version}
               </span>
             </Tip>
+            {run.experiment_metadata.reasoning_budget && (
+              <>
+                <span className="text-stone-300"> · </span>
+                <Tip text="A safety cap on how much work the causal-analysis step may do: at most this many model calls per role, so the cost of a run stays predictable.">
+                  <span className="cursor-help font-mono tabular-nums underline decoration-stone-300 decoration-dotted underline-offset-2">
+                    ≤ {run.experiment_metadata.reasoning_budget.max_calls_per_role} calls / role
+                  </span>
+                </Tip>
+              </>
+            )}
           </span>
-          {run.experiment_metadata.reasoning_budget && (
-            <Tip text="A safety cap on how much work the causal-analysis step may do — at most this many model calls per role, so a run's cost stays predictable.">
-              <span className="badge cursor-help bg-slate-100 text-slate-600 ring-slate-200">
-                budget ≤{run.experiment_metadata.reasoning_budget.max_calls_per_role} calls/role
-              </span>
-            </Tip>
-          )}
           {isPolling && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-2 text-xs text-stone-500">
               <Spinner /> Updating…
             </span>
           )}
         </div>
-        <span className="text-xs text-slate-500">
-          Started {new Date(run.created_at).toLocaleString()}
+        <span className="meta">
+          Started <time dateTime={run.created_at}>{formatTimestamp(run.created_at)}</time>
         </span>
       </div>
 
       {run.error && (
-        <div className="border-b border-rose-100 bg-rose-50/60 px-5 py-3 text-xs text-rose-700">
+        <div className="border-b border-stone-200 px-5 py-4 text-sm text-stone-700 shadow-[inset_2px_0_0_#dc2626]">
           {run.failure_code && (
-            <div className="mb-1 flex flex-wrap items-center gap-2">
-              <span className="badge bg-rose-100 text-rose-800 ring-rose-300">
+            <div className="mb-1 flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-red-700">
+                <span className="badge-dot bg-red-500" aria-hidden="true" />
                 {failureCodeLabel(run.failure_code)}
               </span>
               {run.failed_substep && (
-                <span className="font-mono text-[11px] text-rose-600">
-                  at {run.failed_substep}
-                </span>
+                <span className="meta">at {run.failed_substep}</span>
               )}
             </div>
           )}
           <p>{run.error}</p>
           {run.failure_code === "budget_exhausted" && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-white/80 px-3 py-2 text-rose-900">
-              <p className="text-xs leading-relaxed">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3 text-stone-700">
+              <p className="max-w-2xl text-xs leading-relaxed">
                 {typeof run.experiment_metadata.reasoning_budget?.max_retrieval_chunks_per_role ===
                   "number" && (
                   <>
@@ -1292,15 +1299,15 @@ function RunStatusCard({
                     chunks per role.{" "}
                   </>
                 )}
-                Deselect oversized artifacts in the evidence selector above and start a new run
-                without reloading or recreating the incident. Historical runs and locked evidence
-                stay preserved for auditability.
+                Deselect oversized artifacts in the evidence selector above, then start a new run.
+                You do not need to reload or recreate the incident. Earlier runs and locked
+                evidence stay as they are for the audit trail.
               </p>
               {onAdjustSelection && (
                 <button
                   type="button"
                   onClick={onAdjustSelection}
-                  className="button-secondary h-7 shrink-0 px-2.5 text-xs"
+                  className="button-secondary h-8 shrink-0 px-3 text-xs"
                 >
                   Review evidence selection
                 </button>
@@ -1308,17 +1315,17 @@ function RunStatusCard({
             </div>
           )}
           {run.failure_code === "server_restarted" && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-200 bg-white/80 px-3 py-2 text-rose-900">
-              <p className="text-xs leading-relaxed">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3 text-stone-700">
+              <p className="max-w-2xl text-xs leading-relaxed">
                 This run stopped because the server restarted before it finished. Completed stage
-                outputs and locked evidence are preserved below. Polling has stopped so you can
-                review any completed evidence and start a fresh run when ready.
+                outputs and locked evidence are kept below. Polling has stopped, so you can review
+                the completed evidence and start a new run when you are ready.
               </p>
               {onAdjustSelection && (
                 <button
                   type="button"
                   onClick={onAdjustSelection}
-                  className="button-secondary h-7 shrink-0 px-2.5 text-xs"
+                  className="button-secondary h-8 shrink-0 px-3 text-xs"
                 >
                   Review evidence selection
                 </button>
@@ -1328,27 +1335,27 @@ function RunStatusCard({
         </div>
       )}
 
-      <ol className="divide-y divide-slate-100">
+      <ol className="divide-y divide-stone-100">
         {RUN_STAGES.map(({ stage, label }, index) => {
           const event = eventsByStage.get(stage);
           return (
-            <li key={stage} className="flex items-center justify-between gap-3 px-5 py-2.5">
+            <li key={stage} className="flex h-10 items-center justify-between gap-3 px-5">
               <div className="flex min-w-0 items-center gap-3">
-                <span className="w-4 text-right text-xs tabular-nums text-slate-400">
+                <span className="w-4 text-right font-mono text-xs tabular-nums text-stone-400">
                   {index + 1}
                 </span>
-                <StageStatusIcon status={event?.status} />
-                <span className="truncate text-sm text-slate-800">{label}</span>
+                <span className="flex w-4 shrink-0 items-center justify-center">
+                  <StageStatusIcon status={event?.status} />
+                </span>
+                <span className="truncate text-sm text-stone-800">{label}</span>
                 {event && event.attempt > 1 && (
-                  <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
-                    retried
-                  </span>
+                  <span className="meta text-amber-700">retried</span>
                 )}
                 {event?.warning_codes.map((code) => (
                   <StageWarningBadge key={code} code={code} />
                 ))}
               </div>
-              <span className="shrink-0 text-xs text-slate-400">
+              <span className="meta shrink-0 text-stone-400">
                 <StageTiming event={event} />
               </span>
             </li>
@@ -1386,19 +1393,18 @@ function RunStatusCard({
 
       {run.status === "succeeded" && (
         <SectionToggleContext.Provider value={toggleCommand}>
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/40 px-5 py-2">
+          <div className="flex items-center justify-end gap-4 border-t border-stone-200 px-5 py-2">
             <button
               type="button"
               onClick={() => setAllSections(true)}
-              className="text-xs font-medium text-slate-500 transition hover:text-slate-800"
+              className="text-xs font-medium text-stone-500 transition-colors hover:text-stone-900"
             >
               Expand all
             </button>
-            <span className="text-slate-300">·</span>
             <button
               type="button"
               onClick={() => setAllSections(false)}
-              className="text-xs font-medium text-slate-500 transition hover:text-slate-800"
+              className="text-xs font-medium text-stone-500 transition-colors hover:text-stone-900"
             >
               Collapse all
             </button>
@@ -1444,7 +1450,7 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
       }
       downloadMarkdown(result.filename, result.markdown);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : "Export failed.");
+      setExportError(err instanceof Error ? err.message : "Export failed");
     } finally {
       setPendingMode(null);
     }
@@ -1452,7 +1458,7 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
 
   if (postmortemQuery.isPending) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         <Spinner /> Loading postmortem…
       </div>
     );
@@ -1460,8 +1466,8 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
 
   if (postmortemQuery.isError) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
-        Postmortem could not be loaded.
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-red-700">
+        Postmortem could not be loaded
       </div>
     );
   }
@@ -1474,28 +1480,15 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
 
   return (
     <CollapsibleSection title="Postmortem">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {provisional && (
-            <span className="badge bg-indigo-50 text-indigo-700 ring-indigo-200">
-              Draft: Root cause not finalized
-            </span>
-          )}
-          {disputed && (
-            <span className="badge bg-rose-50 text-rose-700 ring-rose-200">
-              Disputed — not authoritative
-            </span>
-          )}
-          {superseded && (
-            <span className="badge bg-violet-50 text-violet-700 ring-violet-200">
-              Superseded — not authoritative
-            </span>
-          )}
-          {insufficient && (
-            <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
-              insufficient evidence
-            </span>
-          )}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-1">
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          {disputed && <StateText tone="danger">Disputed, not authoritative</StateText>}
+          {superseded && <StateText tone="neutral">Superseded, not authoritative</StateText>}
+          {insufficient && <StateText tone="warning">Insufficient evidence</StateText>}
+          <p className="text-xs text-stone-500">
+            Clean export omits unsupported claims and assumptions. Audit export keeps them,
+            labeled, for review.
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1517,63 +1510,41 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
         </div>
       </div>
 
-      <p className="px-5 pt-1 text-xs text-slate-500">
-        Clean export omits unsupported claims and assumptions; audit export keeps them, labeled,
-        for review.
-      </p>
-
       {exportError && (
-        <p className="mx-5 mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+        <p className="mx-5 mt-3 flex items-center gap-2 text-xs text-red-700">
+          <Icon name="alert-circle" size={14} className="text-red-600" />
           {exportError}
         </p>
       )}
 
-      <div className="space-y-3 p-5">
+      <div className="space-y-5 p-5">
         {provisional && (
-          <div className="flex items-start gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 p-4">
-            <svg
-              className="mt-0.5 shrink-0 text-indigo-600"
-              width="16" height="16" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-            >
-              <path d="M12 8v4" />
-              <path d="M12 16h.01" />
-              <circle cx="12" cy="12" r="10" />
-            </svg>
+          <div className="flex items-start gap-3 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3">
+            <Icon name="info" className="mt-0.5 text-stone-500" />
             <div>
-              <h4 className="text-sm font-semibold text-indigo-900">
+              <h4 className="text-sm font-medium text-stone-900">
                 Draft: Root cause not finalized
               </h4>
-              <p className="mt-0.5 text-xs leading-relaxed text-indigo-800">
+              <p className="mt-1 text-xs leading-relaxed text-stone-600">
                 This is an automated provisional postmortem. It presents hypotheses and
                 uncertainty for review; no root cause has been established. Only a human
-                reviewer finalizes a Root Cause Conclusion.
+                reviewer finalizes a root cause conclusion.
               </p>
             </div>
           </div>
         )}
         {insufficient && (
-          <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/70 p-4">
-            <div className="flex items-start gap-2">
-              <svg
-                className="mt-0.5 shrink-0 text-amber-600"
-                width="16" height="16" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-              >
-                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
-                <path d="M12 9v4" />
-                <path d="M12 17h.01" />
-              </svg>
-              <div>
-                <h4 className="text-sm font-semibold text-amber-900">
-                  Insufficient evidence — no confident root cause asserted
-                </h4>
-                <p className="mt-0.5 text-xs leading-relaxed text-amber-800">
-                  The evidence is too sparse to support a postmortem. Rather than
-                  guess, the system is asking for more evidence. The source evidence,
-                  timeline, and any assumptions remain below for review.
-                </p>
-              </div>
+          <div className="space-y-4 border-l-2 border-amber-500 py-1 pl-4">
+            <div>
+              <h4 className="flex items-center gap-2 text-sm font-medium text-stone-900">
+                <Icon name="alert-triangle" className="text-amber-600" />
+                Insufficient evidence — no confident root cause asserted
+              </h4>
+              <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                The evidence is too sparse to support a postmortem. The system asks for more
+                evidence instead of a guess. The source evidence, the timeline and any
+                assumptions stay below for review.
+              </p>
             </div>
             {postmortem.evidence_gaps.length > 0 && (
               <BulletGroup label="What's missing" items={postmortem.evidence_gaps} />
@@ -1583,7 +1554,7 @@ function RunPostmortem({ incidentId, runId }: { incidentId: string; runId: strin
             )}
           </div>
         )}
-        <p className="text-sm leading-relaxed text-slate-700">{postmortem.summary}</p>
+        <p className="max-w-3xl text-sm leading-relaxed text-stone-800">{postmortem.summary}</p>
         {postmortem.lessons_learned.length > 0 && (
           <BulletGroup label="Open questions" items={postmortem.lessons_learned} />
         )}
@@ -1618,21 +1589,22 @@ function RunEvaluationPanel({ incidentId, runId }: { incidentId: string; runId: 
       onOpenChange={setOpen}
       right={
         <span
-          className="badge bg-slate-100 text-slate-600 ring-slate-200"
-          title="Grades the ground-truth-free deterministic trust floor. A real incident has no reference postmortem, so the scenario-expectation checks do not run; a reference-free judge runs only when a model is configured."
+          className="meta cursor-help"
+          title="Grades the trust floor, which needs no ground truth. A real incident has no reference postmortem, so the scenario-expectation checks do not run. A reference-free judge runs only when a model is configured."
         >
           floor + reference-free
         </span>
       }
     >
       <div className="space-y-4 px-5 pb-5 pt-1">
-        <p className="text-xs text-slate-500">
-          Grades this run against the deterministic trust floor — exact citations, required
-          sections, chronological timeline, competing hypotheses, a complete advisory ranking,
-          every hypothesis challenged, and a supported leader. There is no ground-truth reference
-          for a real incident, so the scenario-expectation checks do not run; when a model is
-          configured a reference-free judge scores groundedness, consistency, and honesty against
-          this run&apos;s own cited evidence — never whether the root cause is objectively correct.
+        <p className="max-w-3xl text-xs leading-relaxed text-stone-500">
+          Grades this run against the deterministic trust floor: exact citations, required
+          sections, a chronological timeline, competing hypotheses, a complete advisory ranking,
+          every hypothesis challenged, and a supported leader. A real incident has no ground-truth
+          reference, so the scenario-expectation checks do not run. When a model is configured, a
+          reference-free judge scores groundedness, consistency and honesty against this
+          run&apos;s own cited evidence. It never scores whether the root cause is objectively
+          correct.
         </p>
 
         <div className="flex items-center gap-3">
@@ -1653,112 +1625,112 @@ function RunEvaluationPanel({ incidentId, runId }: { incidentId: string; runId: 
             )}
           </button>
           {evaluation && (
-            <span className="text-xs text-slate-500">
-              Last evaluated {new Date(evaluation.created_at).toLocaleString()}
+            <span className="meta">
+              Last evaluated{" "}
+              <time dateTime={evaluation.created_at}>{formatTimestamp(evaluation.created_at)}</time>
             </span>
           )}
         </div>
 
         {runEval.isError && (
-          <p className="text-xs text-rose-600">
-            {runEval.error instanceof Error ? runEval.error.message : "Evaluation failed."}
+          <p className="text-xs text-red-700">
+            {runEval.error instanceof Error ? runEval.error.message : "Evaluation failed"}
           </p>
         )}
 
         {evalQuery.isPending && open && (
-          <p className="text-xs text-slate-500">
+          <p className="flex items-center gap-2 text-xs text-stone-500">
             <Spinner /> Loading evaluation…
           </p>
         )}
 
         {!evaluation && !evalQuery.isPending && !runEval.isPending && (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-stone-500">
             Not evaluated yet. Run the evaluation to grade this run against the trust floor.
           </p>
         )}
 
         {evaluation && (
-          <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-slate-900">
-                Deterministic floor
-              </span>
+          <div className="rounded-lg border border-stone-200 bg-white">
+            <div className="flex items-center justify-between gap-3 border-b border-stone-200 px-4 py-3">
+              <span className="text-sm font-medium text-stone-900">Deterministic floor</span>
               {evaluation.passed ? (
-                <span className="badge bg-emerald-50 text-emerald-700 ring-emerald-200">
-                  passing
-                </span>
+                <StateText tone="success">Passing</StateText>
               ) : (
-                <span className="badge bg-rose-50 text-rose-700 ring-rose-200">failing</span>
+                <StateText tone="danger">Failing</StateText>
               )}
             </div>
 
-            <ul className="space-y-1.5">
+            <ul className="divide-y divide-stone-100">
               {evaluation.checks.map((check) => (
-                <li key={check.name} className="flex items-baseline gap-1.5 text-xs">
-                  <span className={check.passed ? "text-emerald-600" : "text-rose-600"}>
-                    {check.passed ? "✓" : "✗"}
-                  </span>
-                  <span className="font-mono font-medium text-slate-800">{check.name}</span>
-                  <span className="text-slate-500">— {check.detail}</span>
+                <li key={check.name} className="flex items-start gap-3 px-4 py-2 text-xs">
+                  <Icon
+                    name={check.passed ? "check" : "x"}
+                    size={14}
+                    className={`mt-0.5 ${check.passed ? "text-emerald-600" : "text-red-600"}`}
+                    label={check.passed ? "Passed" : "Failed"}
+                  />
+                  <span className="shrink-0 font-mono text-stone-800">{check.name}</span>
+                  <span className="text-stone-500">{check.detail}</span>
                 </li>
               ))}
             </ul>
 
-            <div className="grid grid-cols-2 gap-3 border-t border-slate-200 pt-3 sm:grid-cols-3">
+            <dl className="grid grid-cols-2 gap-4 border-t border-stone-200 px-4 py-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
               <div>
-                <p className="label">Citation validity</p>
-                <p
-                  className={`mt-0.5 text-sm font-medium ${
+                <dt className="label">Citation validity</dt>
+                <dd
+                  className={`mt-1 font-mono text-xl tabular-nums ${
                     evaluation.citation_total > 0 &&
                     evaluation.citation_verified === evaluation.citation_total
                       ? "text-emerald-700"
-                      : "text-slate-600"
+                      : "text-stone-900"
                   }`}
                 >
                   {evaluation.citation_verified}/{evaluation.citation_total} verified
-                </p>
+                </dd>
               </div>
               <div>
-                <p className="label">Model calls</p>
-                <p className="mt-0.5 text-sm font-medium text-slate-900">
+                <dt className="label">Model calls</dt>
+                <dd className="mt-1 font-mono text-sm tabular-nums text-stone-900">
                   {evaluation.model_calls}
-                </p>
+                </dd>
               </div>
               <div>
-                <p className="label">Judge (reference-free)</p>
+                <dt className="label">Judge (reference-free)</dt>
                 {evaluation.judge_scores ? (
-                  <p className="mt-0.5 text-sm font-medium text-slate-900">
+                  <dd className="mt-1 font-mono text-sm tabular-nums text-stone-900">
                     {evaluation.judge_scores.overall.toFixed(2)} / 5
-                  </p>
+                  </dd>
                 ) : (
-                  <p
-                    className="mt-0.5 cursor-help text-sm font-medium text-slate-500"
+                  <dd
+                    className="mt-1 cursor-help text-sm text-stone-500"
                     title="No model configured, so the reference-free judge did not run. The deterministic floor still stands."
                   >
-                    not scored
-                  </p>
+                    Not scored
+                  </dd>
                 )}
               </div>
-            </div>
+            </dl>
 
             {evaluation.judge_scores && (
-              <div className="space-y-2 border-t border-slate-200 pt-3">
-                <p className="text-xs text-slate-500">
-                  Reference-free judge — scored against this run&apos;s own cited evidence, not a
-                  gold answer (groundedness, consistency, honesty; not correctness).
+              <div className="space-y-3 border-t border-stone-200 px-4 py-4">
+                <p className="text-xs leading-relaxed text-stone-500">
+                  Reference-free judge: scored against this run&apos;s own cited evidence, not a
+                  gold answer. It grades groundedness, consistency and honesty, not correctness.
                 </p>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">
+                <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-stone-600">
                   {Object.entries(evaluation.judge_scores.scores).map(([key, score]) => (
                     <div key={key} className="flex items-center justify-between gap-2">
-                      <span>{key.replace(/_/g, " ")}</span>
-                      <span className="font-semibold text-slate-900">{score}/5</span>
+                      <dt>{key.replace(/_/g, " ")}</dt>
+                      <dd className="font-mono tabular-nums text-stone-900">{score} / 5</dd>
                     </div>
                   ))}
-                </div>
+                </dl>
                 {evaluation.judge_scores.rationale && (
-                  <p className="text-xs italic leading-relaxed text-slate-600">
+                  <blockquote className="border-l-2 border-stone-200 pl-3 text-xs leading-relaxed text-stone-600">
                     “{evaluation.judge_scores.rationale}”
-                  </p>
+                  </blockquote>
                 )}
               </div>
             )}
@@ -1798,66 +1770,72 @@ function RunDiagnosticsPanel({
       onOpenChange={setOpen}
       right={
         <span
-          className="badge bg-slate-100 text-slate-600 ring-slate-200"
-          title="Restricted reasoning and retrieval provenance — versions, token usage, hashes, and retrieved evidence. No prompts, raw responses, or artifact text."
+          className="meta cursor-help"
+          title="Restricted reasoning and retrieval provenance: versions, token usage, hashes and retrieved evidence. No prompts, raw responses or artifact text."
         >
-          restricted
+          Restricted
         </span>
       }
     >
-      <div className="space-y-4 px-5 pb-5 pt-1">
-          <p className="text-xs text-slate-500">
-            How the causal analysis reasoned: one record per reasoning-role call and
-            the evidence each role retrieved. References and hashes only — no
-            prompts, raw responses, or artifact text are stored.
+      <div className="space-y-5 px-5 pb-5 pt-1">
+        <p className="max-w-3xl text-xs leading-relaxed text-stone-500">
+          How the causal analysis reasoned: one record per reasoning-role call, and the evidence
+          each role retrieved. Only references and hashes are stored. Prompts, raw responses and
+          artifact text are not.
+        </p>
+
+        {diagnosticsQuery.isPending && (
+          <p className="flex items-center gap-2 text-xs text-stone-500">
+            <Spinner /> Loading diagnostics…
           </p>
+        )}
+        {diagnosticsQuery.isError && (
+          <p className="text-xs text-red-700">Diagnostics could not be loaded</p>
+        )}
 
-          {diagnosticsQuery.isPending && (
-            <p className="text-xs text-slate-500">
-              <Spinner /> Loading diagnostics…
-            </p>
-          )}
-          {diagnosticsQuery.isError && (
-            <p className="text-xs text-rose-600">Diagnostics could not be loaded.</p>
-          )}
+        {diagnosticsQuery.data && (
+          <>
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-stone-900">
+                Model calls ·{" "}
+                <span className="font-mono text-xs font-normal tabular-nums text-stone-500">
+                  {diagnosticsQuery.data.model_call_records.length}
+                </span>
+              </p>
+              <ul className="divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white">
+                {diagnosticsQuery.data.model_call_records.map((record) => (
+                  <li key={record.id}>
+                    <ModelCallRow
+                      record={record}
+                      trace={
+                        record.retrieval_trace_id
+                          ? tracesById.get(record.retrieval_trace_id) ?? null
+                          : null
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
 
-          {diagnosticsQuery.data && (
-            <>
-              <div className="space-y-2">
-                <p className="label">
-                  Model calls · {diagnosticsQuery.data.model_call_records.length}
-                </p>
-                <ul className="space-y-2">
-                  {diagnosticsQuery.data.model_call_records.map((record) => (
-                    <li key={record.id}>
-                      <ModelCallRow
-                        record={record}
-                        trace={
-                          record.retrieval_trace_id
-                            ? tracesById.get(record.retrieval_trace_id) ?? null
-                            : null
-                        }
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="space-y-2">
-                <p className="label">
-                  Retrieval traces · {diagnosticsQuery.data.retrieval_traces.length}
-                </p>
-                <ul className="space-y-2">
-                  {diagnosticsQuery.data.retrieval_traces.map((trace) => (
-                    <li key={trace.id}>
-                      <RetrievalTraceRow trace={trace} />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </>
-          )}
-        </div>
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-stone-900">
+                Retrieval traces ·{" "}
+                <span className="font-mono text-xs font-normal tabular-nums text-stone-500">
+                  {diagnosticsQuery.data.retrieval_traces.length}
+                </span>
+              </p>
+              <ul className="divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white">
+                {diagnosticsQuery.data.retrieval_traces.map((trace) => (
+                  <li key={trace.id}>
+                    <RetrievalTraceRow trace={trace} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </>
+        )}
+      </div>
     </CollapsibleSection>
   );
 }
@@ -1895,27 +1873,25 @@ function ModelCallRow({
 }) {
   const usage = usageSummary(record.usage);
   return (
-    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="badge bg-indigo-50 text-indigo-700 ring-indigo-200">
-          {roleLabel(record.role)}
-        </span>
-        <span className="font-mono text-xs text-slate-500">{record.substep}</span>
-        <span className="text-xs text-slate-500">model: {record.model_identity}</span>
+    <div className="px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-sm font-medium text-stone-900">{roleLabel(record.role)}</span>
+        <span className="meta">{record.substep}</span>
+        <span className="meta">{record.model_identity}</span>
         {usage ? (
-          <span className="badge bg-emerald-50 text-emerald-700 ring-emerald-200">{usage}</span>
+          <span className="meta ml-auto text-stone-600">{usage}</span>
         ) : (
           <span
-            className="badge bg-slate-100 text-slate-500 ring-slate-200"
+            className="ml-auto cursor-help text-xs text-stone-500"
             title="A deterministic role makes no model call, so it reports no token usage."
           >
-            no model call
+            No model call
           </span>
         )}
       </div>
-      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-        <span>prompt: {record.prompt_version}</span>
-        <span>schema: {record.schema_version}</span>
+      <div className="meta mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        <span>prompt {record.prompt_version}</span>
+        <span>schema {record.schema_version}</span>
         {record.input_hash && (
           <span title={`prompt hash ${record.input_hash}`}>
             in#{record.input_hash.slice(0, 8)}
@@ -1928,16 +1904,16 @@ function ModelCallRow({
         )}
         {trace && (
           <span title="Linked retrieval trace for this call">
-            retrieved {trace.cited_count}/{trace.chunk_count} chunks cited
+            retrieved {trace.cited_count} / {trace.chunk_count} chunks cited
           </span>
         )}
       </div>
       {record.structured_output && (
-        <details className="mt-1.5">
-          <summary className="cursor-pointer text-xs text-slate-500">
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-stone-500 transition-colors hover:text-stone-900">
             Structured outcome
           </summary>
-          <pre className="mt-1 max-h-48 overflow-auto rounded bg-slate-50 p-2 text-[11px] leading-snug text-slate-600">
+          <pre className="mt-2 max-h-48 overflow-auto rounded-md border border-stone-200 bg-stone-50 p-3 font-mono text-xs leading-5 text-stone-600">
             {JSON.stringify(record.structured_output, null, 2)}
           </pre>
         </details>
@@ -1949,35 +1925,31 @@ function ModelCallRow({
 function RetrievalTraceRow({ trace }: { trace: RetrievalTrace }) {
   const uncited = trace.chunk_count - trace.cited_count;
   return (
-    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="badge bg-violet-50 text-violet-700 ring-violet-200">
-          {roleLabel(trace.role)}
-        </span>
-        <span className="font-mono text-xs text-slate-500">{trace.substep}</span>
-        <span className="text-xs text-slate-500">strategy: {trace.strategy_version}</span>
-        <span className="badge bg-slate-100 text-slate-600 ring-slate-200">
-          {trace.cited_count}/{trace.chunk_count} cited
+    <div className="px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-sm font-medium text-stone-900">{roleLabel(trace.role)}</span>
+        <span className="meta">{trace.substep}</span>
+        <span className="meta">strategy {trace.strategy_version}</span>
+        <span className="meta ml-auto text-stone-600">
+          {trace.cited_count} / {trace.chunk_count} cited
         </span>
         {uncited > 0 && (
           <span
-            className="badge bg-amber-50 text-amber-700 ring-amber-200"
-            title="These chunks were retrieved and shown to the role but cited by nothing — a model omission, distinct from evidence that was never retrieved."
+            className="meta cursor-help text-amber-700"
+            title="These chunks were retrieved and shown to the role, but nothing cited them. This is a model omission, not evidence that was never retrieved."
           >
             {uncited} retrieved · uncited
           </span>
         )}
       </div>
-      <p className="mt-1 text-xs text-slate-500">{trace.query}</p>
+      <p className="mt-1 text-xs text-stone-600">{trace.query}</p>
       {trace.chunks.length > 0 && (
-        <ul className="mt-1.5 flex flex-wrap gap-1.5">
+        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
           {trace.chunks.map((chunk) => (
             <li
               key={chunk.chunk_id}
-              className={`badge ${
-                chunk.cited
-                  ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                  : "bg-slate-100 text-slate-500 ring-slate-200"
+              className={`inline-flex items-center gap-1 font-mono text-xs tabular-nums ${
+                chunk.cited ? "text-stone-900" : "text-stone-400"
               }`}
               title={
                 chunk.cited
@@ -1985,8 +1957,11 @@ function RetrievalTraceRow({ trace }: { trace: RetrievalTrace }) {
                   : "Retrieved but not cited by this role"
               }
             >
+              <span
+                className={`badge-dot ${chunk.cited ? "bg-ink-600" : "bg-stone-300"}`}
+                aria-hidden="true"
+              />
               #{chunk.sequence} L{chunk.line_start}-{chunk.line_end}
-              {chunk.cited ? " ✓" : ""}
             </li>
           ))}
         </ul>
@@ -2042,7 +2017,7 @@ function RunHypotheses({
     },
     onError: (error) => {
       setReviewError(
-        error instanceof Error ? error.message : "Hypothesis review could not be saved.",
+        error instanceof Error ? error.message : "Hypothesis review could not be saved",
       );
     },
   });
@@ -2068,14 +2043,14 @@ function RunHypotheses({
     },
     onError: (error) => {
       setReviewError(
-        error instanceof Error ? error.message : "Reviewer note could not be saved.",
+        error instanceof Error ? error.message : "Reviewer note could not be saved",
       );
     },
   });
 
   if (hypothesesQuery.isPending) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         <Spinner /> Loading hypotheses…
       </div>
     );
@@ -2083,8 +2058,8 @@ function RunHypotheses({
 
   if (hypothesesQuery.isError) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
-        Hypotheses could not be loaded.
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-red-700">
+        Hypotheses could not be loaded
       </div>
     );
   }
@@ -2092,7 +2067,7 @@ function RunHypotheses({
   const hypotheses = hypothesesQuery.data ?? [];
   if (hypotheses.length === 0) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         No RCA hypotheses: the configured model returned none for this evidence.
       </div>
     );
@@ -2128,28 +2103,33 @@ function RunHypotheses({
   return (
     <CollapsibleSection title={`Hypotheses · ${hypotheses.length}`}>
       {reviewError && (
-        <p className="mx-5 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+        <p className="mx-5 mt-3 flex items-center gap-2 text-xs text-red-700">
+          <Icon name="alert-circle" size={14} className="text-red-600" />
           {reviewError}
         </p>
       )}
       {authoritative.length > 0 && (
         <>
-          <p className="px-5 pt-3 text-xs font-semibold tracking-wide text-slate-500">
-            RCA hypotheses · {authoritative.length}
+          <p className="px-5 pt-2 text-xs font-medium text-stone-500">
+            RCA hypotheses · <span className="font-mono tabular-nums">{authoritative.length}</span>
           </p>
-          <ol className="space-y-4 p-5">{authoritative.map(renderHypothesis)}</ol>
+          <ol className="space-y-3 p-5 pt-3">{authoritative.map(renderHypothesis)}</ol>
         </>
       )}
       {findings.length > 0 && (
-        <div className="border-t border-slate-200 bg-slate-50/50">
-          <p className="px-5 pt-3 text-xs font-semibold tracking-wide text-rose-700">
-            Review findings · unsupported · {findings.length}
+        <div className="border-t border-stone-200 bg-stone-50">
+          <p className="flex items-center gap-2 px-5 pt-4 text-xs font-medium text-red-700">
+            <span className="badge-dot bg-red-500" aria-hidden="true" />
+            <span>
+              Review findings · unsupported ·{" "}
+              <span className="font-mono tabular-nums">{findings.length}</span>
+            </span>
           </p>
-          <p className="px-5 pt-1 text-xs text-slate-500">
-            The cited evidence does not support these claims. They stay visible for
-            audit but are not part of the authoritative postmortem narrative.
+          <p className="max-w-3xl px-5 pt-1 text-xs leading-relaxed text-stone-500">
+            The cited evidence does not support these claims. They stay visible for the audit,
+            but they are not part of the authoritative postmortem narrative.
           </p>
-          <ol className="space-y-4 p-5">{findings.map(renderHypothesis)}</ol>
+          <ol className="space-y-3 p-5 pt-3">{findings.map(renderHypothesis)}</ol>
         </div>
       )}
     </CollapsibleSection>
@@ -2187,45 +2167,45 @@ function HypothesisCard({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-4 py-3">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <Tip text={GLOSSARY.advisoryRank} className="mt-0.5 shrink-0">
-            <span className="inline-flex h-6 w-6 cursor-help items-center justify-center rounded-full bg-slate-100 text-xs font-semibold tabular-nums text-slate-600">
+    <div className="rounded-lg border border-stone-200 bg-white">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stone-100 px-4 py-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <Tip text={GLOSSARY.advisoryRank} className="shrink-0">
+            <span className="w-6 cursor-help pt-px text-right font-mono text-sm tabular-nums text-stone-400">
               {hypothesis.advisory_rank ?? hypothesis.rank}
             </span>
           </Tip>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-semibold text-slate-900">{hypothesis.title}</h4>
+              <h4 className="text-sm font-medium leading-6 text-stone-900">{hypothesis.title}</h4>
               {hypothesis.leading_but_critically_challenged && (
                 <Tip text={GLOSSARY.leadingChallenged}>
-                  <span className="badge cursor-help bg-rose-50 text-rose-700 ring-rose-200">
+                  <span className="badge cursor-help bg-red-50 text-red-700 ring-red-200">
                     Leading, but challenged
                   </span>
                 </Tip>
               )}
-              {hypothesis.origin === "proposed" && (
-                <Tip text={GLOSSARY.proposedAlternative}>
-                  <span className="badge cursor-help bg-violet-50 text-violet-700 ring-violet-200">
-                    added by falsifier
-                  </span>
-                </Tip>
-              )}
-              {hypothesis.assumption && (
-                <Tip text={GLOSSARY.assumption}>
-                  <span className="badge cursor-help bg-amber-50 text-amber-700 ring-amber-200">
-                    assumption
-                  </span>
-                </Tip>
-              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
               <ClaimSupportBadge status={hypothesis.support_status} />
               <ReviewStatusBadge status={hypothesis.review_status} />
               {hypothesis.challenge && (
                 <ChallengeSeverityBadge severity={hypothesis.challenge.severity} />
               )}
+              {hypothesis.origin === "proposed" && (
+                <Tip text={GLOSSARY.proposedAlternative}>
+                  <span className="cursor-help text-stone-500">added by falsifier</span>
+                </Tip>
+              )}
+              {hypothesis.assumption && (
+                <Tip text={GLOSSARY.assumption}>
+                  <span className="cursor-help text-amber-700">Assumption</span>
+                </Tip>
+              )}
             </div>
-            <p className="mt-1 text-sm leading-relaxed text-slate-700">{hypothesis.summary}</p>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-stone-700">
+              {hypothesis.summary}
+            </p>
             <SupportRationale
               status={hypothesis.support_status}
               rationale={hypothesis.support_rationale}
@@ -2254,119 +2234,122 @@ function HypothesisCard({
 
       <div className="px-4 py-3">
         <CollapsibleSection variant="inline" title="Details">
-        <div className="space-y-4">
-        {hypothesis.supporting_evidence.length > 0 && (
-          <EvidenceGroup
-            label="Supporting evidence"
-            refs={hypothesis.supporting_evidence}
-            onFocusEvidence={onFocusEvidence}
-          />
-        )}
-        {hypothesis.contradicting_evidence.length > 0 && (
-          <EvidenceGroup
-            label="Contradicting evidence"
-            refs={hypothesis.contradicting_evidence}
-            onFocusEvidence={onFocusEvidence}
-          />
-        )}
+          <div className="space-y-5 pb-2">
+            {hypothesis.supporting_evidence.length > 0 && (
+              <EvidenceGroup
+                label="Supporting evidence"
+                refs={hypothesis.supporting_evidence}
+                onFocusEvidence={onFocusEvidence}
+              />
+            )}
+            {hypothesis.contradicting_evidence.length > 0 && (
+              <EvidenceGroup
+                label="Contradicting evidence"
+                refs={hypothesis.contradicting_evidence}
+                onFocusEvidence={onFocusEvidence}
+              />
+            )}
 
-        {hypothesis.challenge && (
-          <ChallengePanel challenge={hypothesis.challenge} onFocusEvidence={onFocusEvidence} />
-        )}
+            {hypothesis.challenge && (
+              <ChallengePanel challenge={hypothesis.challenge} onFocusEvidence={onFocusEvidence} />
+            )}
 
-        {hypothesis.ranking_rationale && (
-          <RankingRationalePanel
-            rationale={hypothesis.ranking_rationale}
-            advisoryRank={hypothesis.advisory_rank}
-            builderRank={hypothesis.rank}
-          />
-        )}
+            {hypothesis.ranking_rationale && (
+              <RankingRationalePanel
+                rationale={hypothesis.ranking_rationale}
+                advisoryRank={hypothesis.advisory_rank}
+                builderRank={hypothesis.rank}
+              />
+            )}
 
-        {hypothesis.action_items.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <p className="label">Suggested fixes</p>
-              <InfoTip text={GLOSSARY.remediation} />
-            </div>
-            <ul className="space-y-2">
-              {hypothesis.action_items.map((item) => (
-                <li key={item.id} className="text-sm text-slate-700">
-                  <span className="inline-flex flex-wrap items-center gap-2">
-                    <span>{item.description}</span>
-                    <RemediationStatusBadge status={item.review_status} />
-                  </span>
-                  {item.link && (
-                    <p className="mt-0.5 text-xs text-slate-500">↳ {item.link.label}</p>
-                  )}
-                  {item.evidence_refs.length > 0 && (
-                    <EvidenceRefList
-                      refs={item.evidence_refs}
-                      onFocusEvidence={onFocusEvidence}
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-slate-400">
-              Decide each proposal in the Remediation review panel below.
-            </p>
-          </div>
-        )}
+            {hypothesis.action_items.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <p className="label">Suggested fixes</p>
+                  <InfoTip text={GLOSSARY.remediation} />
+                </div>
+                <ul className="space-y-3">
+                  {hypothesis.action_items.map((item) => (
+                    <li key={item.id} className="text-sm text-stone-700">
+                      <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <span>{item.description}</span>
+                        <RemediationStatusBadge status={item.review_status} />
+                      </span>
+                      {item.link && (
+                        <p className="mt-1 flex items-center gap-1 text-xs text-stone-500">
+                          <Icon name="corner-down-right" size={14} />
+                          {item.link.label}
+                        </p>
+                      )}
+                      {item.evidence_refs.length > 0 && (
+                        <EvidenceRefList
+                          refs={item.evidence_refs}
+                          onFocusEvidence={onFocusEvidence}
+                        />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-stone-500">
+                  Decide each proposal in the Remediation review panel below.
+                </p>
+              </div>
+            )}
 
-        {hypothesis.unknowns.length > 0 && (
-          <BulletGroup label="Open questions" tip={GLOSSARY.unknowns} items={hypothesis.unknowns} />
-        )}
-        {hypothesis.validation_steps.length > 0 && (
-          <BulletGroup
-            label="How to confirm it"
-            tip={GLOSSARY.validationSteps}
-            items={hypothesis.validation_steps}
-          />
-        )}
+            {hypothesis.unknowns.length > 0 && (
+              <BulletGroup label="Open questions" tip={GLOSSARY.unknowns} items={hypothesis.unknowns} />
+            )}
+            {hypothesis.validation_steps.length > 0 && (
+              <BulletGroup
+                label="How to confirm it"
+                tip={GLOSSARY.validationSteps}
+                items={hypothesis.validation_steps}
+              />
+            )}
 
-        <div className="space-y-2 border-t border-slate-100 pt-3">
-          <p className="label">Reviewer notes</p>
-          {hypothesis.reviewer_notes.length > 0 && (
-            <ul className="space-y-2">
-              {hypothesis.reviewer_notes.map((note) => (
-                <li
-                  key={note.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+            <div className="space-y-2 border-t border-stone-100 pt-4">
+              <p className="label">Reviewer notes</p>
+              {hypothesis.reviewer_notes.length > 0 && (
+                <ul className="space-y-2">
+                  {hypothesis.reviewer_notes.map((note) => (
+                    <li
+                      key={note.id}
+                      className="rounded-md border border-stone-200 bg-stone-50 px-3 py-2"
+                    >
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-stone-700">
+                        {note.body}
+                      </p>
+                      <p className="meta mt-1 text-stone-400">
+                        <time dateTime={note.created_at}>{formatTimestamp(note.created_at)}</time>
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <form
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitNote();
+                }}
+              >
+                <textarea
+                  value={noteBody}
+                  onChange={(event) => setNoteBody(event.target.value)}
+                  rows={3}
+                  placeholder="Add reviewer context"
+                  className="text-sm leading-relaxed"
+                />
+                <button
+                  type="submit"
+                  disabled={isSavingNote || !noteBody.trim()}
+                  className="button-secondary"
                 >
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
-                    {note.body}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {new Date(note.created_at).toLocaleString()}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-          <form
-            className="space-y-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitNote();
-            }}
-          >
-            <textarea
-              value={noteBody}
-              onChange={(event) => setNoteBody(event.target.value)}
-              rows={3}
-              placeholder="Add reviewer context."
-              className="text-sm leading-relaxed"
-            />
-            <button
-              type="submit"
-              disabled={isSavingNote || !noteBody.trim()}
-              className="button-secondary"
-            >
-              {isSavingNote ? "Saving..." : "Add note"}
-            </button>
-          </form>
-        </div>
-        </div>
+                  {isSavingNote ? "Saving…" : "Add note"}
+                </button>
+              </form>
+            </div>
+          </div>
         </CollapsibleSection>
       </div>
     </div>
@@ -2424,7 +2407,7 @@ function RunConclusion({
 
   if (conclusionQuery.isPending) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         <Spinner /> Loading root cause conclusion…
       </div>
     );
@@ -2432,8 +2415,8 @@ function RunConclusion({
 
   if (conclusionQuery.isError) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
-        Root cause conclusion could not be loaded.
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-red-700">
+        Root cause conclusion could not be loaded
       </div>
     );
   }
@@ -2569,7 +2552,7 @@ function RunRemediation({
       void queryClient.invalidateQueries({ queryKey: ["run-postmortem", incidentId, runId] });
     },
     onError: (err) =>
-      setError(err instanceof Error ? err.message : "The decision could not be recorded."),
+      setError(err instanceof Error ? err.message : "The decision could not be recorded"),
   });
 
   const linkOptions = useMemo<RemediationLinkOption[]>(() => {
@@ -2611,7 +2594,7 @@ function RunRemediation({
 
   if (proposalsQuery.isPending) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         <Spinner /> Loading remediation proposals…
       </div>
     );
@@ -2621,22 +2604,23 @@ function RunRemediation({
 
   return (
     <CollapsibleSection title={`Remediation review · ${proposals.length}`}>
-      <p className="px-5 pt-3 text-xs text-slate-500">
-        Generated remediation is a proposal, not committed work. Accept, reject, or
-        defer each one; accepting requires linking it to a finalized causal factor or
-        a documented evidence gap.
+      <p className="max-w-3xl px-5 pt-1 text-xs leading-relaxed text-stone-500">
+        Generated remediation is a proposal, not committed work. Accept, reject or defer each
+        one. To accept a proposal, link it to a finalized causal factor or a documented evidence
+        gap.
       </p>
       {error && (
-        <p className="mx-5 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+        <p className="mx-5 mt-3 flex items-center gap-2 text-xs text-red-700">
+          <Icon name="alert-circle" size={14} className="text-red-600" />
           {error}
         </p>
       )}
       {proposals.length === 0 ? (
-        <p className="px-5 py-3 text-xs text-slate-500">
+        <p className="px-5 py-3 text-xs text-stone-500">
           No remediation was generated for this run.
         </p>
       ) : (
-        <ul className="space-y-3 p-5">
+        <ul className="space-y-3 p-5 pt-3">
           {proposals.map((proposal) => (
             <li key={proposal.id}>
               <RemediationProposalRow
@@ -2693,22 +2677,29 @@ function RemediationProposalRow({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+    <div className="rounded-lg border border-stone-200 bg-white px-4 py-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <span className="text-sm font-medium text-slate-800">{proposal.description}</span>
+          <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-sm font-medium text-stone-900">{proposal.description}</span>
             <RemediationStatusBadge status={proposal.review_status} />
           </span>
           {proposal.link && (
-            <p className="mt-0.5 text-xs text-slate-500">↳ {proposal.link.label}</p>
+            <p className="mt-1 flex items-center gap-1 text-xs text-stone-500">
+              <Icon name="corner-down-right" size={14} />
+              {proposal.link.label}
+            </p>
           )}
           {proposal.decided_by && (
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-stone-500">
               Decided by {proposal.decided_by_display || proposal.decided_by}
-              {proposal.decided_at
-                ? ` on ${new Date(proposal.decided_at).toLocaleString()}`
-                : ""}
+              {proposal.decided_at ? (
+                <span className="font-mono tabular-nums">
+                  {` on ${formatTimestamp(proposal.decided_at)}`}
+                </span>
+              ) : (
+                ""
+              )}
             </p>
           )}
           {proposal.evidence_refs.length > 0 && (
@@ -2717,13 +2708,13 @@ function RemediationProposalRow({
         </div>
       </div>
 
-      <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+      <div className="mt-4 space-y-2 border-t border-stone-100 pt-4">
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label={`Accept link target for ${proposal.description}`}
             value={validLinkValue}
             onChange={(event) => setLinkValue(event.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
+            className="h-9 min-w-0 flex-1 py-0"
           >
             <option value="">Link to a causal factor or evidence gap…</option>
             {linkOptions.map((option) => (
@@ -2767,7 +2758,6 @@ function RemediationProposalRow({
           value={rationale}
           onChange={(event) => setRationale(event.target.value)}
           placeholder="Optional decision rationale"
-          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
         />
       </div>
     </div>
@@ -2795,84 +2785,71 @@ function ConclusionPanel({
   // A resolved dispute can still belong to a superseded conclusion.
   const superseded = conclusion.superseded_by !== null;
   const disputed = conclusion.disputed && !superseded;
-  const headingTone = superseded
-    ? "text-violet-700"
+  const stateRule = superseded
+    ? "shadow-[inset_2px_0_0_#d6d3d1]"
     : disputed
-      ? "text-rose-700"
-      : "text-emerald-700";
+      ? "shadow-[inset_2px_0_0_#dc2626]"
+      : "shadow-[inset_2px_0_0_#059669]";
   return (
-    <div
-      className={`border-t border-slate-200 ${
-        superseded ? "bg-violet-50/30" : disputed ? "bg-rose-50/30" : "bg-emerald-50/30"
-      }`}
-    >
-      <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
-        <p className={`text-xs font-semibold tracking-wide ${headingTone}`}>
-          Root Cause Conclusion
-        </p>
+    <div className={`border-t border-stone-200 ${stateRule}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 pt-4">
+        <p className="text-sm font-medium text-stone-900">Root cause conclusion</p>
         {superseded ? (
-          <span className="badge bg-violet-50 text-violet-700 ring-violet-200">superseded</span>
+          <StateText tone="neutral">superseded</StateText>
         ) : disputed ? (
-          <span className="badge bg-rose-50 text-rose-700 ring-rose-200">disputed</span>
+          <StateText tone="danger">disputed</StateText>
         ) : (
-          <span className="badge bg-emerald-50 text-emerald-700 ring-emerald-200">
-            finalized by human
-          </span>
+          <StateText tone="success">finalized by human</StateText>
         )}
         {conclusion.supersedes !== null && !superseded && (
-          <span className="badge bg-violet-50 text-violet-700 ring-violet-200">
+          <span className="badge bg-ink-50 text-ink-700 ring-ink-200">
             superseding conclusion
           </span>
         )}
       </div>
-      <p className="px-5 pt-1 text-xs text-slate-500">
-        The human reviewer&apos;s decision — distinct from the advisory ranking above,
+      <p className="max-w-3xl px-5 pt-1 text-xs leading-relaxed text-stone-500">
+        The human reviewer&apos;s decision. It is separate from the advisory ranking above,
         which only recommends plausible candidates. Finalized by {who} on{" "}
-        {new Date(conclusion.finalized_at).toLocaleString()}.
+        <time dateTime={conclusion.finalized_at} className="font-mono tabular-nums">
+          {formatTimestamp(conclusion.finalized_at)}
+        </time>
+        .
       </p>
 
       {disputed && (
-        <div className="mx-5 mt-3 flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50/80 p-4">
-          <svg
-            className="mt-0.5 shrink-0 text-rose-600"
-            width="16" height="16" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-          >
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
-            <path d="M12 9v4" />
-            <path d="M12 17h.01" />
-          </svg>
+        <div className="mx-5 mt-4 flex items-start gap-3 border-l-2 border-red-500 py-1 pl-4">
+          <Icon name="alert-triangle" className="mt-0.5 text-red-600" />
           <div>
-            <h4 className="text-sm font-semibold text-rose-900">
+            <h4 className="text-sm font-medium text-stone-900">
               Disputed — returned to unresolved review
             </h4>
-            <p className="mt-0.5 text-xs leading-relaxed text-rose-800">
-              A reviewer raised an open discrepancy against this conclusion. It is
-              preserved below for audit but is no longer authoritative. The immutable
-              conclusion is never edited — disagreement is recorded as an append-only
-              discrepancy.
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-stone-600">
+              A reviewer raised an open discrepancy against this conclusion. It is kept below
+              for the audit, but it is no longer authoritative. The conclusion itself is never
+              edited. Each disagreement is recorded as an append-only discrepancy.
             </p>
           </div>
         </div>
       )}
 
       {superseded && conclusion.superseded_by && (
-        <div className="mx-5 mt-3 flex items-start gap-2 rounded-lg border border-violet-300 bg-violet-50/80 p-4">
+        <div className="mx-5 mt-4 flex items-start gap-3 border-l-2 border-ink-300 py-1 pl-4">
           <svg
-            className="mt-0.5 shrink-0 text-violet-600"
+            className="mt-0.5 shrink-0 text-stone-500"
             width="16" height="16" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+            stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
+            aria-hidden="true"
           >
             <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
             <path d="M21 3v5h-5" />
           </svg>
           <div>
-            <h4 className="text-sm font-semibold text-violet-900">
-              Superseded — replaced by a newer conclusion
+            <h4 className="text-sm font-medium text-stone-900">
+              Superseded: replaced by a newer conclusion
             </h4>
-            <p className="mt-0.5 text-xs leading-relaxed text-violet-800">
-              A reviewer resolved the dispute by finalizing a Superseding Conclusion.
-              This conclusion is preserved for audit but is no longer authoritative.{" "}
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-stone-600">
+              A reviewer resolved the dispute by finalizing a superseding conclusion.
+              This conclusion is kept for the audit, but it is no longer authoritative.{" "}
               {conclusion.superseded_by.disputed ? (
                 // Only an undisputed successor at the end of the chain is authoritative.
                 <>
@@ -2882,7 +2859,7 @@ function ConclusionPanel({
               ) : (
                 <>
                   The authoritative conclusion was finalized in analysis run{" "}
-                  <code className="rounded bg-violet-100 px-1">
+                  <code className="font-mono text-stone-800">
                     {conclusion.superseded_by.run_id}
                   </code>
                   .
@@ -2893,8 +2870,10 @@ function ConclusionPanel({
         </div>
       )}
 
-      <div className="space-y-4 p-5">
-        <p className="text-sm leading-relaxed text-slate-700">{conclusion.summary}</p>
+      <div className="space-y-5 p-5">
+        <p className="max-w-3xl text-[15px] leading-relaxed text-stone-900">
+          {conclusion.summary}
+        </p>
         <CausalFactorGroup
           label="Failure mechanism"
           factors={[conclusion.failure_mechanism]}
@@ -2920,20 +2899,25 @@ function ConclusionPanel({
         )}
 
         {conclusion.discrepancies.length > 0 && (
-          <div className="space-y-2 border-t border-rose-100 pt-3">
-            <p className="label text-rose-700">Discrepancies · {conclusion.discrepancies.length}</p>
-            <ul className="space-y-2">
+          <div className="space-y-2 border-t border-stone-100 pt-4">
+            <p className="flex items-center gap-2 text-xs font-medium text-red-700">
+              <span className="badge-dot bg-red-500" aria-hidden="true" />
+              <span>
+                Discrepancies ·{" "}
+                <span className="font-mono tabular-nums">{conclusion.discrepancies.length}</span>
+              </span>
+            </p>
+            <ul className="space-y-3">
               {conclusion.discrepancies.map((discrepancy) => (
-                <li
-                  key={discrepancy.id}
-                  className="rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2"
-                >
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-rose-900">
+                <li key={discrepancy.id} className="border-l-2 border-red-200 pl-3">
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-stone-800">
                     {discrepancy.explanation}
                   </p>
-                  <p className="mt-1 text-xs text-rose-500">
+                  <p className="mt-1 text-xs text-stone-500">
                     Raised by {discrepancy.raised_by_display || discrepancy.raised_by} on{" "}
-                    {new Date(discrepancy.created_at).toLocaleString()}
+                    <time dateTime={discrepancy.created_at} className="font-mono tabular-nums">
+                      {formatTimestamp(discrepancy.created_at)}
+                    </time>
                   </p>
                 </li>
               ))}
@@ -2988,33 +2972,31 @@ function SupersedingChain({
     ...(supersededBy ? [{ link: supersededBy, label: "Superseded by" }] : []),
   ];
   return (
-    <div className="space-y-2 border-t border-violet-100 pt-3">
-      <p className="label text-violet-700">Superseding chain · {entries.length}</p>
-      <ul className="space-y-2">
+    <div className="space-y-2 border-t border-stone-100 pt-4">
+      <p className="text-xs font-medium text-ink-700">
+        Superseding chain ·{" "}
+        <span className="font-mono tabular-nums">{entries.length}</span>
+      </p>
+      <ol className="space-y-3">
         {entries.map(({ link, label }) => (
-          <li
-            key={link.id}
-            className="rounded-lg border border-violet-200 bg-violet-50/50 px-3 py-2"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold tracking-wide text-violet-700">
-                {label}
-              </span>
-              {link.disputed && (
-                <span className="badge bg-rose-50 text-rose-700 ring-rose-200">disputed</span>
-              )}
-              <span className="text-xs text-slate-400">run {link.run_id}</span>
+          <li key={link.id} className="border-l-2 border-ink-200 pl-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="text-xs font-medium text-stone-900">{label}</span>
+              {link.disputed && <StateText tone="danger">disputed</StateText>}
+              <span className="meta text-stone-400">run {link.run_id}</span>
             </div>
-            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-stone-700">
               {link.summary}
             </p>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-stone-500">
               Finalized by {link.finalized_by_display || link.finalized_by} on{" "}
-              {new Date(link.finalized_at).toLocaleString()}
+              <time dateTime={link.finalized_at} className="font-mono tabular-nums">
+                {formatTimestamp(link.finalized_at)}
+              </time>
             </p>
           </li>
         ))}
-      </ul>
+      </ol>
     </div>
   );
 }
@@ -3042,12 +3024,12 @@ function DiscrepancyForm({
       onRaised();
     },
     onError: (err) =>
-      setError(err instanceof Error ? err.message : "Discrepancy could not be recorded."),
+      setError(err instanceof Error ? err.message : "Discrepancy could not be recorded"),
   });
 
   return (
     <form
-      className="space-y-2 border-t border-slate-100 pt-3"
+      className="space-y-2 border-t border-stone-100 pt-4"
       onSubmit={(event) => {
         event.preventDefault();
         if (explanation.trim()) {
@@ -3055,8 +3037,10 @@ function DiscrepancyForm({
         }
       }}
     >
-      <p className="label">{disputed ? "Flag another discrepancy" : "Flag a discrepancy"}</p>
-      <p className="text-xs text-slate-500">
+      <p className="text-sm font-medium text-stone-900">
+        {disputed ? "Flag another discrepancy" : "Flag a discrepancy"}
+      </p>
+      <p className="max-w-3xl text-xs leading-relaxed text-stone-500">
         Recording a discrepancy disputes this conclusion and returns the incident to
         unresolved review. The conclusion itself is immutable and is preserved for audit.
       </p>
@@ -3064,11 +3048,12 @@ function DiscrepancyForm({
         value={explanation}
         onChange={(event) => setExplanation(event.target.value)}
         rows={3}
-        placeholder="Explain what is wrong with this conclusion."
+        placeholder="Explain what is wrong with this conclusion"
         className="text-sm leading-relaxed"
       />
       {error && (
-        <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+        <p className="flex items-center gap-2 text-xs text-red-700">
+          <Icon name="alert-circle" size={14} className="text-red-600" />
           {error}
         </p>
       )}
@@ -3097,32 +3082,32 @@ function CausalFactorGroup({
       <p className="label">{label}</p>
       <ul className="space-y-2">
         {factors.map((factor) => (
-          <li key={factor.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-slate-900">{factor.title}</span>
-              <ClaimSupportBadge status={factor.support_status} />
-              {factor.challenge?.severity === "critical" && (
-                <span className="badge bg-rose-50 text-rose-700 ring-rose-200">
-                  critically challenged
-                </span>
-              )}
+          <li key={factor.id} className="rounded-lg border border-stone-200 bg-white px-4 py-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="text-sm font-medium text-stone-900">{factor.title}</span>
               {factor.advisory_rank !== null && (
-                <span className="badge bg-slate-100 text-slate-600 ring-slate-200">
-                  advisory rank {factor.advisory_rank}
-                </span>
+                <span className="meta">advisory rank {factor.advisory_rank}</span>
               )}
             </div>
-            <p className="mt-1 text-sm leading-relaxed text-slate-700">{factor.summary}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <ClaimSupportBadge status={factor.support_status} />
+              {factor.challenge?.severity === "critical" && (
+                <StateText tone="danger">critically challenged</StateText>
+              )}
+            </div>
+            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-stone-700">
+              {factor.summary}
+            </p>
             {factor.partial_support_acknowledgment && (
-              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50/70 px-2.5 py-1.5">
-                <p className="text-xs font-medium text-amber-800">Partial support</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-amber-900">
+              <div className="mt-3 border-l-2 border-amber-500 pl-3">
+                <p className="text-xs font-medium text-amber-700">Partial support</p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-700">
                   {factor.partial_support_acknowledgment}
                 </p>
               </div>
             )}
             {factor.challenge?.severity === "critical" && (
-              <div className="mt-2">
+              <div className="mt-3">
                 <ChallengePanel
                   challenge={factor.challenge}
                   onFocusEvidence={onFocusEvidence}
@@ -3130,20 +3115,22 @@ function CausalFactorGroup({
               </div>
             )}
             {factor.critical_challenge_override && (
-              <div className="mt-2 rounded-md border border-rose-200 bg-rose-50/70 px-2.5 py-1.5">
-                <p className="text-xs font-medium text-rose-800">
-                  Critical challenge unresolved — included with override (not definitive)
+              <div className="mt-3 border-l-2 border-red-500 pl-3">
+                <p className="text-xs font-medium text-red-700">
+                  Critical challenge unresolved: included with an override, not definitive
                 </p>
-                <p className="mt-0.5 text-xs leading-relaxed text-rose-900">
+                <p className="mt-1 text-xs leading-relaxed text-stone-700">
                   {factor.critical_challenge_override}
                 </p>
               </div>
             )}
             {factor.supporting_evidence.length > 0 && (
-              <EvidenceRefList
-                refs={factor.supporting_evidence}
-                onFocusEvidence={onFocusEvidence}
-              />
+              <div className="mt-2">
+                <EvidenceRefList
+                  refs={factor.supporting_evidence}
+                  onFocusEvidence={onFocusEvidence}
+                />
+              </div>
             )}
           </li>
         ))}
@@ -3155,18 +3142,13 @@ function CausalFactorGroup({
 function HumanAssumptionList({ assumptions }: { assumptions: HumanAssumption[] }) {
   return (
     <div className="space-y-2">
-      <p className="label flex items-center gap-2">
-        Human assumptions
-        <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
-          not evidence-backed
-        </span>
+      <p className="flex items-center gap-3">
+        <span className="label">Human assumptions</span>
+        <StateText tone="warning">not evidence-backed</StateText>
       </p>
-      <ul className="space-y-1.5">
+      <ul className="space-y-2 border-l-2 border-amber-500 pl-3">
         {assumptions.map((assumption) => (
-          <li
-            key={assumption.id}
-            className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-sm leading-relaxed text-amber-900"
-          >
+          <li key={assumption.id} className="text-sm leading-relaxed text-stone-800">
             {assumption.statement}
           </li>
         ))}
@@ -3302,8 +3284,8 @@ function ConclusionForm({
         err instanceof Error
           ? err.message
           : isSupersede
-            ? "Superseding conclusion could not be finalized."
-            : "Conclusion could not be finalized.",
+            ? "Superseding conclusion could not be finalized"
+            : "Conclusion could not be finalized",
       ),
   });
 
@@ -3311,25 +3293,19 @@ function ConclusionForm({
     <div
       className={
         isSupersede
-          ? "border-t border-violet-100 bg-violet-50/30"
-          : "border-t border-slate-200 bg-slate-50/40"
+          ? "border-t border-stone-200 shadow-[inset_2px_0_0_#2f4ea3]"
+          : "border-t border-stone-200 bg-stone-50"
       }
     >
-      <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 pt-4">
         <p
-          className={`text-xs font-semibold tracking-wide ${
-            isSupersede ? "text-violet-700" : "text-slate-500"
-          }`}
+          className={`text-sm font-medium ${isSupersede ? "text-ink-700" : "text-stone-900"}`}
         >
-          {isSupersede ? "Supersede this conclusion" : "Root Cause Conclusion"}
+          {isSupersede ? "Supersede this conclusion" : "Root cause conclusion"}
         </p>
-        {!isSupersede && (
-          <span className="badge bg-indigo-50 text-indigo-700 ring-indigo-200">
-            not finalized
-          </span>
-        )}
+        {!isSupersede && <StateText tone="neutral">not finalized</StateText>}
       </div>
-      <p className="px-5 pt-1 text-xs text-slate-500">
+      <p className="max-w-3xl px-5 pt-1 text-xs leading-relaxed text-stone-500">
         {isSupersede
           ? "Resolve this dispute by finalizing a new conclusion from this run's accepted, evidence-backed hypotheses (reinterpretation of the same evidence). The disputed conclusion is preserved for audit; authority moves to the new one. For new evidence, start a new analysis run and supersede from there."
           : "Accepting a hypothesis keeps it as credible; it does not declare a root cause. Finalize a conclusion from the accepted, evidence-backed hypotheses below by assigning exactly one failure mechanism plus any triggers and amplifying conditions. A finalized conclusion is immutable."}
@@ -3345,8 +3321,8 @@ function ConclusionForm({
         }}
       >
         {candidates.length > 0 && (
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-slate-700">Finalize as</span>
+          <label className="block space-y-2">
+            <span className="text-sm font-medium text-stone-700">Finalize as</span>
             <select
               value={selectedPredecessorId}
               onChange={(event) => setSelectedPredecessorId(event.target.value)}
@@ -3360,7 +3336,7 @@ function ConclusionForm({
                 </option>
               ))}
             </select>
-            <p className="text-xs text-slate-500">
+            <p className="max-w-3xl text-xs leading-relaxed text-stone-500">
               This run can resolve a disputed conclusion from earlier in the incident by
               superseding it with this run&apos;s evidence, or finalize a fresh
               conclusion. Authority moves to the superseding conclusion; the disputed
@@ -3369,7 +3345,7 @@ function ConclusionForm({
           </label>
         )}
         {eligible.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-3 text-xs text-slate-500">
+          <p className="rounded-lg border border-dashed border-stone-300 bg-white px-4 py-3 text-xs text-stone-500">
             No hypothesis is ready to finalize yet. Accept a hypothesis that has
             supported or partial evidence with verified citations first.
           </p>
@@ -3383,23 +3359,24 @@ function ConclusionForm({
               return (
                 <li
                   key={hypothesis.id}
-                  className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                  className="space-y-3 rounded-lg border border-stone-200 bg-white px-4 py-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="truncate text-sm font-medium text-slate-900">
+                    <div className="min-w-0">
+                      <span className="block truncate text-sm font-medium text-stone-900">
                         {hypothesis.title}
                       </span>
-                      <ClaimSupportBadge status={hypothesis.support_status} />
-                      {isCritical && (
-                        <span className="badge bg-rose-50 text-rose-700 ring-rose-200">
-                          critically challenged
-                        </span>
-                      )}
+                      <span className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                        <ClaimSupportBadge status={hypothesis.support_status} />
+                        {isCritical && (
+                          <StateText tone="danger">critically challenged</StateText>
+                        )}
+                      </span>
                     </div>
-                    <label className="flex items-center gap-2 text-xs text-slate-600">
+                    <label className="flex items-center gap-2 text-xs text-stone-600">
                       <span>Role</span>
                       <select
+                        className="h-8 w-auto py-0 pl-2 pr-8 text-xs"
                         value={role}
                         onChange={(event) =>
                           setRoles((current) => ({
@@ -3419,7 +3396,7 @@ function ConclusionForm({
                   </div>
 
                   {showAcknowledgment && (
-                    <label className="block space-y-1">
+                    <label className="block space-y-1 border-l-2 border-amber-500 pl-3">
                       <span className="text-xs font-medium text-amber-700">
                         Partial-support acknowledgment (required)
                       </span>
@@ -3432,7 +3409,7 @@ function ConclusionForm({
                           }))
                         }
                         rows={2}
-                        placeholder="Describe what the evidence supports and what remains uncertain."
+                        placeholder="Describe what the evidence supports and what remains uncertain"
                         aria-label={`Partial-support acknowledgment for ${hypothesis.title}`}
                         className="text-xs leading-relaxed"
                       />
@@ -3440,11 +3417,11 @@ function ConclusionForm({
                   )}
 
                   {showOverride && (
-                    <label className="block space-y-1">
-                      <span className="text-xs font-medium text-rose-700">
+                    <label className="block space-y-1 border-l-2 border-red-500 pl-3">
+                      <span className="text-xs font-medium text-red-700">
                         Critical-challenge override (required)
                       </span>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-stone-500">
                         This hypothesis has an unresolved critical challenge. To use it as
                         the failure mechanism, address the challenge here. The challenge is
                         preserved and the conclusion stays non-definitive.
@@ -3458,7 +3435,7 @@ function ConclusionForm({
                           }))
                         }
                         rows={2}
-                        placeholder="Explain why the critical challenge does not block this as the failure mechanism."
+                        placeholder="Explain why the critical challenge does not block this as the failure mechanism"
                         aria-label={`Critical-challenge override for ${hypothesis.title}`}
                         className="text-xs leading-relaxed"
                       />
@@ -3470,48 +3447,49 @@ function ConclusionForm({
           </ul>
         )}
 
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">Conclusion summary</span>
+        <label className="block space-y-2">
+          <span className="text-sm font-medium text-stone-700">Conclusion summary</span>
           <textarea
             value={summary}
             onChange={(event) => setSummary(event.target.value)}
             rows={3}
-            placeholder="Summarize the causal account drawn from the factors above."
+            placeholder="Summarize the causal account drawn from the factors above"
             className="text-sm leading-relaxed"
           />
         </label>
 
-        <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-slate-700">
-            Human assumptions <span className="font-normal text-slate-400">(optional)</span>
+        <label className="block space-y-2">
+          <span className="text-sm font-medium text-stone-700">
+            Human assumptions <span className="font-normal text-stone-500">(optional)</span>
           </span>
-          <p className="text-xs text-slate-500">
-            Unevidenced beliefs, one per line. These are recorded separately and labeled
-            as assumptions — they never render as evidence-backed causal factors.
+          <p className="max-w-3xl text-xs leading-relaxed text-stone-500">
+            Unevidenced beliefs, one per line. They are recorded separately and labeled as
+            assumptions. They never render as evidence-backed causal factors.
           </p>
           <textarea
             value={assumptionsText}
             onChange={(event) => setAssumptionsText(event.target.value)}
             rows={2}
-            placeholder="One assumption per line."
+            placeholder="One assumption per line"
             aria-label="Human assumptions"
             className="text-sm leading-relaxed"
           />
         </label>
 
         {failureMechanismCount > 1 && (
-          <p className="text-xs text-amber-600">
+          <p className="text-xs text-amber-700">
             Choose exactly one failure mechanism.
           </p>
         )}
         {failureMechanismCount === 1 && !qualificationsComplete && (
-          <p className="text-xs text-amber-600">
+          <p className="text-xs text-amber-700">
             Add the required partial-support acknowledgment or critical-challenge
             override for the factors above before finalizing.
           </p>
         )}
         {error && (
-          <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <p className="flex items-center gap-2 text-xs text-red-700">
+            <Icon name="alert-circle" size={14} className="text-red-600" />
             {error}
           </p>
         )}
@@ -3544,7 +3522,7 @@ function EvidenceGroup({
   onFocusEvidence: (ref: EvidenceRef) => void;
 }) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       <p className="label">{label}</p>
       <EvidenceRefList refs={refs} onFocusEvidence={onFocusEvidence} />
     </div>
@@ -3559,41 +3537,56 @@ function EvidenceRefList({
   onFocusEvidence: (ref: EvidenceRef) => void;
 }) {
   return (
-    <ul className="mt-1 space-y-1.5">
+    <ul className="mt-1 space-y-1">
       {refs.map((ref) => (
         <li key={ref.id}>
-          <button
-            type="button"
-            onClick={() => onFocusEvidence(ref)}
-            className="block w-full rounded-sm text-left text-xs leading-relaxed text-slate-500 hover:text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-          >
-            <CitationStatusBadge status={ref.verifier_status} />{" "}
-            <span className="font-medium text-slate-600">
-              {ref.source_name}:{ref.line_start}
-              {ref.line_end !== ref.line_start ? `-${ref.line_end}` : ""}
-            </span>{" "}
-            <CitationSnippet snippet={ref.snippet} />
-          </button>
+          <CitationButton evidenceRef={ref} onFocusEvidence={onFocusEvidence} />
         </li>
       ))}
     </ul>
   );
 }
 
+// One citation: status icon, the line address as a keycap, and the cited text.
+function CitationButton({
+  evidenceRef: ref,
+  onFocusEvidence,
+}: {
+  evidenceRef: EvidenceRef;
+  onFocusEvidence: (ref: EvidenceRef) => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onFocusEvidence(ref)}
+      className="-mx-2 flex w-[calc(100%+1rem)] items-start gap-2 rounded-md px-2 py-1 text-left text-xs leading-5 text-stone-600 transition-colors hover:bg-stone-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink-500/40"
+    >
+      <span className="flex h-5 shrink-0 items-center">
+        <CitationStatusBadge status={ref.verifier_status} />
+      </span>
+      <span className="cite mt-px shrink-0 whitespace-nowrap">
+        {ref.source_name}:{ref.line_start}
+        {ref.line_end !== ref.line_start ? `-${ref.line_end}` : ""}
+      </span>{" "}
+      <CitationSnippet snippet={ref.snippet} />
+    </button>
+  );
+}
+
 function CitationSnippet({ snippet }: { snippet: string }) {
   return (
-    <span className="whitespace-pre-wrap break-words font-mono leading-relaxed text-slate-500">
+    <span className="min-w-0 whitespace-pre-wrap break-words font-mono leading-5 text-stone-600">
       {snippet}
     </span>
   );
 }
 
 const CITATION_STATUS_LABEL: Record<EvidenceRef["verifier_status"], string> = {
-  verified: "Citation verified — resolves to its exact immutable artifact lines",
+  verified: "Citation verified: resolves to its exact immutable artifact lines",
   unverified: "Citation not yet verified",
-  artifact_missing: "Broken citation — the cited artifact is missing",
-  line_range_invalid: "Broken citation — the cited line range does not exist",
-  snippet_mismatch: "Broken citation — the snippet no longer matches the cited lines",
+  artifact_missing: "Broken citation: the cited artifact is missing",
+  line_range_invalid: "Broken citation: the cited line range does not exist",
+  snippet_mismatch: "Broken citation: the snippet no longer matches the cited lines",
 };
 
 function CitationStatusBadge({
@@ -3605,13 +3598,13 @@ function CitationStatusBadge({
   if (status === "verified") {
     return (
       <svg
-        className="inline-block shrink-0 text-emerald-600 align-[-1px]"
-        width="12"
-        height="12"
+        className="shrink-0 text-emerald-600"
+        width="14"
+        height="14"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="3"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
         role="img"
@@ -3623,16 +3616,16 @@ function CitationStatusBadge({
     );
   }
   const tone =
-    status === "unverified" ? "text-slate-400" : "text-rose-600";
+    status === "unverified" ? "text-stone-400" : "text-red-600";
   return (
     <svg
-      className={`inline-block shrink-0 ${tone} align-[-1px]`}
-      width="12"
-      height="12"
+      className={`shrink-0 ${tone}`}
+      width="14"
+      height="14"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2.4"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       role="img"
@@ -3648,12 +3641,12 @@ function CitationStatusBadge({
 
 function BulletGroup({ label, items, tip }: { label: string; items: string[]; tip?: string }) {
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5">
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
         <p className="label">{label}</p>
         {tip && <InfoTip text={tip} />}
       </div>
-      <ul className="list-disc space-y-1 pl-5 text-sm text-slate-700">
+      <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-stone-700 marker:text-stone-300">
         {items.map((item, index) => (
           <li key={index}>{item}</li>
         ))}
@@ -3681,31 +3674,31 @@ function RankingRationalePanel({
 }) {
   const reordered = advisoryRank !== null && advisoryRank !== builderRank;
   return (
-    <div className="space-y-2 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="label">How the agent ranked this</p>
-        <InfoTip text={GLOSSARY.whyThisRank} />
+    <div className="space-y-2 border-t border-stone-100 pt-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex items-center gap-2">
+          <p className="label">How the agent ranked this</p>
+          <InfoTip text={GLOSSARY.whyThisRank} />
+        </span>
         {advisoryRank !== null && (
           <Tip text={GLOSSARY.advisoryRank}>
-            <span className="badge cursor-help bg-indigo-50 text-indigo-700 ring-indigo-200">
-              plausibility #{advisoryRank}
-            </span>
+            <span className="meta cursor-help text-stone-600">plausibility #{advisoryRank}</span>
           </Tip>
         )}
         {reordered && (
           <Tip text={GLOSSARY.generatedOrder}>
-            <span className="cursor-help text-xs text-slate-500 underline decoration-dotted underline-offset-2">
+            <span className="meta cursor-help underline decoration-stone-300 decoration-dotted underline-offset-2">
               re-ranked from #{builderRank}
             </span>
           </Tip>
         )}
       </div>
-      <p className="text-sm leading-relaxed text-slate-700">{rationale.summary}</p>
-      <dl className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+      <p className="max-w-3xl text-sm leading-relaxed text-stone-700">{rationale.summary}</p>
+      <dl className="grid gap-x-6 gap-y-2 pt-1 sm:grid-cols-2">
         {RANKING_DIMENSION_LABELS.map(({ key, label }) => (
           <div key={key} className="text-xs">
-            <dt className="font-medium text-slate-500">{label}</dt>
-            <dd className="text-slate-700">{rationale[key]}</dd>
+            <dt className="text-stone-500">{label}</dt>
+            <dd className="mt-0.5 text-stone-700">{rationale[key]}</dd>
           </div>
         ))}
       </dl>
@@ -3723,30 +3716,38 @@ function ChallengePanel({
   const critical = challenge.severity === "critical";
   return (
     <div
-      className={`space-y-3 rounded-lg border p-3 ${
-        critical ? "border-rose-200 bg-rose-50/50" : "border-slate-200 bg-slate-50/60"
+      className={`space-y-4 border-l-2 py-1 pl-4 ${
+        critical ? "border-red-500" : "border-stone-200"
       }`}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="label">Stress test</p>
-        <InfoTip text={GLOSSARY.falsification} />
-        <ChallengeSeverityBadge severity={challenge.severity} />
+      <div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-2">
+            <p className="label">Stress test</p>
+            <InfoTip text={GLOSSARY.falsification} />
+          </span>
+          <span className="text-xs">
+            <ChallengeSeverityBadge severity={challenge.severity} />
+          </span>
+        </div>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-stone-700">
+          {challenge.challenged_claim}
+        </p>
       </div>
-      <p className="text-sm leading-relaxed text-slate-700">{challenge.challenged_claim}</p>
 
       {challenge.counterclaims.length > 0 && (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5">
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
             <p className="label">Points against it</p>
             <InfoTip text={GLOSSARY.counterclaims} />
           </div>
-          <ul className="space-y-2">
+          <ul className="space-y-3">
             {challenge.counterclaims.map((counter) => (
-              <li key={counter.id} className="text-sm text-slate-700">
-                <span className="flex flex-wrap items-center gap-2">
+              <li key={counter.id} className="text-sm text-stone-700">
+                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span>{counter.statement}</span>
                   {counter.assumption && (
-                    <span className="badge bg-amber-50 text-amber-700 ring-amber-200">assumption</span>
+                    <span className="text-xs text-amber-700">Assumption</span>
                   )}
                 </span>
                 {counter.evidence_refs.length > 0 && (
@@ -3772,10 +3773,10 @@ function ChallengePanel({
   );
 }
 
-const CHALLENGE_SEVERITY_BADGE: Record<ChallengeSeverity, { label: string; cls: string }> = {
-  critical: { label: "critical challenge", cls: "bg-rose-50 text-rose-700 ring-rose-200" },
-  material: { label: "material challenge", cls: "bg-amber-50 text-amber-700 ring-amber-200" },
-  minor: { label: "minor challenge", cls: "bg-slate-100 text-slate-600 ring-slate-200" },
+const CHALLENGE_SEVERITY_BADGE: Record<ChallengeSeverity, { label: string; tone: Tone }> = {
+  critical: { label: "critical challenge", tone: "danger" },
+  material: { label: "material challenge", tone: "warning" },
+  minor: { label: "minor challenge", tone: "neutral" },
 };
 
 const CHALLENGE_SEVERITY_TIP: Record<ChallengeSeverity, string> = {
@@ -3788,25 +3789,27 @@ function ChallengeSeverityBadge({ severity }: { severity: ChallengeSeverity }) {
   const config = CHALLENGE_SEVERITY_BADGE[severity];
   return (
     <Tip text={CHALLENGE_SEVERITY_TIP[severity]}>
-      <span className={`badge cursor-help ${config.cls}`}>{config.label}</span>
+      <StateText tone={config.tone} className="cursor-help">
+        {config.label}
+      </StateText>
     </Tip>
   );
 }
 
 function ReviewStatusBadge({ status }: { status: HypothesisReviewStatus }) {
-  const map: Record<HypothesisReviewStatus, { cls: string; label: string; tip: string }> = {
+  const map: Record<HypothesisReviewStatus, { tone: Tone; label: string; tip: string }> = {
     proposed: {
-      cls: "bg-slate-100 text-slate-600 ring-slate-200",
+      tone: "neutral",
       label: "needs your review",
       tip: GLOSSARY.reviewProposed,
     },
     accepted: {
-      cls: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+      tone: "success",
       label: "accepted",
       tip: GLOSSARY.reviewAccepted,
     },
     rejected: {
-      cls: "bg-rose-50 text-rose-700 ring-rose-200",
+      tone: "danger",
       label: "rejected",
       tip: GLOSSARY.reviewRejected,
     },
@@ -3814,31 +3817,37 @@ function ReviewStatusBadge({ status }: { status: HypothesisReviewStatus }) {
   const cfg = map[status];
   return (
     <Tip text={cfg.tip}>
-      <span className={`badge cursor-help ${cfg.cls}`}>{cfg.label}</span>
+      <StateText tone={cfg.tone} className="cursor-help">
+        {cfg.label}
+      </StateText>
     </Tip>
   );
 }
 
-const REMEDIATION_STATUS_BADGE: Record<RemediationStatus, { label: string; cls: string }> = {
-  proposed: { label: "proposed", cls: "bg-slate-100 text-slate-600 ring-slate-200" },
-  accepted: { label: "accepted", cls: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-  rejected: { label: "rejected", cls: "bg-rose-50 text-rose-700 ring-rose-200" },
-  deferred: { label: "deferred", cls: "bg-amber-50 text-amber-700 ring-amber-200" },
+const REMEDIATION_STATUS_BADGE: Record<RemediationStatus, { label: string; tone: Tone }> = {
+  proposed: { label: "proposed", tone: "neutral" },
+  accepted: { label: "accepted", tone: "success" },
+  rejected: { label: "rejected", tone: "danger" },
+  deferred: { label: "deferred", tone: "warning" },
 };
 
 function RemediationStatusBadge({ status }: { status: RemediationStatus }) {
   const config = REMEDIATION_STATUS_BADGE[status];
-  return <span className={`badge ${config.cls}`}>{config.label}</span>;
+  return (
+    <StateText tone={config.tone} className="text-xs">
+      {config.label}
+    </StateText>
+  );
 }
 
 const CLAIM_SUPPORT_BADGE: Record<
   ClaimSupportStatus,
-  { label: string; cls: string } | null
+  { label: string; tone: Tone } | null
 > = {
   unevaluated: null,
-  supported: { label: "supported", cls: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
-  partial: { label: "partial support", cls: "bg-amber-50 text-amber-700 ring-amber-200" },
-  unsupported: { label: "unsupported", cls: "bg-rose-50 text-rose-700 ring-rose-200" },
+  supported: { label: "supported", tone: "success" },
+  partial: { label: "partial support", tone: "warning" },
+  unsupported: { label: "unsupported", tone: "danger" },
 };
 
 const CLAIM_SUPPORT_TIP: Record<ClaimSupportStatus, string> = {
@@ -3855,7 +3864,9 @@ function ClaimSupportBadge({ status }: { status: ClaimSupportStatus }) {
   }
   return (
     <Tip text={CLAIM_SUPPORT_TIP[status]}>
-      <span className={`badge cursor-help ${config.cls}`}>{config.label}</span>
+      <StateText tone={config.tone} className="cursor-help">
+        {config.label}
+      </StateText>
     </Tip>
   );
 }
@@ -3870,12 +3881,9 @@ function SupportRationale({
   if (!rationale || status === "supported" || status === "unevaluated") {
     return null;
   }
-  const tone =
-    status === "unsupported"
-      ? "border-rose-200 bg-rose-50/60 text-rose-700"
-      : "border-amber-200 bg-amber-50/60 text-amber-700";
+  const rule = status === "unsupported" ? "border-red-500" : "border-amber-500";
   return (
-    <p className={`mt-1.5 rounded-md border px-2.5 py-1.5 text-xs leading-relaxed ${tone}`}>
+    <p className={`mt-2 max-w-3xl border-l-2 pl-3 text-xs leading-relaxed text-stone-600 ${rule}`}>
       {rationale}
     </p>
   );
@@ -3897,7 +3905,7 @@ function RunTimeline({
 
   if (timelineQuery.isPending) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         <Spinner /> Loading timeline…
       </div>
     );
@@ -3905,8 +3913,8 @@ function RunTimeline({
 
   if (timelineQuery.isError) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
-        Timeline candidates could not be loaded.
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-red-700">
+        Timeline candidates could not be loaded
       </div>
     );
   }
@@ -3914,7 +3922,7 @@ function RunTimeline({
   const events = timelineQuery.data ?? [];
   if (events.length === 0) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         No timeline candidates: the included evidence had no recognizable timestamps.
       </div>
     );
@@ -3922,35 +3930,26 @@ function RunTimeline({
 
   return (
     <CollapsibleSection title={`Timeline candidates · ${events.length}`}>
-      <ol className="divide-y divide-slate-100 px-2 pb-3 pt-1">
+      <ol className="divide-y divide-stone-100 px-5 pb-3">
         {events.map((event) => (
-          <li key={event.id} className="flex items-start gap-3 px-3 py-2.5">
-            <span className="mt-0.5 w-40 shrink-0 text-xs tabular-nums text-slate-500">
-              {event.normalized_ts
-                ? new Date(event.normalized_ts).toISOString().replace(".000Z", "Z")
-                : event.original_ts_text ?? "—"}
+          <li key={event.id} className="flex items-start gap-4 py-3">
+            <span className="w-44 shrink-0 pt-0.5">
+              <span className="block font-mono text-xs leading-5 tabular-nums text-stone-600">
+                {event.normalized_ts
+                  ? new Date(event.normalized_ts).toISOString().replace(".000Z", "Z")
+                  : event.original_ts_text ?? "no timestamp"}
+              </span>
               {event.uncertain && (
-                <span className="ml-1.5 badge bg-amber-50 text-amber-700 ring-amber-200">
+                <span className="mt-1 flex items-center gap-2 text-xs text-amber-700">
+                  <span className="badge-dot bg-amber-500" aria-hidden="true" />
                   inferred
                 </span>
               )}
             </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm text-slate-800">{event.description}</p>
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-sm leading-6 text-stone-900">{event.description}</p>
               {event.evidence_refs.map((ref) => (
-                <button
-                  type="button"
-                  key={ref.id}
-                  onClick={() => onFocusEvidence(ref)}
-                  className="mt-0.5 block w-full rounded-sm text-left text-xs leading-relaxed text-slate-500 hover:text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                >
-                  <CitationStatusBadge status={ref.verifier_status} />{" "}
-                  <span className="font-medium text-slate-600">
-                    {ref.source_name}:{ref.line_start}
-                    {ref.line_end !== ref.line_start ? `-${ref.line_end}` : ""}
-                  </span>{" "}
-                  <CitationSnippet snippet={ref.snippet} />
-                </button>
+                <CitationButton key={ref.id} evidenceRef={ref} onFocusEvidence={onFocusEvidence} />
               ))}
             </div>
           </li>
@@ -3976,7 +3975,7 @@ function RunImpact({
 
   if (impactQuery.isPending) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="flex items-center gap-2 border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         <Spinner /> Loading impact…
       </div>
     );
@@ -3984,8 +3983,8 @@ function RunImpact({
 
   if (impactQuery.isError) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-rose-600">
-        Impact analysis could not be loaded.
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-red-700">
+        Impact analysis could not be loaded
       </div>
     );
   }
@@ -3993,7 +3992,7 @@ function RunImpact({
   const claims = impactQuery.data ?? [];
   if (claims.length === 0) {
     return (
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+      <div className="border-t border-stone-200 px-5 py-3 text-xs text-stone-500">
         No impact recorded: the included evidence showed no observed incident impact.
       </div>
     );
@@ -4001,17 +4000,13 @@ function RunImpact({
 
   return (
     <CollapsibleSection title={`Impact · ${claims.length}`}>
-      <ul className="space-y-2 px-5 pb-3 pt-1">
+      <ul className="divide-y divide-stone-100 px-5 pb-3">
         {claims.map((claim) => (
-          <li key={claim.id} className="text-sm text-slate-700">
-            <span className="flex flex-wrap items-center gap-2">
-              <span>{claim.description}</span>
-              {claim.assumption && (
-                <span className="badge bg-amber-50 text-amber-700 ring-amber-200">
-                  assumption
-                </span>
-              )}
+          <li key={claim.id} className="py-3 text-sm text-stone-700">
+            <p className="max-w-3xl leading-6 text-stone-900">{claim.description}</p>
+            <span className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
               <ClaimSupportBadge status={claim.support_status} />
+              {claim.assumption && <span className="text-amber-700">Assumption</span>}
             </span>
             <SupportRationale
               status={claim.support_status}
@@ -4043,7 +4038,7 @@ function failureCodeLabel(code: string): string {
 const STAGE_WARNING: Record<string, { label: string; tip: string }> = {
   uncited_claim: {
     label: "uncited claim",
-    tip: "This stage produced a claim with no citation to your evidence. It stays visible but flagged — not treated as established fact.",
+    tip: "This stage produced a claim with no citation to your evidence. It stays visible but flagged, and it is not treated as established fact.",
   },
   unsupported_claim: {
     label: "unsupported claim",
@@ -4066,35 +4061,40 @@ const STAGE_WARNING: Record<string, { label: string; tip: string }> = {
 function StageWarningBadge({ code }: { code: string }) {
   const cfg = STAGE_WARNING[code];
   const label = cfg?.label ?? code.replace(/_/g, " ");
-  const tip = cfg?.tip ?? "This stage was flagged for review — open the run diagnostics for detail.";
+  const tip = cfg?.tip ?? "This stage was flagged for review. Open the run diagnostics for detail.";
   return (
     <Tip text={tip}>
-      <span className="badge cursor-help bg-amber-50 text-amber-700 ring-amber-200">{label}</span>
+      <span className="meta cursor-help text-amber-700">{label}</span>
     </Tip>
   );
 }
 
 function RunStatusBadge({ status }: { status: RunStatus }) {
-  const map: Record<RunStatus, string> = {
-    queued: "bg-slate-100 text-slate-600 ring-slate-200",
-    running: "bg-amber-50 text-amber-700 ring-amber-200",
-    succeeded: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-    failed: "bg-rose-50 text-rose-700 ring-rose-200",
+  const map: Record<RunStatus, { badge: string; dot: string }> = {
+    queued: { badge: "bg-stone-50 text-stone-600 ring-stone-200", dot: "bg-stone-400" },
+    running: { badge: "bg-amber-50 text-amber-700 ring-amber-200", dot: "bg-amber-500" },
+    succeeded: { badge: "bg-emerald-50 text-emerald-700 ring-emerald-200", dot: "bg-emerald-500" },
+    failed: { badge: "bg-red-50 text-red-700 ring-red-200", dot: "bg-red-500" },
   };
-  return <span className={`badge ${map[status]}`}>{status}</span>;
+  return (
+    <span className={`badge ${map[status].badge}`}>
+      <span className={`badge-dot ${map[status].dot}`} aria-hidden="true" />
+      {status}
+    </span>
+  );
 }
 
 function StageStatusIcon({ status }: { status: StageStatus | undefined }) {
   if (status === "succeeded") {
     return (
-      <svg className="text-emerald-600" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-label="succeeded">
+      <svg className="text-emerald-600" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="succeeded">
         <path d="M20 6 9 17l-5-5" />
       </svg>
     );
   }
   if (status === "failed") {
     return (
-      <svg className="text-rose-600" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-label="failed">
+      <svg className="text-red-600" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="failed">
         <path d="M18 6 6 18" />
         <path d="m6 6 12 12" />
       </svg>
@@ -4103,7 +4103,7 @@ function StageStatusIcon({ status }: { status: StageStatus | undefined }) {
   if (status === "running") {
     return <Spinner />;
   }
-  return <span className="inline-block h-2.5 w-2.5 rounded-full bg-slate-300" aria-label="pending" />;
+  return <span className="badge-dot bg-stone-300" aria-label="pending" />;
 }
 
 function StageTiming({ event }: { event: RunStageEvent | undefined }) {
@@ -4126,19 +4126,35 @@ const SectionToggleContext = createContext<ToggleCommand>(null);
 function Chevron({ open }: { open: boolean }) {
   return (
     <svg
-      className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-90" : ""}`}
-      width="14"
-      height="14"
+      className={`shrink-0 text-stone-400 transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2.2"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
       <path d="m9 18 6-6-6-6" />
     </svg>
+  );
+}
+
+// Splits "Timeline candidates · 6" so the count reads as mono meta. The text stays the same.
+function SectionTitle({ title }: { title: string }) {
+  const split = title.lastIndexOf(" · ");
+  if (split === -1) {
+    return <span className="text-sm font-medium text-stone-900">{title}</span>;
+  }
+  return (
+    <span className="text-sm font-medium text-stone-900">
+      {title.slice(0, split)}
+      <span className="font-mono text-xs font-normal tabular-nums text-stone-500">
+        {title.slice(split)}
+      </span>
+    </span>
   );
 }
 
@@ -4179,7 +4195,7 @@ function CollapsibleSection({
           type="button"
           onClick={() => setOpen((value) => !value)}
           aria-expanded={open}
-          className="flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+          className="-ml-1 flex items-center gap-1 rounded-md py-1 pl-1 pr-2 text-xs font-medium text-stone-500 transition-colors hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-ink-500/40"
         >
           <Chevron open={open} />
           {title}
@@ -4190,23 +4206,18 @@ function CollapsibleSection({
   }
 
   return (
-    <div className="border-t border-slate-200">
+    <div className="border-t border-stone-200">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-5 py-3 text-left transition hover:bg-slate-50/60 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500/30"
+        className="flex w-full items-center justify-between gap-2 px-5 py-3 text-left transition-colors hover:bg-stone-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ink-500/40"
       >
         <span className="flex items-center gap-2">
           <Chevron open={open} />
-          <span className="text-xs font-semibold tracking-wide text-slate-500">
-            {title}
-          </span>
+          <SectionTitle title={title} />
         </span>
-        <span className="flex items-center gap-2">
-          {right}
-          <span className="text-xs text-slate-400">{open ? "Hide" : "Show"}</span>
-        </span>
+        {right && <span className="flex items-center gap-2">{right}</span>}
       </button>
       {open && children}
     </div>
@@ -4223,11 +4234,13 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-3">
+    <section className="space-y-4">
       <div className="flex items-end justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h2>
-          {description && <p className="mt-0.5 text-sm text-slate-600">{description}</p>}
+          <h2 className="section-title">{title}</h2>
+          {description && (
+            <p className="mt-1 max-w-3xl text-sm text-stone-600">{description}</p>
+          )}
         </div>
       </div>
       {children}
@@ -4238,14 +4251,154 @@ function Section({
 function Spinner() {
   return (
     <svg
-      className="animate-spin text-slate-500"
+      className="inline-block shrink-0 animate-spin text-stone-400"
       width="14"
       height="14"
       viewBox="0 0 24 24"
       fill="none"
+      aria-hidden="true"
     >
-      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeOpacity="0.25" />
-      <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" strokeOpacity="0.25" />
+      <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
+}
+
+type Tone = "success" | "warning" | "danger" | "neutral";
+
+const TONE_TEXT: Record<Tone, string> = {
+  success: "text-emerald-700",
+  warning: "text-amber-700",
+  danger: "text-red-700",
+  neutral: "text-stone-600",
+};
+
+const TONE_DOT: Record<Tone, string> = {
+  success: "bg-emerald-500",
+  warning: "bg-amber-500",
+  danger: "bg-red-500",
+  neutral: "bg-stone-400",
+};
+
+// A state as a dot and a word. Used in place of colored pills.
+function StateText({
+  tone,
+  className = "",
+  children,
+}: {
+  tone: Tone;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-2 whitespace-nowrap text-xs font-medium ${TONE_TEXT[tone]} ${className}`}
+    >
+      <span className={`badge-dot ${TONE_DOT[tone]}`} aria-hidden="true" />
+      {children}
+    </span>
+  );
+}
+
+type IconName =
+  | "arrow-left"
+  | "alert-circle"
+  | "alert-triangle"
+  | "info"
+  | "lock"
+  | "check"
+  | "x"
+  | "corner-down-right";
+
+const ICON_PATHS: Record<IconName, React.ReactNode> = {
+  "arrow-left": (
+    <>
+      <path d="M19 12H5" />
+      <path d="m12 19-7-7 7-7" />
+    </>
+  ),
+  "alert-circle": (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 8v4" />
+      <path d="M12 16h.01" />
+    </>
+  ),
+  "alert-triangle": (
+    <>
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </>
+  ),
+  check: <path d="M20 6 9 17l-5-5" />,
+  x: (
+    <>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </>
+  ),
+  "corner-down-right": (
+    <>
+      <path d="m15 10 5 5-5 5" />
+      <path d="M4 4v7a4 4 0 0 0 4 4h12" />
+    </>
+  ),
+};
+
+// Lucide line icons: one stroke, and the color of the surrounding text role.
+function Icon({
+  name,
+  size = 16,
+  className = "text-stone-400",
+  label,
+}: {
+  name: IconName;
+  size?: number;
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <svg
+      className={`shrink-0 ${className}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
+
+// One timestamp format for the page: 2026-05-09 14:32, local time.
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
 }
