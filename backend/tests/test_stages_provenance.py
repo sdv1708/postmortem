@@ -15,7 +15,7 @@ from postmortem.retrieval import (
 )
 from postmortem.schemas import AnalysisRunCreate, ArtifactCreate, IncidentCreate
 from postmortem.services import AnalysisService, ArtifactService, IncidentService
-from postmortem.verification import ClaimSupportJudgment, ClaimSupportStatus
+from postmortem.verification import ClaimSupportStatus
 
 from tests._fakes import (
     FakeClaimSupportVerifier,

@@ -18,7 +18,16 @@ const API_TOKEN = process.env.POSTMORTEM_API_TOKEN ?? "";
 
 // Each server instance keeps its own mutation limit per IP.
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_MUTATIONS = 30;
+const DEFAULT_MAX_MUTATIONS = 30;
+
+// Server-only override. The e2e suite sends more than 30 mutations a minute from one
+// IP, so the e2e stack raises the limit. A missing or invalid value keeps the default.
+function maxMutationsFromEnv(raw: string | undefined): number {
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_MUTATIONS;
+}
+
+const RATE_LIMIT_MAX_MUTATIONS = maxMutationsFromEnv(process.env.POSTMORTEM_BFF_RATE_LIMIT);
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function rateLimited(ip: string): boolean {

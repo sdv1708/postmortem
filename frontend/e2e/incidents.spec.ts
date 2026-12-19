@@ -41,6 +41,9 @@ test("create incident and view it in the workflow hub", async ({ page }) => {
   await expect(page.getByRole("rowheader", { name: "2" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "14:32 api 500s spike" })).toBeVisible();
 
+  // The upload input stays disabled until the add-evidence mutation settles, and a
+  // file picked while it is disabled is ignored.
+  await expect(page.getByLabel("Upload files")).toBeEnabled();
   await page.getByLabel("Upload files").setInputFiles({
     name: "deploy-notes.txt",
     mimeType: "text/plain",
@@ -86,7 +89,8 @@ test("create incident and view it in the workflow hub", async ({ page }) => {
 
   await page.getByRole("button", { name: "api-errors.log Logs 2 lines" }).click();
   await expect(page.getByText("Locked · in analysis")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Delete" })).toBeDisabled();
+  // `exact` keeps the artifact's Delete apart from the page's "Delete incident".
+  await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
 
   await page.getByLabel("Incident status").selectOption("resolved");
   await expect(page.getByLabel("Incident status")).toHaveValue("resolved");
@@ -240,7 +244,9 @@ test("seed the canonical demo scenario and review its multi-hypothesis postmorte
   // The first option is a placeholder.
   await remediationLink.selectOption({ index: 1 });
   await page.getByRole("button", { name: "Accept proposal" }).first().click();
-  await expect(page.getByText(/Decided by human/).first()).toBeVisible();
+  // The decision records the acting principal. The e2e stack runs with dev bypass,
+  // whose default principal id is "single-user" (backend/postmortem/config.py).
+  await expect(page.getByText(/Decided by single-user/).first()).toBeVisible();
 
   const remediationClean = await Promise.all([
     page.waitForEvent("download"),
@@ -463,7 +469,8 @@ test("home page links into the incident list", async ({ page }) => {
   await page.goto(BASE);
   await page.getByRole("link", { name: "View incidents" }).click();
   await expect(page).toHaveURL(/\/incidents$/);
-  await expect(page.getByRole("heading", { name: "Incidents" })).toBeVisible();
+  // `exact` keeps the page title apart from the "No incidents yet" empty state.
+  await expect(page.getByRole("heading", { name: "Incidents", exact: true })).toBeVisible();
 });
 
 test("timeline preserves explicit offsets across precisions and flags malformed zones", async ({

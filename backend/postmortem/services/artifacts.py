@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Artifact
 from ..schemas import ArtifactCreate, ArtifactLine, ArtifactRead, ArtifactReplace
-from .incidents import IncidentNotFoundError, IncidentService
+from .incidents import IncidentService
 
 
 class ArtifactNotFoundError(LookupError):
