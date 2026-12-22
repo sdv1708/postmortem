@@ -2,18 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Direction: forensic, exact, unhurried. A case file on the reviewer's desk.
+ * - Surfaces: Tailwind `stone`, a grey with a faint paper warmth. No hue gradients.
+ * - Accent: `ink` (tailwind.config.ts), a blue-black pen color. It marks the primary
+ *   selection, links, focus, and evidence citations. Nothing else.
+ * - Type: IBM Plex Sans for the interface, IBM Plex Mono for line numbers, ids,
+ *   and figures, Newsreader for page titles only.
+ * - Signature: the citation keycap (`.cite`), a small mono `L12` tag in ink.
+ */
 :root {
   color-scheme: light;
-  --bg: #f7f8fa;
+  --paper: #f7f6f3;
   --surface: #ffffff;
-  --border: #e5e7eb;
-  --border-strong: #d4d4d8;
-  --text: #0f172a;
-  --text-muted: #64748b;
-  --text-subtle: #94a3b8;
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --ring: rgba(79, 70, 229, 0.18);
+  --raised: #f3f2ee;
+  --hairline: rgba(28, 25, 23, 0.09);
+  --text: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #78716c;
+  --ink: #2f4ea3;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Nudge the whole UI up a touch for readability. Tailwind sizes are rem-based, so
@@ -24,70 +32,116 @@ html {
 
 html,
 body {
-  background-color: var(--bg);
-  background-image:
-    radial-gradient(at 100% 0%, rgba(79, 70, 229, 0.06) 0px, transparent 50%),
-    radial-gradient(at 0% 100%, rgba(14, 165, 233, 0.05) 0px, transparent 50%);
-  background-attachment: fixed;
+  background-color: var(--paper);
   color: var(--text);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  font-feature-settings: "ss02";
+}
+
+::selection {
+  background-color: #e2e8f6;
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 input,
 textarea,
 select {
-  @apply w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm transition;
+  @apply w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition-colors;
 }
 
 input:focus,
 textarea:focus,
 select:focus {
-  @apply border-indigo-500 outline-none ring-4 ring-indigo-500/15;
+  @apply border-ink-500 outline-none ring-2 ring-ink-500/15;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  @apply w-auto accent-ink-600;
 }
 
 input[type="file"] {
-  @apply cursor-pointer py-1.5 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-white hover:file:bg-slate-700;
+  @apply cursor-pointer py-1.5 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-stone-900 file:px-3 file:py-1 file:text-xs file:font-medium file:text-stone-50 hover:file:bg-stone-700;
 }
 
 textarea {
   @apply min-h-[6rem] leading-6;
 }
 
-.button-primary {
-  @apply inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white shadow-sm transition hover:bg-slate-700 focus:outline-none focus:ring-4 focus:ring-slate-900/15 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:shadow-none;
-}
+@layer components {
+  /* Buttons: one height, one radius. Hover is a color step, press is a tiny scale. */
+  .button-primary {
+    @apply inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3.5 text-sm font-medium text-stone-50 shadow-[0_1px_2px_rgba(28,25,23,0.16)] transition-[background-color,transform] hover:bg-stone-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-stone-200 disabled:text-stone-500 disabled:shadow-none disabled:active:scale-100;
+  }
 
-.button-secondary {
-  @apply inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-900/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400;
-}
+  .button-secondary {
+    @apply inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 text-sm font-medium text-stone-800 transition-[background-color,border-color,transform] hover:border-stone-400 hover:bg-stone-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:border-stone-200 disabled:bg-stone-50 disabled:text-stone-400 disabled:active:scale-100;
+  }
 
-.button-danger {
-  @apply inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-white px-4 text-sm font-medium text-rose-600 shadow-sm transition hover:border-rose-300 hover:bg-rose-50 focus:outline-none focus:ring-4 focus:ring-rose-500/15 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 disabled:border-slate-200;
-}
+  .button-danger {
+    @apply inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 text-sm font-medium text-red-700 transition-[background-color,border-color,transform] hover:border-red-300 hover:bg-red-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:border-stone-200 disabled:bg-stone-50 disabled:text-stone-400 disabled:active:scale-100;
+  }
 
-.card {
-  @apply rounded-xl border border-slate-200 bg-white shadow-sm;
-}
+  /* Surfaces: a hairline and a near-flat shadow. Depth comes from surface steps. */
+  .card {
+    @apply rounded-xl border border-stone-200 bg-white shadow-[0_1px_2px_rgba(28,25,23,0.04)];
+  }
 
-.card-padded {
-  @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm;
-}
+  .card-padded {
+    @apply rounded-xl border border-stone-200 bg-white p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04)];
+  }
 
-.badge {
-  @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset;
-}
+  /* Tags, not pills. A small radius and a hairline ring. */
+  .badge {
+    @apply inline-flex h-5 items-center gap-1.5 whitespace-nowrap rounded-[5px] px-1.5 text-xs font-medium ring-1 ring-inset;
+  }
 
-.badge-dot {
-  @apply h-1.5 w-1.5 rounded-full;
-}
+  .badge-dot {
+    @apply h-1.5 w-1.5 shrink-0 rounded-full;
+  }
 
-/* Section labels: sentence case, not shouty all-caps. Slightly larger and higher
-   contrast than before so the many small headings on the Review Surface stay legible. */
-.label {
-  @apply text-xs font-semibold tracking-wide text-slate-600;
+  /* Section labels: sentence case, no tracking. */
+  .label {
+    @apply text-xs font-medium text-stone-500;
+  }
+
+  /* Page titles use the display serif. Nothing else does. */
+  .page-title {
+    @apply font-display text-[2.125rem] font-normal leading-[1.15] tracking-[-0.01em] text-stone-900;
+  }
+
+  /* Section headings inside a page. */
+  .section-title {
+    @apply text-base font-medium text-stone-900;
+  }
+
+  /* Ids, counts, timestamps, and other meta: quiet mono. */
+  .meta {
+    @apply font-mono text-xs tabular-nums text-stone-500;
+  }
+
+  /* Signature: the citation keycap. Use it only where a claim points at evidence lines. */
+  .cite {
+    @apply inline-flex h-[18px] items-center rounded-[4px] border border-ink-200 bg-ink-50 px-1 font-mono text-[11px] font-medium tabular-nums leading-none text-ink-700;
+  }
+
+  /* An evidence line that a claim cites: an ink rule at the left and a faint ink wash. */
+  .line-cited {
+    @apply bg-ink-50 shadow-[inset_2px_0_0_#2f4ea3];
+  }
+
+  .link {
+    @apply font-medium text-ink-700 underline-offset-2 transition-colors hover:text-ink-800 hover:underline;
+  }
 }
 
 /* Scrollbar styling */
@@ -99,13 +153,13 @@ textarea {
   background: transparent;
 }
 .scroll-area::-webkit-scrollbar-thumb {
-  background: #e2e8f0;
+  background: #e7e5e4;
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 .scroll-area::-webkit-scrollbar-thumb:hover {
-  background: #cbd5e1;
+  background: #d6d3d1;
   background-clip: padding-box;
   border: 2px solid transparent;
 }
