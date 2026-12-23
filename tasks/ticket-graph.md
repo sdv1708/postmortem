@@ -8,9 +8,10 @@ Each ticket is one narrow path that can be run and observed. The "Proof" column 
 
 ## Preconditions
 
-- PR 77 (the CI pipeline) is merged, so that each ticket has CI.
-- An integration branch exists, made from `origin/main`. `main` and the hosted demo do not change until ticket 35.
-- `CLAUDE.md` exists with the check commands. It is written in the planning session, not in a ticket.
+- Done: PR 77 (the CI pipeline) merged on 2026-12-23, so each ticket has CI.
+- Done: `CLAUDE.md` holds the check commands.
+- Open: the design documents (this file, the ADRs, the glossary section, `CLAUDE.md`) must be on `main` before a ticket starts, because the tickets cite them.
+- Open: an integration branch, made from `main`. `main` and the hosted demo do not change until ticket 35.
 
 ## Graph
 

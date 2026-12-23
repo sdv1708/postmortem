@@ -15,7 +15,7 @@ Rule for each phase: the phase ends with a number from the benchmark harness, no
 - [x] Headline metric: typed fields on each hypothesis (root-cause component, fault category, onset time), scored by code with no judge.
 - [x] Frontend: not frozen. The owner wants a product with good product sense and redesigned the UI in PR 76 (direction: a case file, forensic and exact). Round 2 settles the product loop and the screens, including a dashboard for cost and metrics.
 - [x] The audit PDF is dropped as a work list (owner, 2026-12-23). The points that overlap with the review stay in `tasks/architecture-review.md` under the review's own numbers.
-- [x] Defaults accepted with no objection: Postgres 16 with Alembic; a worker with a Postgres queue; portable Postgres on `D:`; PR 77 merges first (PR 75 is merged); the model role stays "Falsifier"; a replaced ADR is deleted; the rename waits.
+- [x] Defaults accepted with no objection: Postgres 16 with Alembic; a worker with a Postgres queue; portable Postgres on `D:`; PR 75, PR 76, and PR 77 are merged; the model role stays "Falsifier"; a replaced ADR is deleted; the rename waits.
 - [x] All tools, data, and caches go on `D:`.
 
 ## Decisions settled in grilling round 2 (2026-12-23)
@@ -32,7 +32,9 @@ Rule for each phase: the phase ends with a number from the benchmark harness, no
 ## Facts that constrain the design
 - Dev machine: Intel i7-8750H (6 cores), 15.8 GB memory, GTX 1050 Ti with 4 GB. `C:` is a 119 GB SSD with about 4 GB free. `D:` is a 932 GB hard disk, so random writes and database commits are slow there.
 - No local model inference: 4 GB of GPU memory cannot run a model that calls tools reliably.
-- `/implement-ticket` reads its gate commands from a Checks table in `CLAUDE.md` in the work folder. This repository has `AGENTS.md` only.
+- The owner builds each ticket with `/implement`. `CLAUDE.md` holds the check commands. Claude Code does not load `AGENTS.md` now that `CLAUDE.md` exists.
+- The merge of PR 77 on 2026-12-23 found that `main` did not import: a merge commit inside PR 75 had dropped parts of its lease code. PR 77 restored 5 backend files to the content of commit `9a79b61`. `main` now has a lease and a heartbeat for runs of the Baseline Chain, and startup reconciliation fails abandoned runs only. Finding S3 of the review describes commit `bb978a6`, before that change.
+- The end-to-end CI job runs on `ubuntu-24.04`, because Playwright 1.56.1 does not support `ubuntu-26.04`.
 
 ## Decisions settled in grilling round 3 (2026-12-23)
 - [x] Proof for each ticket: acceptance tests written first by a separate agent; a score on real RE3 cases for each ticket that touches the investigator; replay tests from recorded trajectories; scorer checks that fail a wrong-cause answer; a click-through from the second ticket on, which adds the trace page. The first ticket proves itself with a command that prints the trajectory and the score for 1 real case.
@@ -46,7 +48,7 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ## Phase 0: remove the traps (small)
 - [ ] Make the app a factory. Remove `app = create_app()` at `app.py:120`; start with `uvicorn --factory`. Test: an import of `postmortem.app` opens no database.
-- [ ] Start new work from `origin/main`. It now has PR 75 (budget, record, and run lifecycle fixes) and PR 76 (the UI redesign). The branch `ci/github-actions` has neither.
+- [x] Start new work from `main`. It has PR 75 (budget, record, and run lifecycle fixes), PR 76 (the UI redesign), and PR 77 (the CI pipeline), merged on 2026-12-23.
 - [ ] Use one default model in `config.py`, `render.yaml`, and the README.
 - [ ] README: replace "Measured results" with a short statement of what the offline replay proves. Remove each claim that has a sample of 1 or 3.
 - [ ] Split each artifact body one time in `_verify_citations` (removes the quadratic check).
