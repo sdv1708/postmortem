@@ -470,6 +470,7 @@ export interface ModelCallRecord {
   input_hash: string | null;
   output_hash: string | null;
   usage: Record<string, unknown> | null;
+  outcome: string;
   structured_output: Record<string, unknown> | null;
   retrieval_trace_id: string | null;
   created_at: string;

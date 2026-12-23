@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -51,6 +52,7 @@ from ..services import (
     IncidentNotFoundError,
     NoArtifactsError,
     PostmortemNotFoundError,
+    RUN_LEASE_TTL_SECONDS,
     RetrievalBudgetExceededError,
     RemediationLinkNotFoundError,
     RemediationProposalNotFoundError,
@@ -63,6 +65,7 @@ from ..services import (
     hypothesis_read,
     impact_claim_read,
     remediation_proposal_read,
+    renew_run_lease,
     reviewer_note_read,
     timeline_event_read,
 )
@@ -80,8 +83,34 @@ router = APIRouter(
 )
 
 
+def _run_lease_heartbeat(
+    session_factory: sessionmaker[Session],
+    run_id: str,
+    owner_id: str,
+    stop_event: threading.Event,
+    *,
+    interval_seconds: float,
+) -> None:
+    while not stop_event.wait(interval_seconds):
+        heartbeat_session = session_factory()
+        try:
+            if renew_run_lease(heartbeat_session, run_id, owner_id):
+                heartbeat_session.commit()
+            else:
+                heartbeat_session.rollback()
+                return
+        except Exception:
+            heartbeat_session.rollback()
+        finally:
+            heartbeat_session.close()
+
+
 def execute_analysis_run_background(
-    session_factory: sessionmaker[Session], run_id: str, settings: Settings | None = None
+    session_factory: sessionmaker[Session],
+    run_id: str,
+    settings: Settings | None = None,
+    *,
+    owner_id: str | None = None,
 ) -> None:
     # Build the generation client inside the worker's own database session.
     settings = settings or Settings.from_env()
@@ -94,8 +123,20 @@ def execute_analysis_run_background(
         run_id=run_id,
         model_provider=client.label,
     )
+    stop_event = threading.Event()
+    heartbeat: threading.Thread | None = None
+    if owner_id is not None:
+        heartbeat = threading.Thread(
+            target=_run_lease_heartbeat,
+            args=(session_factory, run_id, owner_id, stop_event),
+            kwargs={"interval_seconds": max(1.0, RUN_LEASE_TTL_SECONDS / 3)},
+            daemon=True,
+        )
+        heartbeat.start()
     try:
-        AnalysisService(session, llm_client=client).execute_run(run_id, commit_progress=True)
+        AnalysisService(session, llm_client=client, owner_id=owner_id).execute_run(
+            run_id, commit_progress=True
+        )
         session.commit()
         log_event(logger, logging.INFO, "analysis_run_background_completed", run_id=run_id)
     except Exception as exc:
@@ -119,6 +160,9 @@ def execute_analysis_run_background(
         log_event(logger, logging.ERROR, "analysis_run_background_failed", run_id=run_id)
         raise
     finally:
+        stop_event.set()
+        if heartbeat is not None:
+            heartbeat.join(timeout=2.0)
         session.close()
 
 
@@ -127,9 +171,13 @@ def schedule_analysis_run(
     session_factory: sessionmaker[Session],
     run_id: str,
     settings: Settings,
+    *,
+    owner_id: str | None = None,
 ) -> None:
     log_event(logger, logging.INFO, "analysis_run_background_scheduled", run_id=run_id)
-    background_tasks.add_task(execute_analysis_run_background, session_factory, run_id, settings)
+    background_tasks.add_task(
+        execute_analysis_run_background, session_factory, run_id, settings, owner_id=owner_id
+    )
 
 
 @router.post("", response_model=AnalysisRunRead, status_code=status.HTTP_201_CREATED)
@@ -143,7 +191,8 @@ def start_analysis_run(
     """Queue an analysis run and return its ID for status polling."""
     try:
         client = build_llm_client(request.app.state.settings)
-        run = AnalysisService(db, llm_client=client).start_run(
+        owner_id = getattr(request.app.state, "instance_id", None)
+        run = AnalysisService(db, llm_client=client, owner_id=owner_id).start_run(
             incident_id, payload, execute_inline=False
         )
         # Commit the run and evidence locks before the background session reads them.
@@ -155,6 +204,7 @@ def start_analysis_run(
                 request.app.state.session_factory,
                 run.id,
                 request.app.state.settings,
+                owner_id=owner_id,
             )
         else:
             scheduler(background_tasks, request.app.state.session_factory, run.id)

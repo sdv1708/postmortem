@@ -463,7 +463,7 @@ def ensure_schema_compatibility(engine: Engine) -> None:
     if "evidence_refs" not in inspector.get_table_names():
         return
 
-    # Older runs have neither failure diagnostics nor a recorded reasoning budget.
+    # Older runs have neither failure diagnostics, reasoning budgets, nor leases.
     _add_columns_if_missing(
         engine,
         inspector,
@@ -472,7 +472,16 @@ def ensure_schema_compatibility(engine: Engine) -> None:
             "failure_code": "VARCHAR(48)",
             "failed_substep": "VARCHAR(128)",
             "reasoning_budget": "JSON",
+            "owner_id": "VARCHAR(128)",
+            "lease_expires_at": "TIMESTAMP",
         },
+    )
+
+    _add_columns_if_missing(
+        engine,
+        inspector,
+        "model_call_records",
+        {"outcome": "VARCHAR(32) NOT NULL DEFAULT 'succeeded'"},
     )
 
     # Historical evaluations used multi-pass analysis and recorded no cost metrics.
@@ -631,6 +640,11 @@ def ensure_schema_compatibility(engine: Engine) -> None:
         for column, index in _EVIDENCE_REF_INDEXES.items():
             connection.execute(
                 text(f"CREATE INDEX IF NOT EXISTS {index} ON evidence_refs ({column})")
+            )
+    if "analysis_runs" in inspect(engine).get_table_names():
+        with engine.begin() as connection:
+            connection.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_analysis_runs_owner_id ON analysis_runs (owner_id)")
             )
     if "action_items" in inspect(engine).get_table_names():
         with engine.begin() as connection:

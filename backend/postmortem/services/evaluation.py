@@ -612,12 +612,18 @@ def _usage_tokens(usage: dict | None) -> int:
     if not usage:
         return 0
     total = 0
+    has_breakdown = False
     for keys in (_INPUT_TOKEN_KEYS, _OUTPUT_TOKEN_KEYS):
         for key in keys:
             value = usage.get(key)
-            if isinstance(value, (int, float)):
+            if not isinstance(value, bool) and isinstance(value, (int, float)):
                 total += int(value)
+                has_breakdown = True
                 break
+    if not has_breakdown:
+        fallback = usage.get("total_tokens")
+        if not isinstance(fallback, bool) and isinstance(fallback, (int, float)):
+            return int(fallback)
     return total
 
 
