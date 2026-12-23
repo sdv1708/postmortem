@@ -1,3 +1,113 @@
+# Re-architecture after the 2026-12-22 review
+
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). No application code changed yet.**
+
+Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
+
+## Decisions settled in grilling round 1 (2026-12-23)
+- [x] Purpose: an engineering showcase. The bar is measured results on public benchmarks plus the architecture. `client-brief.md` no longer binds.
+- [x] Reasoning: a bounded investigator loop with typed tools replaces the fixed prompt chain. Tool design, context management, and data indexing are the parts to show.
+- [x] Rebuild: new subpackages beside the old pipeline in this repository. The old pipeline stays runnable as the baseline `chain-v1` until the comparison is published. Reuse of old code is optional.
+- [x] Data: discard all current data, including the hosted Neon database. Start from a fresh migration baseline.
+- [x] Evidence scope: uploaded text files only (logs, change notes, on-call notes). No live connector, no metrics, no traces. The benchmark uses the RCAEval cases whose fault is visible in logs, and the results page states that rule.
+- [x] Line store: Parquet files queried with DuckDB behind an `EvidenceStore` interface, confirmed by a prototype first (1,000,000 lines ingested in 60 s or less, pattern search in 500 ms or less, line fetch in 50 ms or less). Fallback: Postgres rows.
+- [x] Models: two model families. The owner supplies the second key. No spend limit is set up front; I state the estimated cost before each paid run and wait for a yes.
+- [x] Headline metric: typed fields on each hypothesis (root-cause component, fault category, onset time), scored by code with no judge.
+- [x] Frontend: not frozen. The owner wants a product with good product sense and redesigned the UI in PR 76 (direction: a case file, forensic and exact). Round 2 settles the product loop and the screens, including a dashboard for cost and metrics.
+- [x] The audit PDF is dropped as a work list (owner, 2026-12-23). The points that overlap with the review stay in `tasks/architecture-review.md` under the review's own numbers.
+- [x] Defaults accepted with no objection: Postgres 16 with Alembic; a worker with a Postgres queue; portable Postgres on `D:`; PR 77 merges first (PR 75 is merged); the model role stays "Falsifier"; a replaced ADR is deleted; the rename waits.
+- [x] All tools, data, and caches go on `D:`.
+
+## Decisions settled in grilling round 2 (2026-12-23)
+- [x] Headline benchmark: all 90 RCAEval RE3 cases (code-level faults), logs only, no written notes. RE2 (270 resource and network cases) waits for a later phase that adds metrics. The evidence store holds tables from the start.
+- [x] Product loop: upload and intake report; a live investigation; the case file; then a follow-up investigation or a decision and export. A follow-up is a bounded new investigation, not a free chat.
+- [x] Screens, in the case-file design of PR 76: evidence explorer, live investigation trace, case file, operations dashboard (cost, latency percentiles, benchmark scores for each version).
+- [x] Models: Anthropic is the second family. Each role can run on either provider. Development uses the small models. A release sweep runs the investigator on both mid models, with the falsifier on the other family. A route for open-weight models through an OpenAI-compatible endpoint stays possible for cost control.
+- [x] Data source: the Zenodo copy of RE3 (3 archives, 534 MB compressed, about 4.6 GB expanded), stored on `D:`. Ask for approval at the moment of the download.
+- [x] Gold lines: the owner approves proposed gold lines for 15 RE3 cases in a review screen, with a written guide. About 1 hour.
+- [x] Glossary: terms written to `context.md` under "Investigation language".
+- [x] Ticket order: one thin end-to-end path first, then widen it. The owner wants feedback through the stack; round 3 settles how each ticket proves that it works.
+- [x] Defaults accepted with no objection: own loop on the official provider SDKs; about 10 typed tools and no SQL or Python tool; context managed in our code; a 3-check finding gate; 40 tool calls and 10 minutes for one investigation, then "inconclusive"; a coarse fault category list; judge-scored dimensions wait; an integration branch; `main` and the hosted demo stay until cut-over.
+
+## Facts that constrain the design
+- Dev machine: Intel i7-8750H (6 cores), 15.8 GB memory, GTX 1050 Ti with 4 GB. `C:` is a 119 GB SSD with about 4 GB free. `D:` is a 932 GB hard disk, so random writes and database commits are slow there.
+- No local model inference: 4 GB of GPU memory cannot run a model that calls tools reliably.
+- `/implement-ticket` reads its gate commands from a Checks table in `CLAUDE.md` in the work folder. This repository has `AGENTS.md` only.
+
+## Decisions settled in grilling round 3 (2026-12-23)
+- [x] Proof for each ticket: acceptance tests written first by a separate agent; a score on real RE3 cases for each ticket that touches the investigator; replay tests from recorded trajectories; scorer checks that fail a wrong-cause answer; a click-through from the second ticket on, which adds the trace page. The first ticket proves itself with a command that prints the trajectory and the score for 1 real case.
+- [x] ADRs written: `docs/adr/0046` to `0051`. Each old ADR is deleted at the time its code goes.
+- [x] A lean `CLAUDE.md` with the check commands, written to current guidance. The owner builds tickets with `/implement`, not `/implement-ticket`.
+- [x] Reference machine: the GitHub Actions runner. Laptop timings are reported apart as "development machine".
+- [x] Shared design confirmed by the owner. UI direction: intuitive and easy for a new user, with the current Cloudflare dashboard as a reference; functionality comes first.
+- [x] Tickets go to the GitHub tracker through the owner's `/to-tickets` skill.
+
+The grilling is complete. The phase lists below are the first draft from the review. The ticket graph replaces them.
+
+## Phase 0: remove the traps (small)
+- [ ] Make the app a factory. Remove `app = create_app()` at `app.py:120`; start with `uvicorn --factory`. Test: an import of `postmortem.app` opens no database.
+- [ ] Start new work from `origin/main`. It now has PR 75 (budget, record, and run lifecycle fixes) and PR 76 (the UI redesign). The branch `ci/github-actions` has neither.
+- [ ] Use one default model in `config.py`, `render.yaml`, and the README.
+- [ ] README: replace "Measured results" with a short statement of what the offline replay proves. Remove each claim that has a sample of 1 or 3.
+- [ ] Split each artifact body one time in `_verify_citations` (removes the quadratic check).
+
+## Phase 1: measure before change (medium)
+- [ ] Scenario schema v2 with gold labels (factors with roles, gold lines, distractors, timeline, abstention).
+- [ ] Deterministic scorers: citation precision and recall, timeline, false accusation, abstention. Judge-matched scorers: root-cause match and role separation.
+- [ ] Evaluator mutation tests: the wrong-cause replay and the empty-challenge replay must fail.
+- [ ] RCAEval adapter: fetch a case, cut the log window, write the change note and distractor notes, emit schema v2. Start with 10 cases from RE3.
+- [ ] Long-evidence generator: one incident at 10,000, 100,000, and 1,000,000 lines with gold lines at known offsets.
+- [ ] Adversarial set: 10 scenarios (misleading note, unrelated deploy, missing log, mixed time zones, 2 faults, instruction inside a log line).
+- [ ] A scenario runner that accepts a live client. Today only replay clients can run a scenario.
+- [ ] Timing wrapper on the LLM client: latency, tokens, cached tokens, `finish_reason`, and cost for each provider call.
+- [ ] `python -m postmortem.bench run` and `bench compare`: N repeats, results stored with the git commit, a table with deltas and bootstrap intervals.
+- [ ] Record the baseline of the current pipeline. Expected: each long case is rejected with HTTP 422.
+- Proof: `docs/benchmarks/baseline-<commit>.md` with rubric scores, latency, and cost for each tier.
+
+## Phase 2: Postgres and a worker (medium to large)
+- [ ] Postgres job in CI next to the SQLite job. Fix what fails: foreign keys, VARCHAR lengths, time zones.
+- [ ] Alembic baseline and naming convention. One drift-repair migration. Delete `ensure_schema_compatibility`.
+- [ ] Postgres as the only engine. Delete the SQLite branches and the SQLite CI job.
+- [ ] Commit at each role boundary. No open transaction during a model call.
+- [ ] Queue on `analysis_runs` with `FOR UPDATE SKIP LOCKED`, a lease, and a heartbeat. Reconciliation by expired lease only.
+- [ ] Worker process with a concurrency cap, cancellation, a run timeout, and resume from the last finished step.
+- [ ] `run_metrics` table and one `ModelCallRecord` row for each provider call.
+- [ ] Fix the N+1 read models and add pagination to each list endpoint.
+- Proof: 20 runs submitted at once all finish; a restart in the middle of a run resumes it; SQL statements for each page view drop from 143 to 15 or fewer.
+
+## Phase 3: evidence engine (large)
+- [ ] Streamed upload with gzip, encoding detection, and limits on bytes and line length.
+- [ ] Line store in Postgres. Remove the `Artifact.body` read from each hot path.
+- [ ] Format detection and parsers: JSON lines, logfmt, syslog, bracketed ISO, epoch. A time zone that is not known is recorded as uncertain, not as UTC.
+- [ ] Template mining with count, first time, last time, and sample lines for each template.
+- [ ] Signal detectors: a new template after a change, a rate change, an error burst, a rare line. Change events from deploy and flag notes.
+- [ ] Index on time, level, service, template, and text. Queries return line ranges.
+- [ ] Timeline from template events. Remove the one-row-for-each-line timeline.
+- [ ] Redaction of secrets before text goes to a provider.
+- Proof: 1,000,000 lines accepted in 60 s or less; the gold line is in the top 20 signals at each size of tier T3.
+
+## Phase 4: reasoning harness (large)
+- [ ] Async LLM client: retry with backoff, strict JSON schema or tool calls, a `finish_reason` check, and a model for each role.
+- [ ] Split `PipelineStageRunner` into `Role`, `Stage`, and `EvidenceTool` interfaces. Each call returns its own record.
+- [ ] Typed causal layer on each hypothesis (mechanism, trigger, amplifier).
+- [ ] `TemporalChecker`: reject a cause that is after its effect in parsed time.
+- [ ] Investigator loop with tools, a step budget, a token budget, and recorded trajectories for replay.
+- [ ] `record_finding` gate: citation exists, temporal check, and an entailment verdict from a second model that also sees the contradicting lines.
+- [ ] Independent reviewer on a second model with its own tool access. An uncited counterclaim has no weight.
+- [ ] New ranker: one rank for each causal chain. No reward for citation count.
+- [ ] `request_evidence` rows that go to the reviewer, and a delta run when the evidence arrives.
+- Proof: paired comparison against the phase 1 baseline on tiers T1, T3, and T4, with intervals.
+
+## Phase 5: objectives, gates, and the record (medium)
+- [ ] CI gates with no key: SQL statement and payload budgets for each endpoint, model calls for each replay scenario, a fan-out time bound with a fake client, evaluator mutation tests.
+- [ ] Judge validation: 60 outputs labeled by 2 people; publish a judged dimension only at kappa 0.6 or more.
+- [ ] Endpoint for p50, p95, and p99 by version and evidence tier.
+- [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
+- [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
+- Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
 # CI: GitHub Actions pipeline (branch `ci/github-actions`)
 
 ## Plan
