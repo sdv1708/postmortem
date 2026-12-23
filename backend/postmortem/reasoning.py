@@ -5,7 +5,7 @@ exhausted repair or budget ends the stage with a diagnostic code.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, TypeVar
 
 

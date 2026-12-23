@@ -8,7 +8,6 @@ from postmortem.falsification import FalsificationCounterclaim
 from postmortem.incident_facts import FactsImpactClaim
 from postmortem.llm import FakeLLMClient
 from postmortem.rca import RcaEvidenceRef
-from postmortem.schemas import AnalysisRunCreate
 from postmortem.services import AnalysisService
 
 from tests._fakes import (

@@ -1,3 +1,27 @@
+# CI: GitHub Actions pipeline (branch `ci/github-actions`)
+
+## Plan
+- [x] Survey the existing tooling: pytest only on the backend, `next lint` (removed in Next 16) on the frontend, a Playwright suite with no CI.
+- [x] Add Ruff (`E4`, `E7`, `E9`, `F`) and fix its 7 findings. Add ESLint 9 with `eslint-config-next`.
+- [x] Run the e2e suite as CI would (offline, fresh SQLite) and fix the failures it finds.
+- [x] Write `.github/workflows/ci.yml`: backend, frontend, then e2e.
+- [x] Push and open a PR. Watch the first run.
+
+## Review
+- Ruff findings: 5 unused imports, 1 dead variable (`markdown_export.py`), and 1 missing `Final` import (`services/evaluation.py`; latent, because `from __future__ import annotations` keeps it unevaluated).
+- ESLint: `react-hooks/set-state-in-effect` is a warning, not an error. It flags 5 deliberate state resets in effects. Refactor them later.
+- e2e root causes:
+  - The BFF proxy allows 30 mutations a minute per IP. The suite sends more from one IP, so the test that crossed the limit failed. `POSTMORTEM_BFF_RATE_LIMIT` now overrides the limit (server-only; default 30). The e2e stack sets it to 10000.
+  - Three stale tests: `Decided by human` (the dev-bypass principal is `single-user`), `name: "Delete"` (now also matches "Delete incident"), and `name: "Incidents"` (also matches "No incidents yet").
+  - A race in test 15: the upload input stays disabled until the add-evidence mutation settles. The test now waits for it.
+- Rejected: SQLite WAL mode. It made the suite worse (5 to 7 failures per run), so it is reverted.
+- Known limit: on SQLite, a background analysis run holds the write lock for seconds. Back-to-back runs of one test can hit `database is locked`. Production uses Postgres. CI retries a failed test once.
+- Local result (offline, fresh servers): 25 / 25 e2e tests pass in 3 consecutive runs with no retries. Backend pytest passes.
+- First CI run: the e2e job failed in 25 seconds. `ubuntu-latest` is now `ubuntu-26.04`, and Playwright 1.56.1 has no Chromium build for it. The e2e job now runs on `ubuntu-24.04`.
+- After the merge of `main`: the backend did not import (`cannot import name 'renew_run_lease'`). The merge commit `385f496` in PR 75 dropped parts of commit `9a79b61` from 5 backend files. This branch restores those 5 files to their `9a79b61` content. It also removes 1 unused variable in `tests/test_stages_repair.py`.
+
+---
+
 # Design: unslop the frontend (branch `design/unslop-frontend`)
 
 ## Plan

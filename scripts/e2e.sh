@@ -38,6 +38,7 @@ BACKEND_PID=$!
   # backend runs with dev-bypass, so an empty token is fine (proxy sends no auth).
   POSTMORTEM_API_ORIGIN="http://localhost:$BACKEND_PORT" \
   POSTMORTEM_API_TOKEN="" \
+  POSTMORTEM_BFF_RATE_LIMIT=10000 \
   npx next dev -p "$FRONTEND_PORT" -H 0.0.0.0 \
     >"$LOG_DIR/frontend.log" 2>&1
 ) &

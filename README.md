@@ -99,8 +99,11 @@ For live analysis of your own evidence, set `POSTMORTEM_LLM_API_KEY` and `POSTMO
 
 | Check | Command |
 | --- | --- |
+| Backend lint | From `backend/` with the virtual environment active, run `ruff check .`. |
 | Backend suite, including agent stages and guardrails | From `backend/` with the virtual environment active, run `python -m pytest`. |
-| Frontend types and production build | From `frontend/`, run `npm run typecheck` and `npm run build`. |
+| Frontend lint, types and production build | From `frontend/`, run `npm run lint`, `npm run typecheck` and `npm run build`. |
 | Browser workflow against the real API | From the repo root with the backend environment active, run `bash scripts/e2e.sh` with Playwright Chromium installed. Set `PLAYWRIGHT_BROWSERS_PATH` if it is outside `/opt/pw-browsers`. |
+
+GitHub Actions runs every check above on each pull request and on each push to `main`. The end-to-end job runs offline, with no LLM key. [CI workflow](.github/workflows/ci.yml)
 
 [Engineering retrospective](docs/LEARNINGS.md) · [End-to-end harness](scripts/e2e.sh)

@@ -40,8 +40,8 @@ def render_markdown(postmortem: PostmortemRead, mode: ExportMode) -> str:
     # A superseded run points to its successor.
     superseded = postmortem.conclusion_status == "superseded"
     # Both disputed and superseded conclusions are non-authoritative: a clean export
-    # withholds the causal account so neither reads as current fact.
-    non_authoritative = disputed or superseded
+    # withholds the causal account so neither reads as current fact (see
+    # `_conclusion_section`, which handles each case).
 
     title = f"# Postmortem — {postmortem.incident_title}"
     if provisional:

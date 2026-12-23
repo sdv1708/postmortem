@@ -9,7 +9,6 @@ from postmortem.models import (
     EvidenceChunk,
     Hypothesis,
     HypothesisChallenge,
-    ImpactClaim,
     Postmortem,
     RunStageEvent,
     TimelineEvent,
