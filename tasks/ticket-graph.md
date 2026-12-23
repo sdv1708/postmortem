@@ -11,7 +11,7 @@ Each ticket is one narrow path that can be run and observed. The "Proof" column 
 - Done: PR 77 (the CI pipeline) merged on 2026-12-23, so each ticket has CI.
 - Done: `CLAUDE.md` holds the check commands.
 - Open: the design documents (this file, the ADRs, the glossary section, `CLAUDE.md`) must be on `main` before a ticket starts, because the tickets cite them.
-- Open: an integration branch, made from `main`. `main` and the hosted demo do not change until ticket 35.
+- Done: the integration branch `integration/rearchitecture`, made from `main` on 2026-12-23. Each ticket branch starts from it, and each ticket PR targets it. `main` and the hosted demo do not change until ticket 35.
 
 ## Graph
 
