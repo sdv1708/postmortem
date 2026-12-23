@@ -5,14 +5,19 @@ import subprocess
 import sys
 
 IMPORT_APP = """
+import os
+import sys
+
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 @event.listens_for(Engine, "do_connect")
 def refuse(*_):
-    raise SystemExit("import opened a database connection")
+    print("import opened a database connection", file=sys.stderr, flush=True)
+    os._exit(1)  # SystemExit ends only the calling thread.
 
 import postmortem.app
+print("import finished")
 """
 
 
@@ -26,3 +31,4 @@ def test_importing_the_app_module_opens_no_database():
     )
 
     assert result.returncode == 0, result.stderr
+    assert "import finished" in result.stdout, result.stderr

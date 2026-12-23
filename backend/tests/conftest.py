@@ -1,22 +1,19 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+# A fixture starts too late: the imports below run first, and .env fills only unset variables.
+os.environ["POSTMORTEM_DATABASE_URL"] = "sqlite://"
+os.environ["POSTMORTEM_LLM_API_KEY"] = ""
+
 from postmortem.app import create_app
 from postmortem.config import Settings
 from postmortem.db import Base, make_engine, make_session_factory
-
-
-@pytest.fixture(autouse=True)
-def isolated_env(monkeypatch):
-    """Keep the hosted database and the paid LLM key of the local .env out of every test."""
-    monkeypatch.setattr("postmortem.config.load_env_files", lambda: None)
-    monkeypatch.setenv("POSTMORTEM_DATABASE_URL", "sqlite://")
-    monkeypatch.setenv("POSTMORTEM_LLM_API_KEY", "")
 
 
 @pytest.fixture

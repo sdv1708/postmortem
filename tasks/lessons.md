@@ -149,8 +149,10 @@
   `uvicorn postmortem.app:create_app --factory`. Do not add a module-level `app`: before
   the fix, each import ran schema DDL and `reconcile_interrupted_runs` on the Postgres
   URL in `.env`. `tests/test_app.py` guards this rule.
-- Tests must not read the developer's `.env`. Three test calls built their LLM client from
-  it, so a local `pytest` could make paid model calls. The autouse fixture `isolated_env`
-  in `tests/conftest.py` blocks this. A server or a script that calls `create_app()` with
-  no settings still reads `.env`: set `POSTMORTEM_DATABASE_URL` and an empty
+- Tests must not use the database or the LLM key of the local `.env`. Three test calls used
+  that key, so a local `pytest` could make paid model calls. `tests/conftest.py` blocks this: it
+  sets `POSTMORTEM_DATABASE_URL` and an empty `POSTMORTEM_LLM_API_KEY` before its first
+  `postmortem` import. Existing values win over `.env`. Do not move this into a fixture,
+  because fixtures run after the import. A server or a script that calls `create_app()`
+  with no settings still reads `.env`: set `POSTMORTEM_DATABASE_URL` and an empty
   `POSTMORTEM_LLM_API_KEY` for a throwaway local run.

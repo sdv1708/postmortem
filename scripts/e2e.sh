@@ -7,6 +7,15 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_PORT="${POSTMORTEM_BACKEND_PORT:-8100}"
 FRONTEND_PORT="${POSTMORTEM_FRONTEND_PORT:-3000}"
+
+# Keep this check before the cleanup trap, which deletes the database of the other stack.
+for port in "$BACKEND_PORT" "$FRONTEND_PORT"; do
+  if curl -s -o /dev/null "http://localhost:$port"; then
+    echo "Port $port is in use. Stop that server or set a different port." >&2
+    exit 1
+  fi
+done
+
 DB_FILE="$REPO_ROOT/backend/_e2e.db"
 LOG_DIR="$(mktemp -d)"
 
