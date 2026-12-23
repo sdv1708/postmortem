@@ -142,3 +142,11 @@
   (refusal scenario must refuse; normal scenario must not spuriously refuse) plus
   an `insufficient_evidence` Warning Code — tolerating emptiness in the existing
   checks is not the same as proving the system refused.
+- A plain `pytest` on this machine opens the production database. `tests/conftest.py`
+  imports `postmortem.app`, that module calls `create_app()` at import, and
+  `Settings.from_env()` loads the Postgres URL from the repo `.env`. The import then
+  runs `create_all`, schema DDL, and `reconcile_interrupted_runs` there. Set
+  `POSTMORTEM_DATABASE_URL=sqlite://` on every pytest command and on every script
+  that imports `postmortem.app`. State this rule in each sub-agent brief that may
+  run tests; a pointer to a note is not enough. Remove the rule only after
+  `app.py` exposes a factory and no module builds an app at import.

@@ -26,11 +26,13 @@ Once included in an Analysis Run, an artifact's body is immutable.
 The persistence boundary for canonical artifact text and future external blob locations.
 
 ### Chunk
+_Retired 2026-12-23. Describes the **Baseline Chain** only. The **Investigator** reads evidence through tools, not chunks._
 A slice of an artifact, sized for retrieval. Chunks preserve line numbers and
 timestamps from the original artifact so citations can point back to exact lines.
 MVP chunks use source-type-aware line windows with 15% overlap.
 
 ### Retrieval Strategy
+_Retired 2026-12-23. Describes the **Baseline Chain** only._
 The swappable approach used to select candidate chunks for a pipeline stage, such as keyword, time-window, source-type, or vector retrieval.
 
 ### Claim
@@ -182,8 +184,9 @@ An Analysis Run's non-conclusive draft that presents hypotheses, evidence, chall
 ### Markdown Export
 A user-requested rendering of a structured Postmortem into Markdown for sharing, copying, or archiving.
 
-### Review Finding
+### Review Flag
 A claim or verifier result that needs human attention before it should be treated as part of the final incident narrative.
+_Avoid_: Review Finding (a **Finding** is a different thing; see Investigation language)
 
 ### Reviewer Note
 A human-authored note attached during postmortem review, separate from generated claims and their evidence requirements.
@@ -208,6 +211,7 @@ The human-facing experience where an engineer reviews a generated postmortem and
 The review UI region that displays line-addressable artifact text and highlights cited evidence without taking the user away from the postmortem.
 
 ### Analysis Run
+_Retired 2026-12-23. Describes the **Baseline Chain** only. New work uses **Investigation**._
 A single execution of the pipeline against an incident's evidence. Has a run ID,
 start time, pipeline config used, and produces all the structured outputs above.
 Run IDs propagate through every log line so outputs are auditable.
@@ -219,6 +223,7 @@ The externally visible lifecycle state of an Analysis Run: queued, running, succ
 A bounded re-attempt of a failed Run Stage; the MVP allows at most one retry per stage.
 
 ### Run Stage
+_Retired 2026-12-23. Describes the **Baseline Chain** only. An **Investigation** has **Steps**, not stages._
 A human-readable phase of an Analysis Run shown in the Review Surface, such as normalizing evidence, extracting timeline candidates, verifying citations, or drafting the postmortem.
 
 ### Run Stage Event
@@ -231,6 +236,7 @@ The persisted database state produced by a Run Stage before the next stage start
 A controlled enum value emitted by pipeline stages and evaluations to make warnings aggregateable across runs and scenarios.
 
 ### Pipeline
+_Retired 2026-12-23. Use **Baseline Chain** for the six-stage design._
 The ordered sequence of stages that transforms evidence into a postmortem.
 Current stages: normalize evidence → extract incident facts → analyze causal hypotheses → verify citations → draft postmortem → flag unsupported claims. Six stages is the MVP status-page ceiling.
 
@@ -261,9 +267,11 @@ A synthetic but realistic incident case used to demonstrate, evaluate, and regre
 The primary Incident Scenario shipped end-to-end in the MVP demo path: an ambiguous deploy-related API error spike.
 
 ### Milestone 1
+_Retired 2026-12-23._
 The first functional MVP that proves evidence-backed postmortem generation through the web Review Surface.
 
 ### Milestone 2
+_Retired 2026-12-23._
 The follow-up milestone for CLI workflows, richer retrieval, integrations, editing, cloud storage, and multi-user capabilities after the MVP proof works.
 
 ### Ground-Truth Postmortem
@@ -276,6 +284,7 @@ An evaluation scenario stub where evidence is too sparse, contradictory, or lack
 A repeatable execution of checks against an Analysis Run or Incident Scenario to measure citation integrity, output completeness, hypothesis behavior, and semantic quality.
 
 ### Builder-Only Baseline
+_Retired 2026-12-23. The comparison point for a **Sweep** is the **Baseline Chain**._
 The comparison configuration that generates RCA Hypotheses without a Falsification Round and is evaluated on the same scenarios, models, and retrieval constraints.
 
 ### Experiment Metadata
@@ -302,7 +311,78 @@ The identifier for the prompt template and instructions used by an Analysis Run 
 ### Structured Model Output
 LLM output that must conform to a stage-specific JSON schema before it can become pipeline state.
 
+## Investigation language
+
+Added 2026-12-23. These terms describe the investigator design that replaces the Baseline Chain.
+
+### Investigation
+One bounded execution of the **Investigator** on the evidence of an Incident. It ends with ranked RCA Hypotheses, or as an **Inconclusive Investigation**.
+_Avoid_: Analysis Run, run, analysis
+
+### Investigator
+The Reasoning Role that selects each next **Step**, reads evidence through tools, and records **Findings** and RCA Hypotheses.
+_Avoid_: Builder, agent
+
+### Falsifier
+The Reasoning Role that tries to refute each RCA Hypothesis with its own access to the evidence, on a model family that the **Investigator** does not use.
+_Avoid_: reviewer, skeptic, critic
+
+### Reviewer
+The human who reads the case file, answers **Evidence Requests**, and finalizes or disputes the Root Cause Conclusion.
+_Avoid_: reviewer as a name for any model role
+
+### Step
+One model turn inside an **Investigation**, together with the tool calls that the turn makes.
+
+### Trajectory
+The ordered record of every **Step** of one **Investigation**, kept so that the Investigation can be audited and replayed.
+
+### Finding
+A cited observation about the evidence that passed the **Finding Gate**. An RCA Hypothesis rests on one or more Findings.
+_Avoid_: Review Finding, observation
+
+### Finding Gate
+The checks that an observation must pass to become a **Finding**: its citations exist, its stated order of events agrees with the evidence times, and an independent model judges that the cited lines support it.
+
+### Log Template
+The pattern that a group of log lines shares after their variable parts are masked, with a count, a first time, and a last time.
+_Avoid_: pattern, cluster
+
+### Signal
+An anomaly in the evidence that a deterministic detector finds with no model call, such as a **Log Template** that first appears after a **Change Event**.
+_Avoid_: alert, anomaly
+
+### Change Event
+A dated change to the system that the evidence names: a deploy, a feature flag change, or a configuration change.
+
+### Root-Cause Component
+The service or component that an RCA Hypothesis names as the place of the fault, selected from the components present in the evidence.
+
+### Fault Category
+The kind of fault that an RCA Hypothesis names, selected from a fixed list.
+
+### Onset Time
+The time at which an RCA Hypothesis says the fault began.
+
+### Evidence Request
+A question from the **Investigator** to the **Reviewer** that names evidence which would confirm or refute an RCA Hypothesis. An Evidence Gap states what is missing; an Evidence Request asks for it.
+
+### Inconclusive Investigation
+An **Investigation** that reached its limits with no RCA Hypothesis that survived the **Falsifier**. It reports the best-supported hypotheses and the Evidence Gaps, and it names no cause.
+
+### Sweep
+One evaluation of one system version over a set of scenarios, with a fixed number of repeats for each scenario.
+_Avoid_: eval run, benchmark run
+
+### Baseline Chain
+The fixed six-stage prompt chain that the **Investigator** design replaces, kept runnable only as the comparison point for **Sweeps**.
+_Avoid_: pipeline, Builder-Only Baseline
+
 ## Key distinctions
+
+**Finding vs RCA Hypothesis:** A Finding states what the evidence shows. An RCA Hypothesis states why it happened, and it rests on Findings.
+
+**Signal vs Finding:** A Signal comes from a detector with no model call and has not passed the Finding Gate. A Finding is recorded by the Investigator and has passed it.
 
 **Evidence vs Claim:** Evidence is raw source material. A claim is something
 the system asserts based on evidence. Never conflate them.
@@ -447,7 +527,7 @@ concerns with separate interfaces.
 
 **Structured Postmortem vs Markdown Export:** The structured Postmortem is the source of truth for UI, evaluation, and citation integrity. Markdown Export is rendered from structured data when requested and is not parsed back into truth.
 
-**Unsupported Claim vs Final Narrative:** Unsupported claims remain auditable as Review Findings, but they are not presented as fact in the main postmortem narrative.
+**Unsupported Claim vs Final Narrative:** Unsupported claims remain auditable as Review Flags, but they are not presented as fact in the main postmortem narrative.
 
 **Reviewer Note vs Edited Claim:** A Reviewer Note records human review context without changing generated structured claims. Full inline editing of generated claims is outside the MVP.
 
