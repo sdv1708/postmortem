@@ -142,11 +142,14 @@
   (refusal scenario must refuse; normal scenario must not spuriously refuse) plus
   an `insufficient_evidence` Warning Code — tolerating emptiness in the existing
   checks is not the same as proving the system refused.
-- A plain `pytest` on this machine opens the production database. `tests/conftest.py`
-  imports `postmortem.app`, that module calls `create_app()` at import, and
-  `Settings.from_env()` loads the Postgres URL from the repo `.env`. The import then
-  runs `create_all`, schema DDL, and `reconcile_interrupted_runs` there. Set
-  `POSTMORTEM_DATABASE_URL=sqlite://` on every pytest command and on every script
-  that imports `postmortem.app`. State this rule in each sub-agent brief that may
-  run tests; a pointer to a note is not enough. Remove the rule only after
-  `app.py` exposes a factory and no module builds an app at import.
+- The import trap is gone (issue #78). A plain `pytest`, or a script that imports
+  `postmortem.app`, no longer opens the hosted database. `create_app` is a factory, and
+  no module builds an app at import. Start the server with
+  `uvicorn postmortem.app:create_app --factory`. Do not add a module-level `app`: before
+  the fix, each import ran schema DDL and `reconcile_interrupted_runs` on the Postgres
+  URL in `.env`. `tests/test_app.py` guards this rule.
+- Tests must not read the developer's `.env`. Three test calls built their LLM client from
+  it, so a local `pytest` could make paid model calls. The autouse fixture `isolated_env`
+  in `tests/conftest.py` blocks this. A server or a script that calls `create_app()` with
+  no settings still reads `.env`: set `POSTMORTEM_DATABASE_URL` and an empty
+  `POSTMORTEM_LLM_API_KEY` for a throwaway local run.

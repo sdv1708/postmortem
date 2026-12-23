@@ -11,6 +11,14 @@ from postmortem.config import Settings
 from postmortem.db import Base, make_engine, make_session_factory
 
 
+@pytest.fixture(autouse=True)
+def isolated_env(monkeypatch):
+    """Keep the hosted database and the paid LLM key of the local .env out of every test."""
+    monkeypatch.setattr("postmortem.config.load_env_files", lambda: None)
+    monkeypatch.setenv("POSTMORTEM_DATABASE_URL", "sqlite://")
+    monkeypatch.setenv("POSTMORTEM_LLM_API_KEY", "")
+
+
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(

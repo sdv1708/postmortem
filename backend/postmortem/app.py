@@ -116,6 +116,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(evaluations_router)
     log_event(logger, logging.INFO, "app_ready")
     return app
-
-
-app = create_app()

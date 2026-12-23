@@ -120,7 +120,7 @@ jobs:
       - name: Start servers
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
-          (cd backend && nohup python -m uvicorn postmortem.app:app --host 127.0.0.1 --port 8000 \
+          (cd backend && nohup python -m uvicorn postmortem.app:create_app --factory --host 127.0.0.1 --port 8000 \
             > "$RUNNER_TEMP/logs/backend.log" 2>&1 &)
           (cd frontend && nohup npx next start -p 3000 > "$RUNNER_TEMP/logs/frontend.log" 2>&1 &)
           for i in $(seq 1 60); do
