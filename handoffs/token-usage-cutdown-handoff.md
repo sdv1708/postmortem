@@ -105,7 +105,7 @@ Metadata (`reasoning_budget`), so changes are observable per run.
 ## 4. Build / test / run (from project memory)
 - Backend tests: use **`backend/.venv`** python — `cd backend && .venv/Scripts/python.exe -m pytest -q`. Full suite is ~5.5 min, 423 passing on this branch.
 - Frontend: `cd frontend && npx tsc --noEmit && npx next build`. (ESLint is not configured under Next 16; `next lint` is broken — rely on tsc+build.)
-- Boot backend locally (no auth): `POSTMORTEM_DEV_BYPASS=true backend/.venv/Scripts/python.exe -m uvicorn postmortem.app:app --port <port>` (module is `postmortem.app:app`, NOT `postmortem.main`).
+- Boot backend locally (no auth): `POSTMORTEM_DEV_BYPASS=true backend/.venv/Scripts/python.exe -m uvicorn postmortem.app:create_app --factory --port <port>` (module is `postmortem.app`, NOT `postmortem.main`).
 - To measure real tokens: also set `POSTMORTEM_LLM_API_KEY` (redacted; not in repo) so calls actually hit a provider.
 - E2E (`frontend/e2e`) has a known dev_bypass principal quirk — see project memory; avoid depending on it for verification.
 

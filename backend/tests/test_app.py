@@ -17,7 +17,7 @@ import postmortem.app
 
 
 def test_importing_the_app_module_opens_no_database():
-    # Port 1 refuses connections. A new process is necessary because conftest imports the module.
+    # A new process is necessary because conftest imports the module.
     url = "postgresql+psycopg://u:p@127.0.0.1:1/unreachable"
     env = {**os.environ, "POSTMORTEM_DATABASE_URL": url}
 
