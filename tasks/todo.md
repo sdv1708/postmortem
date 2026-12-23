@@ -20,6 +20,47 @@
 
 ---
 
+# Design: unslop the frontend (branch `design/unslop-frontend`)
+
+## Plan
+- [x] Install the unslop skill on D: (`D:\tools\unslop`, copied to `.claude/skills/unslop`, excluded from git in `.git/info/exclude`).
+- [x] Boot the stack on a throwaway DB (`backend/_design.db`) and seed the four demo scenarios plus evaluations.
+- [x] Audit each area with read-only subagents. Output: `tasks/unslop-audit/*.md`.
+- [x] Write the direction (below) and the foundation: fonts, color tokens, shared classes, app shell.
+- [x] Apply the nine passes per area with implementer subagents. One writer per file.
+- [x] Verify: `npm run typecheck`, `npm run build`, browser screenshots of every screen, e2e selectors unchanged.
+- [x] Write the review section.
+
+## Direction
+- Product: a workspace where on-call engineers turn incident evidence into a postmortem whose every claim cites a source line.
+- Character: forensic, exact, unhurried.
+- World: a case file on the reviewer's desk. Ruled paper, line-numbered printouts, an ink pen that marks the one line that proves a claim.
+- Moments: (1) the cited log line, marked in ink in a line-numbered printout; (2) the postmortem claim that carries its citation keycaps.
+- Signature: the citation keycap, a small mono `L12` tag in ink. It appears only where a claim points at evidence lines.
+
+## Review
+- Foundation:
+  - `tailwind.config.ts` adds the `ink` accent ramp, the font families, and one easing curve.
+  - `content` now resolves relative to the config file. Before this change, `npm --prefix frontend run dev` from the repo root scanned no source files, so new classes did not compile.
+  - `globals.css` removes the radial color washes and adds the tokens and shared classes (`page-title`, `meta`, `cite`, `line-cited`, and others).
+  - `layout.tsx` replaces the top bar with a sidebar shell on desktop and an icon top bar on mobile (`_components/AppNav.tsx`). Fonts: IBM Plex Sans, IBM Plex Mono, Newsreader.
+- Codemod: `slate-` became `stone-` and `indigo-` became `ink-`. Subagents then removed `violet`, `sky`, and `rose`, the pills, the tinted panels, `animate-pulse`, bare `transition`, and the em-dashes in copy that no test asserts.
+- Signature: every citation renders as a `.cite` keycap. A cited evidence line gets `line-cited`. The test-asserted `bg-amber-100` and `bg-amber-50` classes stay.
+- Verification:
+  - `npm run typecheck` passes. `npm run build` passes.
+  - Playwright on the redesign: 19 passed, 6 failed.
+  - Playwright on unchanged `main` (same machine, fresh `_e2e.db`): the same 19 passed and the same 6 failed (`incidents.spec.ts` tests at lines 15, 122, 358, 404, 432, 469). The redesign adds no failures. The 6 failures are pre-existing. Several look environment-dependent: the local backend has a model configured, so "not scored (no model)" does not appear and seeding times out.
+  - Browser screenshots at 1440px: home, incident list, incident detail, evaluations. At 375px: home. The mobile check found two problems, and both are fixed: the wordmark no longer wraps, and the top bar shows icons only.
+- Not done: the story video (needs ffmpeg). Astryx is not used, because it needs React 19 and this app pins React 18.3.1.
+
+## Constraints
+- Keep every e2e selector string (link and button names, test ids, aria labels).
+- Do not add a "New incident" link to the shell. `getByRole("link", { name: "New incident" })` must stay unique.
+- Light theme only. Explicit light colors on native form controls (lessons.md).
+- No internal slice or milestone labels in UI copy (lessons.md).
+
+---
+
 # PM-002: Migrate SQLite `evidence_refs` Table-Level CHECK Constraint for Counterclaims
 
 ## Plan

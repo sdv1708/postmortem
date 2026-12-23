@@ -543,6 +543,7 @@ class ModelCallRecordRead(BaseModel):
     input_hash: str | None
     output_hash: str | None
     usage: dict | None
+    outcome: str = "succeeded"
     structured_output: dict | None
     retrieval_trace_id: str | None
     created_at: datetime

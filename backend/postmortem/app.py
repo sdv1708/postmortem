@@ -56,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.settings = settings
+    app.state.instance_id = make_instance_id()
 
     app.add_middleware(
         CORSMiddleware,
