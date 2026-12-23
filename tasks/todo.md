@@ -17,6 +17,8 @@
 - Rejected: SQLite WAL mode. It made the suite worse (5 to 7 failures per run), so it is reverted.
 - Known limit: on SQLite, a background analysis run holds the write lock for seconds. Back-to-back runs of one test can hit `database is locked`. Production uses Postgres. CI retries a failed test once.
 - Local result (offline, fresh servers): 25 / 25 e2e tests pass in 3 consecutive runs with no retries. Backend pytest passes.
+- First CI run: the e2e job failed in 25 seconds. `ubuntu-latest` is now `ubuntu-26.04`, and Playwright 1.56.1 has no Chromium build for it. The e2e job now runs on `ubuntu-24.04`.
+- After the merge of `main`: the backend did not import (`cannot import name 'renew_run_lease'`). The merge commit `385f496` in PR 75 dropped parts of commit `9a79b61` from 5 backend files. This branch restores those 5 files to their `9a79b61` content. It also removes 1 unused variable in `tests/test_stages_repair.py`.
 
 ---
 

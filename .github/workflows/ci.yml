@@ -74,7 +74,8 @@ jobs:
   e2e:
     name: End-to-end (Playwright)
     needs: [backend, frontend]
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 has no Chromium build for ubuntu-26.04, which is ubuntu-latest.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       # Dev bypass, a throwaway SQLite file, and no LLM key: the suite runs offline.
