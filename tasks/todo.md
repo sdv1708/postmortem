@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). No application code changed yet.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issue #78 is implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -47,7 +47,7 @@ Rule for each phase: the phase ends with a number from the benchmark harness, no
 The grilling is complete. The phase lists below are the first draft from the review. The ticket graph replaces them.
 
 ## Phase 0: remove the traps (small)
-- [ ] Make the app a factory. Remove `app = create_app()` at `app.py:120`; start with `uvicorn --factory`. Test: an import of `postmortem.app` opens no database.
+- [x] Make the app a factory. Remove `app = create_app()` at `app.py:120`; start with `uvicorn --factory`. Test: an import of `postmortem.app` opens no database.
 - [x] Start new work from `main`. It has PR 75 (budget, record, and run lifecycle fixes), PR 76 (the UI redesign), and PR 77 (the CI pipeline), merged on 2026-12-23.
 - [ ] Use one default model in `config.py`, `render.yaml`, and the README.
 - [ ] README: replace "Measured results" with a short statement of what the offline replay proves. Remove each claim that has a sample of 1 or 3.

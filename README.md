@@ -80,7 +80,7 @@ cd backend
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[dev]'
-POSTMORTEM_DEV_BYPASS=1 python -m uvicorn postmortem.app:app --reload --host 127.0.0.1
+POSTMORTEM_DEV_BYPASS=1 python -m uvicorn postmortem.app:create_app --factory --reload --host 127.0.0.1
 ```
 
 **Web** · Next.js, React, TypeScript

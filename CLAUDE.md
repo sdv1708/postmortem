@@ -1,6 +1,5 @@
 <!-- Maintainer notes (this comment is not loaded into context).
 Keep this file to what an agent cannot find by reading the repository.
-Delete the "Database override" section when issue #78 lands.
 Delete the "Rebuild in progress" section when issue #112 lands.
 -->
 
@@ -8,16 +7,12 @@ Delete the "Rebuild in progress" section when issue #112 lands.
 
 | Scope | While you work | One time at the end |
 | --- | --- | --- |
-| `backend/` | `POSTMORTEM_DATABASE_URL=sqlite:// .venv/Scripts/python.exe -m pytest tests/<file>.py -q` | `.venv/Scripts/python.exe -m ruff check .` then `POSTMORTEM_DATABASE_URL=sqlite:// .venv/Scripts/python.exe -m pytest` |
+| `backend/` | `.venv/Scripts/python.exe -m pytest tests/<file>.py -q` | `.venv/Scripts/python.exe -m ruff check .` then `.venv/Scripts/python.exe -m pytest` |
 | `frontend/` | `npm run typecheck` | `npm run lint` then `npm run build` |
 
 Run each command from the folder in the Scope column. The backend has no type checker; `ruff` is its static check.
 
 End-to-end tests: `scripts/e2e.sh` assumes the CI image. Before you run Playwright on this machine, read the `scripts/e2e.sh` entries in `tasks/lessons.md`.
-
-# Database override
-
-Set `POSTMORTEM_DATABASE_URL=sqlite://` on each pytest command and on each script that imports `postmortem.app`. That module builds an app at import. With no override it loads the hosted Postgres URL from `.env` and runs schema changes on that database.
 
 # Rebuild in progress
 

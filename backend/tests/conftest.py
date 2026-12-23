@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+
+# A fixture starts too late: the imports below run first, and .env fills only unset variables.
+os.environ["POSTMORTEM_DATABASE_URL"] = "sqlite://"
+os.environ["POSTMORTEM_LLM_API_KEY"] = ""
 
 from postmortem.app import create_app
 from postmortem.config import Settings

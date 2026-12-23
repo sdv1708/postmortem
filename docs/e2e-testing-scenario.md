@@ -26,7 +26,7 @@ the browser Review Surface.
 
    ```sh
    cd backend
-   .\.venv\Scripts\python.exe -m uvicorn postmortem.app:app --reload
+   .\.venv\Scripts\python.exe -m uvicorn postmortem.app:create_app --factory --reload
    ```
 
 4. Start the frontend:

@@ -71,7 +71,8 @@
 - `scripts/e2e.sh` hardcodes `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`, which
   only exists in the Linux/CI image. On this Windows dev box the Playwright
   browsers live in the default `~/AppData/Local/ms-playwright`, so run the suite
-  without overriding that env var: start uvicorn (`POSTMORTEM_DEV_BYPASS=1`) on
+  without overriding that env var: start uvicorn (`POSTMORTEM_DEV_BYPASS=1`,
+  `POSTMORTEM_DATABASE_URL=sqlite:///./_e2e.db`, an empty `POSTMORTEM_LLM_API_KEY`) on
   :8000 and `next start` on :3000 (the prod build bakes the API base to
   localhost:8000), wait on `/healthz` + `/incidents`, then `npx playwright test`.
   Tear both servers down and delete `backend/_e2e.db` afterward.
@@ -142,11 +143,16 @@
   (refusal scenario must refuse; normal scenario must not spuriously refuse) plus
   an `insufficient_evidence` Warning Code — tolerating emptiness in the existing
   checks is not the same as proving the system refused.
-- A plain `pytest` on this machine opens the production database. `tests/conftest.py`
-  imports `postmortem.app`, that module calls `create_app()` at import, and
-  `Settings.from_env()` loads the Postgres URL from the repo `.env`. The import then
-  runs `create_all`, schema DDL, and `reconcile_interrupted_runs` there. Set
-  `POSTMORTEM_DATABASE_URL=sqlite://` on every pytest command and on every script
-  that imports `postmortem.app`. State this rule in each sub-agent brief that may
-  run tests; a pointer to a note is not enough. Remove the rule only after
-  `app.py` exposes a factory and no module builds an app at import.
+- The import trap is gone (issue #78). A plain `pytest`, or a script that imports
+  `postmortem.app`, no longer opens the hosted database. `create_app` is a factory, and
+  no module builds an app at import. Start the server with
+  `uvicorn postmortem.app:create_app --factory`. Do not add a module-level `app`: before
+  the fix, each import ran schema DDL and `reconcile_interrupted_runs` on the Postgres
+  URL in `.env`. `tests/test_app.py` guards this rule.
+- Tests must not use the database or the LLM key of the local `.env`. Three test calls used
+  that key, so a local `pytest` could make paid model calls. `tests/conftest.py` blocks this: it
+  sets `POSTMORTEM_DATABASE_URL` and an empty `POSTMORTEM_LLM_API_KEY` before its first
+  `postmortem` import. Existing values win over `.env`. Do not move this into a fixture,
+  because fixtures run after the import. A server or a script that calls `create_app()`
+  with no settings still reads `.env`: set `POSTMORTEM_DATABASE_URL` and an empty
+  `POSTMORTEM_LLM_API_KEY` for a throwaway local run.
