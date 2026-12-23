@@ -403,7 +403,7 @@ def test_no_evidence_hypothesis_classified_unsupported_for_free_on_exhausted_bud
     fresh_session,
 ):
     incident = _incident(fresh_session)
-    artifact = _add(fresh_session, incident.id)
+    _add(fresh_session, incident.id)
     fresh_session.commit()
 
     spy_verifier = FakeClaimSupportVerifier()
