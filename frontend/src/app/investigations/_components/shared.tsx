@@ -4,7 +4,7 @@ export function StatusTag({ status }: { status: InvestigationSummary["status"] }
   const concluded = status === "concluded";
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-stone-700">
-      <span aria-hidden className={`badge-dot ${concluded ? "bg-emerald-500" : "bg-amber-500"}`} />
+      <span aria-hidden className={`badge-dot ${concluded ? "bg-stone-500" : "bg-amber-500"}`} />
       {concluded ? "Concluded" : "Inconclusive"}
     </span>
   );

@@ -1,4 +1,4 @@
-"""Read-only endpoints for recorded Investigations. Each one is a Trajectory file."""
+"""Read-only endpoints for recorded Investigations. One Trajectory file holds one Investigation."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ router = APIRouter(
 
 
 def _files(request: Request) -> dict[str, Path]:
-    # An id is looked up here and never becomes part of a path, so it cannot leave the folder.
+    # The lookup never puts an id in a path, so an id cannot name a file outside the folder.
     return {path.stem: path for path in request.app.state.settings.trajectory_dir.glob("*.json")}
 
 
@@ -41,11 +41,10 @@ def list_investigations(files: dict[str, Path] = Depends(_files)) -> Investigati
     investigations, unreadable = [], []
     for path in files.values():
         try:
-            summary = _summary(path, Trajectory.load(path))
+            summary = InvestigationSummary(**_summary(path, Trajectory.load(path)))
+            investigations.append(summary)
         except (OSError, ValueError):
             unreadable.append(path.name)
-        else:
-            investigations.append(InvestigationSummary(**summary))
     investigations.sort(key=lambda item: item.saved_at, reverse=True)
     return InvestigationList(investigations=investigations, unreadable=sorted(unreadable))
 

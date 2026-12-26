@@ -33,10 +33,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
 
 
 def _run(options: argparse.Namespace) -> int:
+    path = options.save or Settings.from_env().trajectory_dir / f"{options.script.stem}.json"
+    if path.resolve() == options.script.resolve():
+        raise ValueError(f"The Trajectory would replace the script {path}. Use --save.")
     turns = TypeAdapter(list[ModelTurn]).validate_json(options.script.read_bytes())
     with _tools(options.logs) as tools:
         trajectory = investigate(ScriptedModel(turns), tools)
-    path = options.save or Settings.from_env().trajectory_dir / f"{options.script.stem}.json"
     trajectory.save(path)
     _print(trajectory)
     print(f"Trajectory saved to {path}")

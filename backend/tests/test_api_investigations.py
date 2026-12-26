@@ -43,6 +43,8 @@ def recorded(folder) -> Path:
 
 
 def test_the_list_gives_the_status_result_and_totals_newest_first(client, recorded):
+    saved = json.loads((recorded / "no-conclusion.json").read_text(encoding="utf-8"))
+
     body = client.get("/api/investigations").json()
 
     assert body["unreadable"] == []
@@ -54,7 +56,7 @@ def test_the_list_gives_the_status_result_and_totals_newest_first(client, record
         "result": {"reason": "The model stopped: its last turn has no tool call."},
         "step_count": 2,
         "tool_call_count": 1,
-        "duration_s": inconclusive["duration_s"],
+        "duration_s": saved["steps"][-1]["times_s"][-1],
     }
     assert concluded["id"] == "deploy-ambiguity"
     assert concluded["status"] == "concluded"
@@ -87,11 +89,16 @@ def test_a_missing_folder_is_an_empty_list(client):
     assert client.get("/api/investigations").json() == {"investigations": [], "unreadable": []}
 
 
-@pytest.mark.parametrize("text", ["{", '{"steps": []}', None])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        '{"limits": {}, "steps": [], "result": {"reason": "No Step."}}',
+        '{"limits": {}, "steps": [{"turn": {}, "results": [], "times_s": [Infinity]}],'
+        ' "result": {"reason": "No end time."}}',
+    ],
+)
 def test_a_file_that_is_not_a_trajectory_does_not_hide_the_others(client, recorded, text):
-    if text is None:
-        saved = json.loads((recorded / "no-conclusion.json").read_text(encoding="utf-8"))
-        text = json.dumps({**saved, "steps": []})
     (recorded / "broken.json").write_text(text, encoding="utf-8")
 
     body = client.get("/api/investigations").json()

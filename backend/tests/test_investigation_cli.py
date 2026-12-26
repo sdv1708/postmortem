@@ -20,6 +20,8 @@ LOGS = [str(EVIDENCE / "api-gateway.log"), str(EVIDENCE / "db-pool.log")]
 @pytest.fixture
 def run(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    # A folder from the shell or .env would receive the test recordings.
+    monkeypatch.setenv("POSTMORTEM_TRAJECTORY_DIR", "trajectories")
 
     def run(*arguments: str) -> tuple[int, str, str]:
         code = main(arguments)
@@ -131,6 +133,18 @@ def test_run_saves_where_the_trace_page_reads(run, tmp_path, monkeypatch):
     assert code == 0
     assert "deploy_ambiguity_script.json" in out.splitlines()[-1]
     assert (tmp_path / "recorded/here/deploy_ambiguity_script.json").is_file()
+
+
+def test_run_does_not_replace_its_own_script(run, tmp_path):
+    script = tmp_path / "trajectories/script.json"
+    script.parent.mkdir()
+    script.write_text(Path(SCRIPT).read_text())
+
+    code, _, err = run("run", str(script), *LOGS)
+
+    assert code == 2
+    assert "script.json" in err
+    assert script.read_text() == Path(SCRIPT).read_text()
 
 
 @pytest.mark.parametrize("name", ["deploy-ambiguity.json", "no-conclusion.json"])

@@ -64,7 +64,7 @@ function Totals({ investigation }: { investigation: Investigation }) {
   const totals = [
     { label: "Steps", value: step_count },
     { label: "Tool calls", value: tool_call_count, limit: limits.tool_calls },
-    { label: "Time", value: formatDuration(duration_s), limit: formatDuration(limits.seconds) },
+    { label: "Time taken", value: formatDuration(duration_s), limit: formatDuration(limits.seconds) },
   ];
   return (
     <section aria-label="Totals">
@@ -74,7 +74,7 @@ function Totals({ investigation }: { investigation: Investigation }) {
             <dt className="label">{label}</dt>
             <dd className="font-mono text-base tabular-nums text-stone-900">
               {value}
-              {limit && <span className="ml-2 text-xs text-stone-500">of {limit}</span>}
+              {limit && <span className="text-stone-500"> / {limit}</span>}
             </dd>
           </div>
         ))}
@@ -232,7 +232,7 @@ function FoldedText({ label, text, isError }: { label: string; text: string; isE
   return (
     <div>
       <p className={`label ${isError ? "text-red-700" : ""}`}>{label}</p>
-      <pre className="mt-1 whitespace-pre-wrap rounded-lg border border-stone-200 bg-stone-50 p-3 font-mono text-xs leading-5 text-stone-800 [overflow-wrap:anywhere]">
+      <pre className="mt-1 whitespace-pre-wrap rounded-lg border border-stone-200 bg-stone-50 p-3 font-mono text-xs leading-5 text-stone-900 [overflow-wrap:anywhere]">
         {open ? text : folded}
       </pre>
       {folded.length < text.length && (

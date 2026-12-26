@@ -17,7 +17,7 @@ python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.j
     scenarios/deploy-ambiguity/evidence/db-pool.log
 ```
 
-- `run` prints each Step and the result, then saves the Trajectory as `SCRIPT.json` in the Trajectory folder. `--save FILE` selects another file. It replaces an existing file.
+- `run` prints each Step and the result, then saves the Trajectory as `SCRIPT.json` in the Trajectory folder. `--save FILE` selects another file. The command replaces an existing Trajectory, but not its own script.
 - `replay` runs the recorded turns through the same loop and the same tools. It exits with code 2 and names the first Step that differs if the evidence or the code gives another result.
 - A script is a JSON list of model turns. Each turn has `text`, `tool_calls`, or both.
 - The commands use each log file name without its extension as a component name.

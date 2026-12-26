@@ -90,7 +90,7 @@ function Row({ item }: { item: InvestigationSummary }) {
     >
       <Link
         href={`/investigations/${encodeURIComponent(item.id)}`}
-        className="link break-words text-sm"
+        className="link break-words font-mono text-sm"
       >
         {item.id}
       </Link>

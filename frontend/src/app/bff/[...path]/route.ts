@@ -76,7 +76,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   }
 
   const { path } = await ctx.params;
-  // Next.js decodes each segment, so a name with # or ? must be encoded again.
+  // Next.js decodes each segment. A name with # or ? needs its encoding back.
   const target = `${API_ORIGIN}/${path.map(encodeURIComponent).join("/")}${req.nextUrl.search}`;
 
   const headers = new Headers();

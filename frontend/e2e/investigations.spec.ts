@@ -35,7 +35,7 @@ test("opens a recorded investigation and a step", async ({ page }) => {
   await expect(result.getByText("api-gateway.log:4", { exact: true })).toBeVisible();
   const totals = page.getByRole("region", { name: "Totals" });
   await expect(totals).toContainText("Steps4");
-  await expect(totals).toContainText("Tool calls5of 40");
+  await expect(totals).toContainText("Tool calls5 / 40");
 
   await expect(page.getByRole("heading", { name: /^Step \d$/ })).toHaveText([
     "Step 1",
@@ -110,7 +110,7 @@ test("shows an error state and recovers with a retry", async ({ page }) => {
 });
 
 test("says that an investigation does not exist", async ({ page }) => {
-  // Without encoding in the proxy, the part after # is lost and the list comes back.
+  // A proxy that does not encode the path drops the part after # and gets the list.
   await page.goto(`/investigations/${encodeURIComponent("#missing")}`);
 
   await expect(page.getByText("investigation not found")).toBeVisible();
