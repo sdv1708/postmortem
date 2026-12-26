@@ -370,6 +370,10 @@ A question from the **Investigator** to the **Reviewer** that names evidence whi
 ### Inconclusive Investigation
 An **Investigation** that reached its limits with no RCA Hypothesis that survived the **Falsifier**. It reports the best-supported hypotheses and the Evidence Gaps, and it names no cause.
 
+### Scenario
+One failure case of the benchmark: its evidence, which the **Investigator** reads, and its ground truth, which only the scorer reads. A **Scenario Set** is a file that names the Scenarios of one **Sweep**.
+_Avoid_: Incident Scenario (that term describes the demo cases of the **Baseline Chain**)
+
 ### Sweep
 One evaluation of one system version over a set of scenarios, with a fixed number of repeats for each scenario.
 _Avoid_: eval run, benchmark run

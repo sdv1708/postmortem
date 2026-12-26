@@ -36,5 +36,6 @@ The first version reads uploaded text files only: service logs, change notes, an
 
 - The results page states the selection rule: RE3, logs only, all 90 cases.
 - Known label limits must be stated with the results. In 2024-12 the maintainer wrote that RE3 labels were still in work. One `root_cause.txt` file is a copy of the file of another case. Only 8 cases name a gold evidence line.
+- Found on 2026-12-26 (#80): in all 30 RE3-OB cases, the faulty service is the only one that logs a start or a shutdown, and only after the injection. A rule with no diagnosis can name the component, so a Sweep needs that rule as a baseline row (`docs/benchmark.md`).
 - The 90 cases come from 9 services with repeats, so cases are not independent. Confidence intervals are clustered by service and fault type.
 - Synthetic scenario sets cover what RE3 cannot: logs of 1,000,000 lines, and adversarial evidence.

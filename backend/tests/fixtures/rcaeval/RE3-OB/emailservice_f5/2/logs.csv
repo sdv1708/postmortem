@@ -1,0 +1,4 @@
+time,timestamp,container_name,message,level,req_path,error
+2024-01-15 22:10:01,1705356601000000000,emailservice,Traceback (most recent call last),error,,
+2024-01-15 22:09:58,1705356598000000000,cartservice,GetCartAsync called,info,,
+2024-01-15 22:09:59,1705356599000000000,frontend,request complete,info,,

@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78, #79, and #82 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78, #79, #82, and #83 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,22 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# RCAEval scenarios (#80, branch `feature/80-rcaeval-scenario`)
+
+## Plan
+- [x] The scenario schema with the gold fields, and the scenario set file.
+- [x] The `cases` and `convert` commands, with the md5 check.
+- [x] Tests on a fixture of 3 cases, and a proof that names and ids do not reveal an answer.
+- [x] The development subset of 5 cases, and `docs/benchmark.md`.
+- [ ] Run both commands on `RE3-OB.zip` from Zenodo. The owner approved the download on 2026-12-26, but Zenodo was down.
+
+## Review
+- We tested the converter on the real text of all 30 RE3-OB cases (2,095,206 rows) from the Hugging Face copy, in the Zenodo layout. Separate code compared each line with its source and found no difference.
+- That copy has no log level and only whole seconds. The column names and the nanosecond times of the Zenodo file come from RCAEval's documentation until the archive is here.
+- For #86: the faulty service is the only one that restarts in each RE3-OB case. The Sweep needs that rule as a baseline row.
 
 ---
 
