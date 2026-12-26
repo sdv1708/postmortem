@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78, #79, #82, and #83 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #83 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,21 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Scorer (#81, branch `feature/81-scorer`)
+
+## Plan
+- [x] The `Answer` record, the comparison, and the 4 outcomes.
+- [x] The `score` command, with a table for a person and a JSON file for a program.
+- [x] A test for each acceptance criterion, and one with the invented cause that the earlier evaluation passed.
+- [x] The command runs on a converted RE3 case.
+
+## Review
+- 14 deliberate bugs in the scorer: the tests caught 13. The other one read the category and the time from the last hypothesis. A new test catches it.
+- For #84: build an `Answer` from the result of the Trajectory, and call `score`. A Trajectory file is not an answer file.
+- For #88: the Baseline Chain has no Onset Time, and an answer with no Onset Time is invalid. That ticket must decide how its rows get a component match.
 
 ---
 

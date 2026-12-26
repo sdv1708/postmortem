@@ -8,7 +8,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .rcaeval import open_archive
-from .scenario import ScenarioSet
+from .scenario import Scenario, ScenarioSet
+from .scorer import Outcome, ScoreReport, score_files
+
+_HEADERS = ("answer", "strict", "component@1", "component@3", "empty", "inconclusive", "invalid")
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -39,6 +42,33 @@ def _convert(options: argparse.Namespace) -> int:
     return 0
 
 
+def _score(options: argparse.Namespace) -> int:
+    inputs = [options.ground_truth, *options.answers]
+    if options.out.resolve() in [path.resolve() for path in inputs]:
+        raise ValueError(f"The score would replace the input {options.out}. Use --out.")
+    report = score_files(options.answers, Scenario.load(options.ground_truth))
+    report.save(options.out)
+    _print(report)
+    print(f"Score file saved to {options.out}")
+    return 0
+
+
+def _print(report: ScoreReport) -> None:
+    rows = [(each.answer, *each.counts.values()) for each in report.scores]
+    _, *totals = report.totals.values()
+    width = max(len(name) for name, *_ in [*rows, _HEADERS])
+    print(f"Scenario {report.scenario_id}\n")
+    for name, *cells in (_HEADERS, *rows, ("total", *totals)):
+        columns = (f"{cell:>{len(header)}}" for cell, header in zip(cells, _HEADERS[1:]))
+        print(f"{name:<{width}}", *columns, sep="  ")
+    print()
+    for each in report.scores:
+        if each.outcome is Outcome.INVALID:
+            print(f"{each.answer} is invalid: {'; '.join(each.problem.splitlines())}")
+    for note in report.notes:
+        print(note)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m postmortem.benchmark")
     commands = parser.add_subparsers(required=True)
@@ -60,6 +90,17 @@ def _parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
     )
     convert.set_defaults(command=_convert)
+
+    score = commands.add_parser("score", help="score answers against one scenario, with no model")
+    score.add_argument("ground_truth", type=Path, help="ground-truth file of the scenario")
+    score.add_argument("answers", type=Path, nargs="+", metavar="ANSWER", help="answer file")
+    score.add_argument(
+        "--out",
+        type=Path,
+        default=Path(".benchmark/score.json"),
+        help="file for a program (.benchmark/score.json)",
+    )
+    score.set_defaults(command=_score)
     return parser
 
 

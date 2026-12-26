@@ -6,12 +6,28 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from pydantic_core import from_json, to_json
 
 
 class Record(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+def validation_problems(error: ValidationError) -> str:
+    """One line for each field that is wrong."""
+    return "\n".join(
+        f"{'.'.join(map(str, problem['loc'])) or 'input'}:"
+        f" {problem['msg'].removeprefix('Value error, ')}"
+        for problem in error.errors()
+    )
 
 
 class FaultCategory(StrEnum):

@@ -17,6 +17,7 @@ from zipfile import ZipFile
 from ..investigation import FaultCategory
 from .scenario import Provenance, Scenario, Tier
 
+DATASET = "RCAEval RE3"
 RECORD_URL = "https://zenodo.org/records/14590730"
 # The md5 of each archive that the Zenodo record publishes.
 ARCHIVE_MD5 = {"RE3-OB.zip": "96947589084348f9d12cba370313458e"}
@@ -29,6 +30,10 @@ FAULT_CATEGORIES = {
     "f4": FaultCategory.CODE_DEFECT,  # incorrect return values
     "f5": FaultCategory.CODE_DEFECT,  # missing exception handlers
 }
+CATEGORY_NOTE = (
+    f"All RE3 cases share one Fault Category ({FaultCategory.CODE_DEFECT}),"
+    " so the category does not separate answers on RE3."
+)
 # In 26 of the 30 RE3-OB cases, a new error message appears 7 to 42 s after the injection.
 ONSET_TOLERANCE_S = 60
 
@@ -81,7 +86,7 @@ class Archive:
             # A person selects gold lines after the conversion (#100).
             gold_lines=Scenario.load(truth).gold_lines if truth.exists() else None,
             provenance=Provenance(
-                dataset="RCAEval RE3",
+                dataset=DATASET,
                 url=RECORD_URL,
                 license="CC BY 4.0",
                 archive=self._name,
