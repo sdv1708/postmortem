@@ -233,6 +233,16 @@ def two_sources(store):
     return store
 
 
+def test_line_counts_names_each_source_that_has_lines(two_sources):
+    ingest(two_sources, "empty.log", b"")
+
+    assert two_sources.line_counts() == {"api.log": 6, "db.log": 2}
+
+
+def test_line_counts_of_an_empty_store(store):
+    assert store.line_counts() == {}
+
+
 def hits(page) -> list[tuple[str, int]]:
     return [(line.source, line.number) for line in page.lines]
 
