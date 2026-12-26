@@ -120,6 +120,9 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ## Review
 - 14 deliberate bugs in the scorer: the tests caught 13. The other one read the category and the time from the last hypothesis. A new test catches it.
+- The full suite passed on the first commit. Three reviews (standards, spec, correctness) then found 3 defects: a byte-order mark made a correct answer invalid, one file could count 2 times, and an invalid answer for another scenario did not stop the command. The second commit fixes these and the smaller findings.
+- Accepted: a Unix time passes as an Onset Time, a repeated JSON key keeps its last value, and `--out` can replace an input through a hard link.
+- For #95: ADR 0050 asks for a scorer test that fails an empty challenge. An answer has no challenge until the Falsifier exists.
 - For #84: build an `Answer` from the result of the Trajectory, and call `score`. A Trajectory file is not an answer file.
 - For #88: the Baseline Chain has no Onset Time, and an answer with no Onset Time is invalid. That ticket must decide how its rows get a component match.
 

@@ -81,7 +81,7 @@ An answer file holds what one system concludes about one scenario. The best hypo
 }
 ```
 
-For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. The score does not use `statement` or `cited_lines`.
+For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields, but the score does not use `statement` or `cited_lines`.
 
 | Column | Name in the JSON file | An answer counts when |
 | --- | --- | --- |
@@ -93,10 +93,16 @@ For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The li
 | `invalid` | `invalid` | A hypothesis at any rank names a component that is not in the scenario, or the file does not have the format above |
 
 - In the JSON file, `totals` holds each count. Each entry of `scores` holds the 3 matches and an `outcome`: `answered`, `empty`, `inconclusive`, or `invalid`.
-- An answer in one of the last 3 columns is not correct, and it stays in the total. If more than one applies, the order is invalid, inconclusive, empty.
+- An answer in one of the last 3 columns is not correct, and it stays in the total. If more than one applies, the command uses the first one in this order: invalid, inconclusive, empty.
 - The output gives the reason for each invalid answer.
-- A wrong answer is a normal result, so the exit code is 0. The exit code is 2, and the command writes no score file, if a file does not exist, if an answer is for another scenario, or if `--out` names an input.
 - The output for an RE3 scenario states that the Fault Category does not separate answers.
+- A wrong answer is a normal result, so the exit code is 0.
+
+The exit code is 2 in these cases, and the command writes no score file:
+
+- A file does not exist, or the ground-truth file is not valid.
+- An answer is for another scenario.
+- The command names a file more than one time, or `--out` names an input.
 
 ## Development Scenario Set
 

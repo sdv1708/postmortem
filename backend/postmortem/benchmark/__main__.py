@@ -11,7 +11,14 @@ from .rcaeval import open_archive
 from .scenario import Scenario, ScenarioSet
 from .scorer import Outcome, ScoreReport, score_files
 
-_HEADERS = ("answer", "strict", "component@1", "component@3", "empty", "inconclusive", "invalid")
+_HEADERS = {
+    "strict_match": "strict",
+    "component_match_at_1": "component@1",
+    "component_match_at_3": "component@3",
+    "empty": "empty",
+    "inconclusive": "inconclusive",
+    "invalid": "invalid",
+}
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -43,9 +50,11 @@ def _convert(options: argparse.Namespace) -> int:
 
 
 def _score(options: argparse.Namespace) -> int:
-    inputs = [options.ground_truth, *options.answers]
-    if options.out.resolve() in [path.resolve() for path in inputs]:
-        raise ValueError(f"The score would replace the input {options.out}. Use --out.")
+    inputs = {path.resolve() for path in (options.ground_truth, *options.answers)}
+    if len(inputs) <= len(options.answers):
+        raise ValueError("The command names a file more than one time.")
+    if options.out.resolve() in inputs:
+        raise ValueError(f"{options.out} is an input. Give a different file to --out.")
     report = score_files(options.answers, Scenario.load(options.ground_truth))
     report.save(options.out)
     _print(report)
@@ -54,17 +63,17 @@ def _score(options: argparse.Namespace) -> int:
 
 
 def _print(report: ScoreReport) -> None:
-    rows = [(each.answer, *each.counts.values()) for each in report.scores]
-    _, *totals = report.totals.values()
-    width = max(len(name) for name, *_ in [*rows, _HEADERS])
+    rows = {each.answer_file: each.counts for each in report.scores}
+    width = max(map(len, ("answer", *rows)))
     print(f"Scenario {report.scenario_id}\n")
-    for name, *cells in (_HEADERS, *rows, ("total", *totals)):
-        columns = (f"{cell:>{len(header)}}" for cell, header in zip(cells, _HEADERS[1:]))
-        print(f"{name:<{width}}", *columns, sep="  ")
+    print(f"{'answer':<{width}}", *_HEADERS.values(), sep="  ")
+    for name, counts in (*rows.items(), ("total", report.totals)):
+        cells = (f"{counts[key]:>{len(header)}}" for key, header in _HEADERS.items())
+        print(f"{name:<{width}}", *cells, sep="  ")
     print()
     for each in report.scores:
         if each.outcome is Outcome.INVALID:
-            print(f"{each.answer} is invalid: {'; '.join(each.problem.splitlines())}")
+            print(f"{each.answer_file} is invalid: {'; '.join(each.problem.splitlines())}")
     for note in report.notes:
         print(note)
 
@@ -98,7 +107,7 @@ def _parser() -> argparse.ArgumentParser:
         "--out",
         type=Path,
         default=Path(".benchmark/score.json"),
-        help="file for a program (.benchmark/score.json)",
+        help="JSON score file (.benchmark/score.json)",
     )
     score.set_defaults(command=_score)
     return parser

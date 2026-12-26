@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from postmortem.benchmark import Provenance, Scenario, Tier, rcaeval
+from postmortem.benchmark import Answer, Provenance, Scenario, Tier, rcaeval
+from postmortem.benchmark import score as score_answer
 from postmortem.benchmark.__main__ import main
 
 ID = "re3-0123456789"
@@ -119,7 +120,9 @@ def test_a_correct_hypothesis_below_the_top_counts_only_to_rank_3(result, rank, 
     assert matches(result(ranked(*[wrong] * (rank - 1), CORRECT))) == expected
 
 
-@pytest.mark.parametrize("wrong", [{"fault_category": "network_fault"}, {"onset_time": 0}])
+@pytest.mark.parametrize(
+    "wrong", [{"fault_category": "network_fault"}, {"onset_time": "2024-01-15T22:00:00Z"}]
+)
 def test_only_the_top_hypothesis_decides_the_strict_match(result, wrong):
     assert matches(result(ranked(CORRECT, CORRECT | wrong))) == (True, True, True)
     assert matches(result(ranked(CORRECT | wrong, CORRECT))) == (False, True, True)
@@ -164,7 +167,7 @@ def test_an_unknown_component_makes_an_inconclusive_investigation_invalid(result
         (ranked(CORRECT | {"onset_time": "2024-01-15T21:24:20"}), "hypotheses.0.onset_time: "),
         (ranked({"component": "cartservice"}), "hypotheses.0.fault_category: Field required"),
         ({"scenario_id": ID}, "hypotheses: Field required"),
-        ("", "input: Invalid JSON"),
+        ("", "Invalid JSON: "),
     ],
 )
 def test_an_answer_with_no_usable_typed_field_is_invalid(result, answer, problem):
@@ -175,12 +178,32 @@ def test_an_answer_with_no_usable_typed_field_is_invalid(result, answer, problem
     assert problem in row["problem"]
 
 
-def test_an_answer_for_another_scenario_stops_the_command(score, tmp_path):
-    code, out, err = score(right=ranked(CORRECT), wrong=ranked(CORRECT, scenario_id="re3-9"))
+def test_an_answer_file_from_windows_powershell_is_valid(result):
+    # Out-File -Encoding utf8 writes a byte-order mark in PowerShell 5.1.
+    assert matches(result("\ufeff" + json.dumps(ranked(CORRECT)))) == (True, True, True)
+
+
+@pytest.mark.parametrize("hypothesis", [CORRECT, CORRECT | {"fault_category": "f1"}])
+def test_an_answer_for_another_scenario_stops_the_command(score, tmp_path, hypothesis):
+    code, out, err = score(right=ranked(CORRECT), wrong=ranked(hypothesis, scenario_id="re3-9"))
 
     assert (code, out) == (2, "")
     assert "wrong.json" in err and "re3-9" in err
     assert not (tmp_path / "out/score.json").exists()
+
+
+def test_the_score_function_rejects_an_answer_for_another_scenario(score, tmp_path):
+    answer = Answer.model_validate(ranked(CORRECT, scenario_id="re3-9"))
+
+    with pytest.raises(ValueError, match="re3-9"):
+        score_answer(answer, Scenario.load(tmp_path / "truth.json"))
+
+
+def test_an_answer_file_counts_one_time(score, capsys):
+    score(answer=ranked(CORRECT))
+
+    assert main(["score", "truth.json", "answer.json", "./answer.json"]) == 2
+    assert "more than one time" in capsys.readouterr().err
 
 
 def test_a_missing_answer_file_stops_the_command(score, capsys):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 from collections import Counter
 from collections.abc import Sequence
 from datetime import timedelta
@@ -9,6 +10,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from pydantic import ValidationError
+from pydantic_core import from_json
 
 from ..investigation import Hypothesis, Inconclusive, Record, validation_problems
 from . import rcaeval
@@ -51,8 +53,7 @@ class Score(Record):
 
 
 def score(answer: Answer, scenario: Scenario) -> Score:
-    if answer.scenario_id != scenario.id:
-        raise ValueError(f"The answer is for {answer.scenario_id!r}, not for {scenario.id!r}.")
+    _check_scenario(answer.scenario_id, scenario)
     named = dict.fromkeys(hypothesis.component for hypothesis in answer.hypotheses)
     unknown = [repr(component) for component in named if component not in scenario.components]
     if unknown:
@@ -64,24 +65,26 @@ def score(answer: Answer, scenario: Scenario) -> Score:
         return Score(outcome=Outcome.EMPTY)
 
     top = answer.hypotheses[0]
-    correct = [each.component == scenario.root_cause_component for each in answer.hypotheses]
+    component_matches = [
+        each.component == scenario.root_cause_component for each in answer.hypotheses
+    ]
     onset_error = abs(top.onset_time - scenario.onset_time)
     return Score(
         outcome=Outcome.ANSWERED,
-        strict_match=correct[0]
+        strict_match=component_matches[0]
         and top.fault_category == scenario.fault_category
         and onset_error <= timedelta(seconds=scenario.onset_tolerance_s),
-        component_match_at_1=correct[0],
-        component_match_at_3=any(correct[:3]),
+        component_match_at_1=component_matches[0],
+        component_match_at_3=any(component_matches[:3]),
     )
 
 
 class ScoredFile(Score):
-    answer: str
+    answer_file: str
 
 
 class ScoreReport(Record):
-    """The file for a program."""
+    """The scores of the answers to one Scenario, saved as JSON."""
 
     scenario_id: str
     notes: tuple[str, ...]
@@ -94,7 +97,9 @@ class ScoreReport(Record):
 
 
 def score_files(paths: Sequence[Path], scenario: Scenario) -> ScoreReport:
-    scores = [ScoredFile(answer=str(path), **dict(_score_file(path, scenario))) for path in paths]
+    scores = [
+        ScoredFile(answer_file=str(path), **dict(_score_file(path, scenario))) for path in paths
+    ]
     totals = Counter(answers=len(scores))
     for each in scores:
         totals.update(each.counts)
@@ -107,11 +112,25 @@ def score_files(paths: Sequence[Path], scenario: Scenario) -> ScoreReport:
 
 
 def _score_file(path: Path, scenario: Scenario) -> Score:
+    # Windows PowerShell 5.1 writes a byte-order mark, which is not valid JSON.
+    content = path.read_bytes().removeprefix(codecs.BOM_UTF8)
     try:
-        answer = Answer.model_validate_json(path.read_bytes())
+        fields = from_json(content)
+    except ValueError as error:
+        return Score(outcome=Outcome.INVALID, problem=f"Invalid JSON: {error}")
+    if isinstance(fields, dict) and "scenario_id" in fields:
+        # An answer in the wrong place is a mistake of the caller, also when it is invalid.
+        try:
+            _check_scenario(fields["scenario_id"], scenario)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from None
+    try:
+        answer = Answer.model_validate(fields)
     except ValidationError as error:
         return Score(outcome=Outcome.INVALID, problem=validation_problems(error))
-    try:
-        return score(answer, scenario)
-    except ValueError as error:
-        raise ValueError(f"{path}: {error}") from None
+    return score(answer, scenario)
+
+
+def _check_scenario(scenario_id: object, scenario: Scenario) -> None:
+    if scenario_id != scenario.id:
+        raise ValueError(f"The answer is for {scenario_id!r}, not for {scenario.id!r}.")
