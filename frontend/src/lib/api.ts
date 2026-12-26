@@ -535,6 +535,43 @@ export function isRetrievalBudgetExceededDetail(
   );
 }
 
+export interface RecordedHypothesis {
+  component: string;
+  fault_category: string;
+  onset_time: string;
+  statement: string;
+  cited_lines: Array<{ source: string; line: number }>;
+}
+
+export type InvestigationSummary = {
+  id: string;
+  saved_at: string;
+  step_count: number;
+  tool_call_count: number;
+  duration_s: number;
+} & (
+  | { status: "concluded"; result: RecordedHypothesis }
+  | { status: "inconclusive"; result: { reason: string } }
+);
+
+export interface InvestigationStep {
+  turn: { text: string; tool_calls: Array<{ name: string; input: Record<string, unknown> }> };
+  // A call that a limit stopped has no result.
+  results: Array<{ text: string; is_error: boolean }>;
+  // Seconds from the start: when the turn arrived, then when each call ended.
+  times_s: number[];
+}
+
+export type Investigation = InvestigationSummary & {
+  limits: { tool_calls: number; seconds: number };
+  steps: InvestigationStep[];
+};
+
+export interface InvestigationList {
+  investigations: InvestigationSummary[];
+  unreadable: string[];
+}
+
 // The server attaches the API token when forwarding these requests.
 const API_BASE = "/bff";
 const SESSION_ENDPOINT = `${API_BASE}/session`;
@@ -676,6 +713,14 @@ export const api = {
     return request<ScenarioSeedResult>(`/api/scenarios/${scenarioId}/seed`, {
       method: "POST",
     });
+  },
+
+  listInvestigations(): Promise<InvestigationList> {
+    return request<InvestigationList>("/api/investigations");
+  },
+
+  getInvestigation(id: string): Promise<Investigation> {
+    return request<Investigation>(`/api/investigations/${encodeURIComponent(id)}`);
   },
 
   listEvaluations(): Promise<EvaluationRun[]> {

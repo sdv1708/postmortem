@@ -1,0 +1,160 @@
+{
+  "limits": {
+    "tool_calls": 40,
+    "seconds": 600.0
+  },
+  "steps": [
+    {
+      "turn": {
+        "text": "I search for failures in all sources.",
+        "tool_calls": [
+          {
+            "name": "lines_search",
+            "input": {
+              "pattern": "ERROR|WARN",
+              "source": null,
+              "start": null,
+              "end": null,
+              "cursor": null
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "4 of 4 matches.\n<evidence>\napi-gateway.log:3: 2026-05-09T14:31:10Z WARN upstream database connection acquire wait 1200ms\napi-gateway.log:4: 2026-05-09T14:32:02Z ERROR HTTP 500 rate climbing: 6% of requests failing\napi-gateway.log:5: 2026-05-09T14:33:20Z ERROR HTTP 500 rate 22% on checkout and cart endpoints\napi-gateway.log:6: 2026-05-09T14:36:45Z WARN cache node cache-2 evicted under memory pressure\n</evidence>",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.0,
+        0.008
+      ]
+    },
+    {
+      "turn": {
+        "text": "The connection wait comes first. I read the pool log and look for a deploy.",
+        "tool_calls": [
+          {
+            "name": "lines_fetch",
+            "input": {
+              "source": "db-pool.log",
+              "first": 1,
+              "last": 6,
+              "cursor": null
+            }
+          },
+          {
+            "name": "lines_search",
+            "input": {
+              "pattern": "deploy",
+              "source": "api-gateway.log",
+              "start": null,
+              "end": "2026-05-09T14:32:00Z",
+              "cursor": null
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "Lines 1 to 6 of 6 in db-pool.log.\n<evidence>\ndb-pool.log:1: 2026-05-09T14:31:08Z pool=primary acquired=40 idle=0 pending=37 wait_ms=1200\ndb-pool.log:2: 2026-05-09T14:32:15Z pool=primary acquired=40 idle=0 pending=58 wait_ms=2600\ndb-pool.log:3: 2026-05-09T14:33:40Z evt=cache_evict node=cache-2 reason=memory_pressure freed_mb=512\ndb-pool.log:4: 2026-05-09T14:34:05Z pool=primary acquired=40 idle=0 pending=61 wait_ms=3100\ndb-pool.log:5: 2026-05-09T14:40:30Z action=pool_resize max_connections=40->80 by=oncall\ndb-pool.log:6: 2026-05-09T14:41:00Z pool=primary acquired=52 idle=12 pending=0 wait_ms=40\n</evidence>",
+          "is_error": false
+        },
+        {
+          "text": "1 of 1 matches.\n<evidence>\napi-gateway.log:1: 2026-05-09T14:28:31Z INFO deploy v184 rollout reached the api-gateway fleet\n</evidence>",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.008,
+        0.012,
+        0.017
+      ]
+    },
+    {
+      "turn": {
+        "text": "",
+        "tool_calls": [
+          {
+            "name": "hypothesis_propose",
+            "input": {
+              "component": "database",
+              "fault_category": "resource_exhaustion",
+              "onset_time": "2026-05-09T14:31:08Z",
+              "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+              "cited_lines": [
+                {
+                  "source": "db-pool.log",
+                  "line": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "component: Input should be 'api-gateway' or 'db-pool'\nValid input: {\"component\": \"api-gateway\", \"fault_category\": \"code_defect\", \"onset_time\": \"2026-05-09T14:00:00Z\", \"statement\": \"One to three sentences.\", \"cited_lines\": [{\"source\": \"api-gateway.log\", \"line\": 1}]}",
+          "is_error": true
+        }
+      ],
+      "times_s": [
+        0.017,
+        0.017
+      ]
+    },
+    {
+      "turn": {
+        "text": "The component must be one of the listed names.",
+        "tool_calls": [
+          {
+            "name": "hypothesis_propose",
+            "input": {
+              "component": "db-pool",
+              "fault_category": "resource_exhaustion",
+              "onset_time": "2026-05-09T14:31:08Z",
+              "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+              "cited_lines": [
+                {
+                  "source": "db-pool.log",
+                  "line": 1
+                },
+                {
+                  "source": "api-gateway.log",
+                  "line": 4
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "The hypothesis is recorded. The Investigation ends.",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.017,
+        0.017
+      ]
+    }
+  ],
+  "result": {
+    "component": "db-pool",
+    "fault_category": "resource_exhaustion",
+    "onset_time": "2026-05-09T14:31:08Z",
+    "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+    "cited_lines": [
+      {
+        "source": "db-pool.log",
+        "line": 1
+      },
+      {
+        "source": "api-gateway.log",
+        "line": 4
+      }
+    ]
+  }
+}

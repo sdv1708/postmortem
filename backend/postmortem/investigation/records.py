@@ -11,7 +11,7 @@ from pydantic_core import from_json, to_json
 
 
 class Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 
 class FaultCategory(StrEnum):
@@ -87,11 +87,24 @@ class Inconclusive(Record):
 
 class Trajectory(Record):
     limits: Limits
-    steps: tuple[Step, ...]
+    steps: tuple[Step, ...] = Field(min_length=1)
     result: Hypothesis | Inconclusive
 
+    @property
+    def tool_call_count(self) -> int:
+        """The calls that ran."""
+        return sum(len(step.results) for step in self.steps)
+
+    @property
+    def duration_s(self) -> float:
+        return self.steps[-1].ended_s
+
     def save(self, path: Path) -> None:
-        path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The trace page can read the folder at any time, so it must not see half a file.
+        partial = path.with_name(f"{path.name}.partial")
+        partial.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        partial.replace(path)
 
     @classmethod
     def load(cls, path: Path) -> Trajectory:

@@ -20,6 +20,8 @@ LOGS = [str(EVIDENCE / "api-gateway.log"), str(EVIDENCE / "db-pool.log")]
 @pytest.fixture
 def run(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
+    # A folder from the shell or .env would receive the test recordings.
+    monkeypatch.setenv("POSTMORTEM_TRAJECTORY_DIR", "trajectories")
 
     def run(*arguments: str) -> tuple[int, str, str]:
         code = main(arguments)
@@ -113,11 +115,40 @@ def test_the_module_prints_utf8_when_the_console_encoding_is_not(tmp_path):
     done = subprocess.run(
         [sys.executable, "-m", "postmortem.investigation", "run", "script.json", "api.log"],
         cwd=tmp_path,
-        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        env={**os.environ, "POSTMORTEM_TRAJECTORY_DIR": "", "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
         capture_output=True,
         check=True,
         timeout=60,
     )
 
     assert "ERROR ✓" in done.stdout.decode()
-    assert (tmp_path / "trajectory.json").exists()
+    assert (tmp_path / "trajectories/script.json").exists()
+
+
+def test_run_saves_where_the_trace_page_reads(run, tmp_path, monkeypatch):
+    monkeypatch.setenv("POSTMORTEM_TRAJECTORY_DIR", "recorded/here")
+
+    code, out, _ = run("run", SCRIPT, *LOGS)
+
+    assert code == 0
+    assert "deploy_ambiguity_script.json" in out.splitlines()[-1]
+    assert (tmp_path / "recorded/here/deploy_ambiguity_script.json").is_file()
+
+
+def test_run_does_not_replace_its_own_script(run, tmp_path):
+    script = tmp_path / "trajectories/script.json"
+    script.parent.mkdir()
+    script.write_text(Path(SCRIPT).read_text())
+
+    code, _, err = run("run", str(script), *LOGS)
+
+    assert code == 2
+    assert "script.json" in err
+    assert script.read_text() == Path(SCRIPT).read_text()
+
+
+@pytest.mark.parametrize("name", ["deploy-ambiguity.json", "no-conclusion.json"])
+def test_the_recorded_fixtures_still_replay(run, name):
+    code, _, err = run("replay", str(BACKEND / "tests/fixtures/trajectories" / name), *LOGS)
+
+    assert (code, err) == (0, "")

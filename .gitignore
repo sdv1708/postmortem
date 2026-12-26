@@ -226,9 +226,9 @@ tempCodeRunnerFile.py
 # Local SQLite databases
 *.db
 
-# Local evidence store and the default Trajectory file
+# Local evidence store and the default Trajectory folder
 .evidence/
-/backend/trajectory.json
+/backend/trajectories/
 
 # PyPI configuration file
 .pypirc

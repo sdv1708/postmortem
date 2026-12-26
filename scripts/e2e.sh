@@ -35,6 +35,7 @@ rm -f "$DB_FILE"
   POSTMORTEM_DEV_BYPASS=1 \
   POSTMORTEM_DATABASE_URL="sqlite:///./_e2e.db" \
   POSTMORTEM_LLM_API_KEY="" \
+  POSTMORTEM_TRAJECTORY_DIR="tests/fixtures/trajectories" \
   POSTMORTEM_CORS_ORIGINS="http://localhost:$FRONTEND_PORT,http://127.0.0.1:$FRONTEND_PORT" \
   python3 -m uvicorn postmortem.app:create_app --factory \
     --host 127.0.0.1 --port "$BACKEND_PORT" --log-level warning \

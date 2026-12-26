@@ -72,7 +72,8 @@
   only exists in the Linux/CI image. On this Windows dev box the Playwright
   browsers live in the default `~/AppData/Local/ms-playwright`, so run the suite
   without overriding that env var: start uvicorn (`POSTMORTEM_DEV_BYPASS=1`,
-  `POSTMORTEM_DATABASE_URL=sqlite:///./_e2e.db`, an empty `POSTMORTEM_LLM_API_KEY`) on
+  `POSTMORTEM_DATABASE_URL=sqlite:///./_e2e.db`, an empty `POSTMORTEM_LLM_API_KEY`,
+  `POSTMORTEM_TRAJECTORY_DIR=tests/fixtures/trajectories`) on
   :8000 and `next start` on :3000 (the prod build bakes the API base to
   localhost:8000), wait on `/healthz` + `/incidents`, then `npx playwright test`.
   Tear both servers down and delete `backend/_e2e.db` afterward.

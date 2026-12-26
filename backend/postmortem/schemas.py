@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .investigation import Hypothesis, Inconclusive, Limits, Step
 
 Severity = Literal["sev0", "sev1", "sev2", "sev3", "sev4"]
 IncidentStatus = Literal["open", "investigating", "mitigated", "resolved", "closed"]
@@ -648,3 +649,26 @@ class EvaluationRunRead(BaseModel):
     judge_scores: JudgeScoresRead | None
     error: str | None
     created_at: datetime
+
+
+class InvestigationSummary(BaseModel):
+    """The status, result, and totals of one recorded Investigation."""
+
+    id: str
+    saved_at: datetime
+    status: Literal["concluded", "inconclusive"]
+    result: Hypothesis | Inconclusive
+    step_count: int
+    tool_call_count: int
+    duration_s: float
+
+
+class InvestigationRead(InvestigationSummary):
+    limits: Limits
+    steps: tuple[Step, ...]
+
+
+class InvestigationList(BaseModel):
+    investigations: list[InvestigationSummary]
+    # Names of the files in the folder that are not a valid Trajectory.
+    unreadable: list[str]
