@@ -1,0 +1,11 @@
+{
+  "name": "re3-ob-dev",
+  "description": "5 cases of RE3-OB for development. docs/benchmark.md states the selection rule.",
+  "scenario_ids": [
+    "re3-0102058886",
+    "re3-3664544682",
+    "re3-6319590219",
+    "re3-7329960468",
+    "re3-9879588499"
+  ]
+}

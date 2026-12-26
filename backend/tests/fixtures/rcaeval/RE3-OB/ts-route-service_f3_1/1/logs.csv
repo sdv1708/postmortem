@@ -1,0 +1,5 @@
+time,timestamp,container_name,message,pod_name,node_name
+21:24,1705353841000000000,ts-route-service,failed,ts-route-service-588fbcd66b-rzd62,node-1
+21:24,1705353842000000000,cartservice,ok,cartservice-588fbcd66b-rzd62,node-1
+21:24,1705353843000000000,emailservice,ok,emailservice-588fbcd66b-rzd62,node-1
+21:24,1705353844000000000,frontend,ok,frontend-588fbcd66b-rzd62,node-1

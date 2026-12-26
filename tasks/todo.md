@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78, #79, and #82 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78, #79, #82, and #83 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,23 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# RCAEval scenarios (#80, branch `feature/80-rcaeval-scenario`)
+
+## Plan
+- [x] The scenario schema with the gold fields, and the scenario set file.
+- [x] The `cases` and `convert` commands, with the md5 check.
+- [x] Tests on a fixture of 3 cases, and a proof that names and ids do not reveal an answer.
+- [x] The development subset of 5 cases, and `docs/benchmark.md`.
+- [x] Both commands run on `RE3-OB.zip` from Zenodo. The owner approved the download.
+
+## Review
+- All 30 cases convert. Separate code compared the 2,095,206 messages with the archive and found no difference. The slowest case took 0.9 s.
+- RE3-OB has a pod name and a node name for each line, and no log level.
+- For #87: a case whose faulty service has no log stops the command with an error. RE3-SS can have such cases.
+- For #86: the faulty service is the only one that restarts in each RE3-OB case. The Sweep needs that rule as a baseline row.
 
 ---
 

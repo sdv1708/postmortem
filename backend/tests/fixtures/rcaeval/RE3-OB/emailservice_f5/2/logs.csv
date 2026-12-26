@@ -1,0 +1,5 @@
+time,timestamp,container_name,message,pod_name,node_name
+22:10,1705356601000000000,emailservice,Traceback (most recent call last),emailservice-588fbcd66b-rzd62,node-1
+22:09,1705356598000000000,cartservice,GetCartAsync called,cartservice-588fbcd66b-rzd62,node-1
+22:09,1705356599000000000,frontend,request complete,frontend-588fbcd66b-rzd62,node-1
+22:10,1705356602000000000,ts-route-service,route found,ts-route-service-588fbcd66b-rzd62,node-1

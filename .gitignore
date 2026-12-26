@@ -240,3 +240,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# RCAEval archives and converted scenarios
+RE3-*.zip
+.benchmark/
