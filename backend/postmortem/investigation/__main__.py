@@ -16,7 +16,7 @@ from ..evidence import EvidenceStore
 from .loop import investigate, replay
 from .model_client import ScriptedModel
 from .records import Hypothesis, ModelTurn, ToolResult, Trajectory
-from .tools import InvestigationTools
+from .tools import EVIDENCE_TAGS, InvestigationTools
 
 _SHORT_LINES = 3
 _SHORT_CHARS = 160
@@ -90,7 +90,7 @@ def _print(trajectory: Trajectory) -> None:
 
 
 def _short(result: ToolResult) -> str:
-    lines = [line for line in result.text.splitlines() if line.strip("</>") != "evidence"]
+    lines = [line for line in result.text.splitlines() if line not in EVIDENCE_TAGS]
     short = [
         line if len(line) <= _SHORT_CHARS else f"{line[:_SHORT_CHARS]}..."
         for line in lines[:_SHORT_LINES]

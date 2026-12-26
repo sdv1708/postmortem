@@ -1,5 +1,7 @@
 """The typed tools of the Investigator, with strict inputs and bounded output (ADR 0049)."""
 
+from __future__ import annotations
+
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -11,6 +13,7 @@ from pydantic import (
     AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     ValidationError,
@@ -26,9 +29,21 @@ _SEARCH_LINE_CHARS = 300
 _FETCH_LINES = 200
 _FETCH_CHARS = 16_000
 _ERROR_CHARS = 2_000
+_NAME_CHARS = 200
 
-# A line can hold characters that start a new line on a screen or control a terminal.
-_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]")
+EVIDENCE_TAGS = ("<evidence>", "</evidence>")
+# Log text that could start a new line, control a terminal, or forge an evidence tag.
+_UNSAFE = re.compile(
+    r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]|<(?=\s*/?\s*evidence)", re.IGNORECASE
+)
+_FETCH_CURSOR = re.compile(r"([0-9]+):([0-9]+)")
+
+
+def _check_date(value: Any) -> Any:
+    # Without this check, pydantic reads 20260509 as seconds from 1970.
+    if value is not None and not re.match(r"\d{4}-\d\d-\d\d", str(value)):
+        raise ValueError(f"Use {_TIME_FORMAT}.")
+    return value
 
 
 def _to_utc(time: datetime) -> datetime:
@@ -44,16 +59,17 @@ def _not_blank(text: str) -> str:
     return text
 
 
-# A JSON Schema number or length limit is not portable across providers, so code checks those.
-_Time = Annotated[AwareDatetime, AfterValidator(_to_utc)]
+_Time = Annotated[
+    AwareDatetime, Field(strict=False), BeforeValidator(_check_date), AfterValidator(_to_utc)
+]
 _TIME_FORMAT = "ISO 8601 with a zone, such as 2026-05-09T14:00:00Z"
-_CATEGORIES = (
-    "code_defect: the code of the component is wrong."
-    " configuration_error: a setting, a flag, or a credential is wrong."
-    " resource_exhaustion: the component has no more CPU, memory, disk, or connections."
-    " network_fault: messages between components are late or lost."
-    " dependency_failure: a service outside the system fails."
-)
+_CATEGORIES = {
+    FaultCategory.CODE_DEFECT: "the code of the component is wrong",
+    FaultCategory.CONFIGURATION_ERROR: "a setting, a flag, or a credential is wrong",
+    FaultCategory.RESOURCE_EXHAUSTION: "the component has no more CPU, memory, disk, or connections",
+    FaultCategory.NETWORK_FAULT: "messages between components are late or lost",
+    FaultCategory.DEPENDENCY_FAILURE: "a service outside the system fails",
+}
 _CURSOR = "The cursor from the last page of this same input. Null gets the first page."
 
 
@@ -80,6 +96,11 @@ class InvestigationTools:
             raise ValueError("The evidence store has no lines to investigate.")
         if not components:
             raise ValueError("An Investigation needs one component or more.")
+        for name in (*self._line_counts, *components):
+            if not name.isprintable() or "<" in name or len(name) > _NAME_CHARS:
+                raise ValueError(
+                    f"The source or component name {name[:_NAME_CHARS]!r} is not safe."
+                )
         source = next(iter(self._line_counts))
         search, fetch, propose = _input_models(tuple(self._line_counts), tuple(components))
         tools = (
@@ -135,11 +156,14 @@ class InvestigationTools:
         """Run one call. An accepted hypothesis comes back as the second value."""
         tool = self._tools.get(call.name)
         if tool is None:
-            first, names = self._tools["lines_search"], ", ".join(self._tools)
-            message = f"The tool {call.name[:100]!r} does not exist. Use one of: {names}."
-            return _error(f"{message} An example for {first.name} follows.", first.example), None
+            search = self._tools["lines_search"]
+            message = (
+                f"The tool {call.name[:_NAME_CHARS]!r} does not exist."
+                f" Use one of: {', '.join(self._tools)}. An example for {search.name} follows."
+            )
+            return _error(message, search.example), None
         try:
-            output = tool.run(tool.input_model.model_validate_json(json.dumps(call.input)))
+            output = tool.run(tool.input_model.model_validate(call.input))
         except ValidationError as error:
             return _error(_problems(error), tool.example), None
         except ValueError as error:
@@ -150,6 +174,8 @@ class InvestigationTools:
 
     def _search(self, query: Any) -> str:
         page = self._store.search(**dict(query), limit=_SEARCH_LINES)
+        if query.cursor and not page.lines:
+            raise ValueError(f"The cursor {query.cursor!r} is after the last match.")
         lines = [_printable(line) for line in page.lines]
         notices = []
         if page.next_cursor:
@@ -158,7 +184,7 @@ class InvestigationTools:
                 " one source, or a shorter time range."
             )
         if any(len(line.text) > _SEARCH_LINE_CHARS for line in lines):
-            notices.append("A [+N characters] mark shows a cut line. lines_fetch shows more of it.")
+            notices.append("A [+N characters] mark shows a cut line. lines_fetch shows the rest.")
         rows = [_row(line, _SEARCH_LINE_CHARS) for line in lines]
         return _page(f"{len(rows)} of {page.total:,} matches.", rows, notices)
 
@@ -167,27 +193,33 @@ class InvestigationTools:
         if query.last < query.first:
             raise ValueError(f"The range {query.first} to {query.last} is not valid.")
         total = self._line_counts[query.source]
-        first, last = query.first, min(query.last, total)
+        first, last, offset = query.first, min(query.last, total), 0
         if query.cursor is not None:
-            if not re.fullmatch("[0-9]{1,18}", query.cursor) or not (
-                first <= int(query.cursor) <= last
-            ):
+            match = _FETCH_CURSOR.fullmatch(query.cursor)
+            if not match or not first <= int(match[1]) <= last:
                 raise ValueError(f"The cursor {query.cursor!r} is not in the line range.")
-            first = int(query.cursor)
+            first, offset = int(match[1]), int(match[2])
 
-        rows, size = [], 0
+        rows, size, following = [], 0, (first, offset)
         for line in self._store.fetch(query.source, first, min(last, first + _FETCH_LINES - 1)):
-            row = _row(_printable(line), _FETCH_CHARS)
+            line = _printable(line)
+            if offset and offset >= len(line.text):
+                raise ValueError(f"The cursor {query.cursor!r} is after the end of the line.")
+            row = _row(line, _FETCH_CHARS, offset)
             size += len(row)
             if rows and size > _FETCH_CHARS:
                 break
             rows.append(row)
+            if offset + _FETCH_CHARS < len(line.text):
+                following = (line.number, offset + _FETCH_CHARS)
+                break
+            following, offset = (line.number + 1, 0), 0
         shown = first + len(rows) - 1
         notices = []
-        if shown < last:
+        if following[0] <= last:
             notices.append(
-                f"{_next_page(str(shown + 1))} Cheaper: lines_search with source"
-                f" {_quote(query.source)} and a pattern."
+                f"{_next_page('{}:{}'.format(*following))} Cheaper: lines_search with source"
+                f" {_json(query.source)} and a pattern."
             )
         return _page(f"Lines {first} to {shown} of {total:,} in {query.source}.", rows, notices)
 
@@ -222,22 +254,26 @@ def _input_models(
 
     class FetchInput(_Input):
         source: Source
+        # Anthropic rejects a schema with a number limit, so _check_line checks the numbers.
         first: int = Field(description="First line number, from 1.")
         last: int = Field(description="Last line number, included.")
         cursor: str | None = Field(description=_CURSOR)
 
-    class Citation(_Input):
+    class CitedLineInput(_Input):
         source: Source
         line: int
 
     class HypothesisInput(_Input):
         component: Literal[components] = Field(description="The place of the fault.")
-        fault_category: FaultCategory = Field(description=_CATEGORIES)
+        # OpenAI rejects a described field that is a reference to an enum, so this is a Literal.
+        fault_category: Literal[tuple(category.value for category in FaultCategory)] = Field(
+            description=" ".join(f"{name}: {meaning}." for name, meaning in _CATEGORIES.items())
+        )
         onset_time: _Time = Field(description=f"When the fault began. {_TIME_FORMAT}.")
         statement: Annotated[str, AfterValidator(_not_blank)] = Field(
             description="What failed, and why, in one to three sentences."
         )
-        cited_lines: list[Citation] = Field(
+        cited_lines: list[CitedLineInput] = Field(
             min_length=1, description="The evidence lines that support the statement."
         )
 
@@ -253,28 +289,34 @@ def _problems(error: ValidationError) -> str:
 
 
 def _printable(line: EvidenceLine) -> EvidenceLine:
-    text = _CONTROL.sub(lambda match: match[0].encode("unicode_escape").decode(), line.text)
-    return replace(line, text=text)
+    def escape(match: re.Match) -> str:
+        code = ord(match[0])
+        return f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}"
+
+    return replace(line, text=_UNSAFE.sub(escape, line.text))
 
 
-def _row(line: EvidenceLine, limit: int) -> str:
-    omitted = len(line.text) - limit
+def _row(line: EvidenceLine, limit: int, offset: int = 0) -> str:
+    start = f"[from character {offset + 1:,}] " if offset else ""
+    omitted = len(line.text) - offset - limit
     mark = f" [+{omitted:,} characters]" if omitted > 0 else ""
-    return f"{line.source}:{line.number}: {line.text[:limit]}{mark}"
+    return f"{line.source}:{line.number}: {start}{line.text[offset : offset + limit]}{mark}"
 
 
 def _page(summary: str, rows: list[str], notices: list[str]) -> str:
-    return "\n".join([summary, "<evidence>", *rows, "</evidence>", *notices])
+    return "\n".join([summary, EVIDENCE_TAGS[0], *rows, EVIDENCE_TAGS[1], *notices])
 
 
 def _next_page(cursor: str) -> str:
-    return f"Next page: the same input with cursor {_quote(cursor)}."
+    return f"Next page: the same input with cursor {_json(cursor)}."
 
 
 def _error(message: str, example: dict[str, Any]) -> ToolResult:
-    text = f"{message[:_ERROR_CHARS]}\nValid input: {_quote(example)}"
+    if len(message) > _ERROR_CHARS:
+        message = f"{message[:_ERROR_CHARS]}... (cut)"
+    text = f"{message}\nValid input: {_json(example)}"
     return ToolResult(text=text, is_error=True)
 
 
-def _quote(value: Any) -> str:
+def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)

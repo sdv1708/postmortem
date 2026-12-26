@@ -31,7 +31,7 @@ python -m postmortem.investigation replay trajectory.json \
 | 10 minutes passed | Inconclusive Investigation, with the reason |
 | A turn has no tool call | Inconclusive Investigation, with the reason |
 
-A rejected call counts as a call. The loop reads the clock when a turn arrives and when its last call ends. It does not stop a model call that is in progress, so a provider adapter must set its own timeout.
+A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so a provider adapter must set its own timeout.
 
 ## Tools
 
@@ -45,8 +45,9 @@ A rejected call counts as a call. The loop reads the clock when a turn arrives a
 - The schemas list the valid sources, components, and Fault Categories.
 - A page gives the total count. If more lines exist, it also gives the cursor of the next page and a cheaper call.
 - An error says which field is wrong and shows a valid input.
-- Log text is between `<evidence>` tags. A control character appears as an escape such as `\x1b`, so one log line cannot look like two.
-- Known gap: no tool can show the part of a line after its first 16,000 characters.
+- Log text is between `<evidence>` tags. A control character appears as an escape such as `\x1b`, so one log line cannot look like two. A `<` that could start an evidence tag appears as `\x3c`.
+- A line of more than 16,000 characters continues on the next page of `lines_fetch`.
+- A source or component name with a control character, with `<`, or with more than 200 characters is rejected before the Investigation starts.
 
 ## Fault Categories
 
@@ -60,4 +61,4 @@ A rejected call counts as a call. The loop reads the clock when a turn arrives a
 
 ## Trajectory
 
-The Trajectory file holds the limits, each Step, and the result. A Step holds the model turn, the result of each call, and 2 times in seconds from the start. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.
+The Trajectory file holds the limits, each Step, and the result. A Step holds the model turn, the result of each call, and the times in seconds from the start: when the turn arrived, then when each call ended. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.

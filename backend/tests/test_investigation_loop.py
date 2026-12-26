@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import io
 import json
-import re
+import tempfile
+from contextlib import ExitStack
 
 import pytest
+from pydantic import ValidationError
 
 from postmortem.evidence import EvidenceStore
 from postmortem.investigation import (
@@ -53,17 +55,15 @@ def turn(*calls: ToolCall, text: str = "") -> ModelTurn:
 
 @pytest.fixture
 def make_tools(tmp_path):
-    stores = []
+    with ExitStack() as stores:
 
-    def make(log: bytes = LOG) -> InvestigationTools:
-        store = EvidenceStore(tmp_path / f"store{len(stores)}")
-        stores.append(store)
-        store.ingest("api.log", io.BytesIO(log))
-        return InvestigationTools(store, components=["api"])
+        def make(log: bytes = LOG) -> InvestigationTools:
+            folder = tempfile.mkdtemp(dir=tmp_path)
+            store = stores.enter_context(EvidenceStore(folder))
+            store.ingest("api.log", io.BytesIO(log))
+            return InvestigationTools(store, components=["api"])
 
-    yield make
-    for store in stores:
-        store.__exit__()
+        yield make
 
 
 @pytest.fixture
@@ -83,6 +83,30 @@ class SlowModel:
 
     def clock(self) -> float:
         return self.now
+
+
+class SlowTools:
+    """Each tool call takes the same number of seconds on the clock of the test."""
+
+    def __init__(self, tools: InvestigationTools, model: SlowModel, seconds: float) -> None:
+        self.tools, self.model, self.seconds = tools, model, seconds
+        self.definitions = tools.definitions
+
+    def run(self, call: ToolCall):
+        self.model.now += self.seconds
+        return self.tools.run(call)
+
+
+class RecordingModel(ScriptedModel):
+    """Keeps the prefix and the Steps of each request."""
+
+    def __init__(self, turns) -> None:
+        super().__init__(turns)
+        self.requests = []
+
+    def next_turn(self, prefix, steps):
+        self.requests.append((prefix.model_dump_json(), steps))
+        return super().next_turn(prefix, steps)
 
 
 def calls_run(trajectory: Trajectory) -> int:
@@ -108,18 +132,14 @@ def test_a_script_searches_fetches_and_concludes_on_real_evidence(tools):
 
 
 def test_the_model_sees_the_error_of_an_invalid_hypothesis_and_can_fix_it(tools):
-    seen = []
+    model = RecordingModel([turn(INVALID), turn(PROPOSE)])
 
-    class Model(ScriptedModel):
-        def next_turn(self, prefix, steps):
-            seen.append(steps)
-            return super().next_turn(prefix, steps)
+    trajectory = investigate(model, tools)
 
-    trajectory = investigate(Model([turn(INVALID), turn(PROPOSE)]), tools)
-
-    assert seen[0] == ()
-    assert seen[1][0].results[0].is_error
-    assert "component" in seen[1][0].results[0].text
+    (_, first), (_, second) = model.requests
+    assert first == ()
+    assert second[0].results[0].is_error
+    assert "component" in second[0].results[0].text
     assert isinstance(trajectory.result, Hypothesis)
 
 
@@ -175,6 +195,17 @@ def test_a_turn_that_arrives_after_the_time_limit_runs_no_tool(tools):
     assert "10 minutes" in trajectory.result.reason
 
 
+def test_the_time_limit_stops_the_calls_that_remain_in_a_turn(make_tools):
+    model = SlowModel([turn(SEARCH, SEARCH, SEARCH, PROPOSE)], seconds=0)
+
+    recorded = investigate(model, SlowTools(make_tools(), model, 250), clock=model.clock)
+
+    assert recorded.steps[0].times_s == (0, 250, 500, 750)
+    assert calls_run(recorded) == 3
+    assert "10 minutes" in recorded.result.reason
+    assert replay(recorded, make_tools()) == recorded
+
+
 def test_a_turn_with_no_tool_call_ends_as_inconclusive(tools):
     trajectory = investigate(ScriptedModel([turn(SEARCH), turn(text="I am done.")]), tools)
 
@@ -189,24 +220,17 @@ def test_a_script_that_is_too_short_says_so(tools):
 
 
 def test_the_prefix_does_not_change_and_the_steps_only_grow(tools):
-    prefixes, histories = [], []
+    model = RecordingModel([turn(SEARCH), turn(INVALID), turn(FETCH, SEARCH), turn(PROPOSE)])
 
-    class Model(ScriptedModel):
-        def next_turn(self, prefix, steps):
-            prefixes.append(prefix.model_dump_json().encode())
-            histories.append([step.model_dump_json() for step in steps])
-            return super().next_turn(prefix, steps)
+    trajectory = investigate(model, tools)
 
-    turns = [turn(SEARCH), turn(INVALID), turn(FETCH, SEARCH), turn(PROPOSE)]
-    investigate(Model(turns), tools)
-
+    prefixes, histories = zip(*model.requests)
     assert len(prefixes) == 4
     assert len(set(prefixes)) == 1
     prefix = json.loads(prefixes[0])
     assert prefix["system"]
     assert prefix["tools"] == [tool.model_dump() for tool in tools.definitions]
-    for earlier, later in zip(histories, histories[1:]):
-        assert later[: len(earlier)] == earlier and len(later) == len(earlier) + 1
+    assert list(histories) == [trajectory.steps[:count] for count in range(4)]
 
 
 def test_the_prefix_is_the_same_for_the_same_evidence(make_tools):
@@ -261,13 +285,28 @@ def test_a_replay_of_a_changed_record_fails(make_tools):
 
 
 def test_the_system_text_states_the_limits(tools):
-    texts = []
+    model = RecordingModel([turn(PROPOSE)])
 
-    class Model(ScriptedModel):
-        def next_turn(self, prefix, steps):
-            texts.append(prefix.system)
-            return super().next_turn(prefix, steps)
+    investigate(model, tools, Limits(tool_calls=7, seconds=120))
 
-    investigate(Model([turn(PROPOSE)]), tools, Limits(tool_calls=7, seconds=120))
+    assert "7 tool calls and 2 minutes" in json.loads(model.requests[0][0])["system"]
 
-    assert re.search(r"7 tool calls and 2 minutes", texts[0])
+
+def nested(depth: int) -> list:
+    value: list = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "value", [float("nan"), "\ud83d", nested(300)], ids=["nan", "text", "deep"]
+)
+def test_a_turn_that_a_file_cannot_hold_is_rejected_before_it_runs(value):
+    with pytest.raises(ValidationError):
+        turn(ToolCall(name="lines_search", input={"pattern": value}))
+
+
+def test_a_turn_text_that_a_file_cannot_hold_is_rejected():
+    with pytest.raises(ValidationError):
+        turn(text="\ud83d")

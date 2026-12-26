@@ -6,7 +6,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import from_json, to_json
 
 
 class Record(BaseModel):
@@ -50,17 +51,26 @@ class ModelTurn(Record):
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
 
+    @model_validator(mode="after")
+    def _check_json(self) -> ModelTurn:
+        # A turn that a file cannot hold must fail before it runs, or the Trajectory is lost.
+        from_json(to_json(self.model_dump(), inf_nan_mode="constants"), allow_inf_nan=False)
+        return self
+
 
 class Step(Record):
     """One model turn and the results of its calls. A call that a limit stopped has no result.
 
-    Both times are seconds from the start: when the turn arrived and when the last call ended.
+    The times are seconds from the start: when the turn arrived, then when each call ended.
     """
 
     turn: ModelTurn
     results: tuple[ToolResult, ...]
-    answered_s: float
-    ended_s: float
+    times_s: tuple[float, ...] = Field(min_length=1)
+
+    @property
+    def ended_s(self) -> float:
+        return self.times_s[-1]
 
 
 class Limits(Record):

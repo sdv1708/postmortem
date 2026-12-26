@@ -47,7 +47,7 @@ def test_run_prints_each_step_and_the_result(run):
     assert re.search(r"^4 Steps, 5 tool calls, ", out, re.M)
 
 
-def test_a_saved_run_replays_with_the_logs_in_any_order(run):
+def test_a_saved_trajectory_replays_with_the_logs_in_any_order(run):
     _, first, _ = run("run", SCRIPT, *LOGS, "--save", "saved.json")
 
     code, second, _ = run("replay", "saved.json", *reversed(LOGS))

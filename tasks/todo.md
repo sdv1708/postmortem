@@ -120,8 +120,9 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ## Review
 - The issue names no list of Fault Categories, so this ticket defines 5. #80 must map the RE3 fault types to them.
-- The commands use each log file name as a component until #89 reads components from the lines.
-- For #84: the loop cannot stop a model call that is in progress, so the adapter must set a timeout.
+- The commands use each log file name without its extension as a component until #89 reads components from the lines.
+- For #84: the loop cannot stop a model call that is in progress, so the adapter must set a timeout. The adapter must copy a tool schema before it changes one, because all Steps share the same schema objects.
+- Three reviews (standards, spec, correctness) found 2 departures from the issue: no time check between the calls of one turn, and a cut line with no next call. They also found that a time such as `20260509` passed as seconds from 1970. Commit "close the gaps that the review of the loop found" fixes these and the smaller findings.
 
 ---
 
