@@ -374,6 +374,16 @@ An **Investigation** that reached its limits with no RCA Hypothesis that survive
 One failure case of the benchmark: its evidence, which the **Investigator** reads, and its ground truth, which only the scorer reads. A **Scenario Set** is a file that names the Scenarios of one **Sweep**.
 _Avoid_: Incident Scenario (that term describes the demo cases of the **Baseline Chain**)
 
+### Answer
+What one system concludes about one **Scenario**, in the form that the scorer reads: its RCA Hypotheses with the best one first, or an **Inconclusive Investigation**.
+_Avoid_: prediction, output
+
+### Strict Match
+The first RCA Hypothesis of an **Answer** has the correct **Root-Cause Component**, **Fault Category**, and **Onset Time**. This is the headline score.
+
+### Component Match
+An RCA Hypothesis of an **Answer** has the correct **Root-Cause Component**, at rank 1 or in the first 3 ranks.
+
 ### Sweep
 One evaluation of one system version over a set of scenarios, with a fixed number of repeats for each scenario.
 _Avoid_: eval run, benchmark run

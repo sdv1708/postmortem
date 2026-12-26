@@ -8,7 +8,17 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .rcaeval import open_archive
-from .scenario import ScenarioSet
+from .scenario import Scenario, ScenarioSet
+from .scorer import Outcome, ScoreReport, score_files
+
+_HEADERS = {
+    "strict_match": "strict",
+    "component_match_at_1": "component@1",
+    "component_match_at_3": "component@3",
+    "empty": "empty",
+    "inconclusive": "inconclusive",
+    "invalid": "invalid",
+}
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -39,6 +49,35 @@ def _convert(options: argparse.Namespace) -> int:
     return 0
 
 
+def _score(options: argparse.Namespace) -> int:
+    inputs = {path.resolve() for path in (options.ground_truth, *options.answers)}
+    if len(inputs) <= len(options.answers):
+        raise ValueError("The command names a file more than one time.")
+    if options.out.resolve() in inputs:
+        raise ValueError(f"{options.out} is an input. Give a different file to --out.")
+    report = score_files(options.answers, Scenario.load(options.ground_truth))
+    report.save(options.out)
+    _print(report)
+    print(f"Score file saved to {options.out}")
+    return 0
+
+
+def _print(report: ScoreReport) -> None:
+    rows = {each.answer_file: each.counts for each in report.scores}
+    width = max(map(len, ("answer", *rows)))
+    print(f"Scenario {report.scenario_id}\n")
+    print(f"{'answer':<{width}}", *_HEADERS.values(), sep="  ")
+    for name, counts in (*rows.items(), ("total", report.totals)):
+        cells = (f"{counts[key]:>{len(header)}}" for key, header in _HEADERS.items())
+        print(f"{name:<{width}}", *cells, sep="  ")
+    print()
+    for each in report.scores:
+        if each.outcome is Outcome.INVALID:
+            print(f"{each.answer_file} is invalid: {'; '.join(each.problem.splitlines())}")
+    for note in report.notes:
+        print(note)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m postmortem.benchmark")
     commands = parser.add_subparsers(required=True)
@@ -60,6 +99,17 @@ def _parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
     )
     convert.set_defaults(command=_convert)
+
+    score = commands.add_parser("score", help="score answers against one scenario, with no model")
+    score.add_argument("ground_truth", type=Path, help="ground-truth file of the scenario")
+    score.add_argument("answers", type=Path, nargs="+", metavar="ANSWER", help="answer file")
+    score.add_argument(
+        "--out",
+        type=Path,
+        default=Path(".benchmark/score.json"),
+        help="JSON score file (.benchmark/score.json)",
+    )
+    score.set_defaults(command=_score)
     return parser
 
 

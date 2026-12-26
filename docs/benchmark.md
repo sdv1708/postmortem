@@ -1,6 +1,6 @@
 # Benchmark scenarios
 
-A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
+A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. Code scores each answer, and no model takes part. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
 
 ## Get the data
 
@@ -16,11 +16,14 @@ Run each command from `backend/`.
 python -m postmortem.benchmark cases D:/postmortem-data/rcaeval/RE3-OB.zip
 python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
     --set scenario_sets/re3-ob-dev.json --out D:/postmortem-data/scenarios
+python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/ID.json \
+    answer-1.json answer-2.json --out D:/postmortem-data/score.json
 ```
 
-- Each command compares the md5 of the archive with the md5 that Zenodo publishes, and stops if they differ.
+- `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
 - `convert` takes `--set FILE`, or `--id ID` one or more times. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
+- `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
 
 ## Files of a scenario
 
@@ -57,6 +60,49 @@ python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
 | `f5` | Missing exception handlers | `code_defect` |
 
 All 5 types are faults in the source code, and logs cannot separate them. So the Fault Category does not separate answers on RE3.
+
+## Score an answer
+
+An answer file holds what one system concludes about one scenario. The best hypothesis is first.
+
+```json
+{
+  "scenario_id": "re3-0123456789",
+  "hypotheses": [
+    {
+      "component": "cartservice",
+      "fault_category": "code_defect",
+      "onset_time": "2024-01-15T21:24:20Z",
+      "statement": "What failed, and why.",
+      "cited_lines": [{ "source": "cartservice.log", "line": 7 }]
+    }
+  ],
+  "inconclusive": null
+}
+```
+
+For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields, but the score does not use `statement` or `cited_lines`.
+
+| Column | Name in the JSON file | An answer counts when |
+| --- | --- | --- |
+| `strict` | `strict_match` | The first hypothesis has the correct component, the correct Fault Category, and an Onset Time within the tolerance, limits included |
+| `component@1` | `component_match_at_1` | The first hypothesis has the correct component |
+| `component@3` | `component_match_at_3` | One of the first 3 hypotheses has the correct component |
+| `empty` | `empty` | It has no hypothesis |
+| `inconclusive` | `inconclusive` | It is an Inconclusive Investigation, also when its best hypothesis is correct |
+| `invalid` | `invalid` | A hypothesis at any rank names a component that is not in the scenario, or the file does not have the format above |
+
+- In the JSON file, `totals` holds each count. Each entry of `scores` holds the 3 matches and an `outcome`: `answered`, `empty`, `inconclusive`, or `invalid`.
+- An answer in one of the last 3 columns is not correct, and it stays in the total. If more than one applies, the command uses the first one in this order: invalid, inconclusive, empty.
+- The output gives the reason for each invalid answer.
+- The output for an RE3 scenario states that the Fault Category does not separate answers.
+- A wrong answer is a normal result, so the exit code is 0.
+
+The exit code is 2 in these cases, and the command writes no score file:
+
+- A file does not exist, or the ground-truth file is not valid.
+- An answer is for another scenario.
+- The command names a file more than one time, or `--out` names an input.
 
 ## Development Scenario Set
 

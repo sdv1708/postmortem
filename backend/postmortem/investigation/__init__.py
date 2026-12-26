@@ -18,6 +18,7 @@ from .records import (
     ToolCall,
     ToolResult,
     Trajectory,
+    validation_problems,
 )
 from .tools import InvestigationTools
 
@@ -42,4 +43,5 @@ __all__ = [
     "Trajectory",
     "investigate",
     "replay",
+    "validation_problems",
 ]

@@ -22,7 +22,7 @@ from pydantic import (
 
 from ..evidence import EvidenceLine, EvidenceStore
 from .model_client import ToolDefinition
-from .records import FaultCategory, Hypothesis, ToolCall, ToolResult
+from .records import FaultCategory, Hypothesis, ToolCall, ToolResult, validation_problems
 
 _SEARCH_LINES = 50
 _SEARCH_LINE_CHARS = 300
@@ -165,7 +165,7 @@ class InvestigationTools:
         try:
             output = tool.run(tool.input_model.model_validate(call.input))
         except ValidationError as error:
-            return _error(_problems(error), tool.example), None
+            return _error(validation_problems(error), tool.example), None
         except ValueError as error:
             return _error(str(error), tool.example), None
         if isinstance(output, Hypothesis):
@@ -278,14 +278,6 @@ def _input_models(
         )
 
     return SearchInput, FetchInput, HypothesisInput
-
-
-def _problems(error: ValidationError) -> str:
-    return "\n".join(
-        f"{'.'.join(map(str, problem['loc'])) or 'input'}:"
-        f" {problem['msg'].removeprefix('Value error, ')}"
-        for problem in error.errors()
-    )
 
 
 def _printable(line: EvidenceLine) -> EvidenceLine:
