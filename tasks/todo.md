@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #83 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #84 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,37 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Live model (#84, branch `feature/84-live-investigation`)
+
+## Plan
+- [x] A model client for the Chat Completions format, with strict tools and automatic tool choice.
+- [x] One record for each model call, and a price table in `backend/models.json`.
+- [x] The `benchmark investigate` command, which prints the Trajectory, the score, and the cost.
+- [x] One paid run on a real case. The owner approved `gpt-6-luna` with a limit of USD 0.10.
+- [x] A CI test replays the Trajectory of that run on its evidence, with no API key.
+
+## Measured
+These numbers replace the estimate of USD 0.10 for one case.
+
+| Case | Model | Steps | Tool calls | Time | Input tokens (cached) | Output tokens | Cost | Score |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `re3-0102058886`, 96,687 lines | `gpt-6-luna`, reasoning effort `none` | 5 | 6 | 8.3 s | 34,945 (23,345) | 432 | USD 0.0019 | Strict match |
+
+- We selected the first case of the development set before the run. This is 1 run of 1 case, so it says nothing about the success rate. #86 and #87 measure that.
+- The model searched for start and shutdown lines, so the restart shortcut of RE3-OB can have helped (`docs/benchmark.md`). It also cited the exception and its stack trace.
+- The worst case for this case is 40 full pages: about USD 0.09 with the provider cache, and USD 0.54 with no cache hit.
+
+## Review
+- Three reviews (standards, spec, correctness) checked the first commit. The later commits fix their findings. The most important: a wrong Trajectory folder or a missing log showed only after the paid calls.
+- For #85: a provider error ends the command, and the Trajectory with its costs is lost. A text reply cut at the token limit ends as inconclusive. An error in a tool also loses the earlier Steps.
+- For #85: the 60 s timeout is the longest wait for data. A provider that sends data slowly can hold a call for a longer time.
+- For #86: the command takes one model for all roles from the settings. A version needs its own model configuration.
+- For #94: `openai_model.py` holds the start message of a request. A second adapter needs the same text.
+- The branch `experiment/84-responses-api` has a tested client for the Responses API. It unlocks `gpt-6.1-terra`, and reasoning during tool calls. It is not merged, and no live call tested it.
+- `gpt-4o-mini` is the default model in `config.py` and `render.yaml`. OpenAI stops it on 2027-01-14. The Baseline Chain and the hosted demo need another model before that date.
 
 ---
 

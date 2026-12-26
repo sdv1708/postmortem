@@ -57,12 +57,12 @@ class OpenAIModel:
                 max_completion_tokens=_MAX_OUTPUT_TOKENS,
                 reasoning_effort=self._entry.reasoning_effort or omit,
             )
-        except OpenAIError as error:
+        except (OpenAIError, ValueError) as error:
             raise ModelCallError(f"The model call failed: {error}") from error
         latency_s = round(time.monotonic() - started, 3)
         try:
             return self._turn(completion, latency_s)
-        except (AttributeError, LookupError, TypeError, ValueError) as error:
+        except (AttributeError, LookupError, RecursionError, TypeError, ValueError) as error:
             raise ModelCallError(f"The model reply is not usable: {error}") from error
 
     def _turn(self, completion: Any, latency_s: float) -> ModelTurn:
@@ -75,11 +75,11 @@ class OpenAIModel:
             "output_tokens": usage.completion_tokens,
         }
         call = ModelCall(
-            model=completion.model,
+            model=completion.model or self._model,
             attempt=1,
             latency_s=latency_s,
             **tokens,
-            stop_reason=choice.finish_reason,
+            stop_reason=choice.finish_reason or "unknown",
             cost_usd=self._entry.usd_per_million_tokens.cost_usd(**tokens),
         )
         return ModelTurn(

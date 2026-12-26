@@ -57,14 +57,17 @@ def _convert(options: argparse.Namespace) -> int:
 def _investigate(options: argparse.Namespace) -> int:
     settings = Settings.from_env()
     model = OpenAIModel(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
-    # The ground truth goes to the scorer only. An early load finds a wrong id before a paid call.
+    # Each mistake must show before the first paid call. The ground truth goes to the scorer only.
     scenario = Scenario.load(options.scenarios / "ground_truth" / f"{options.id}.json")
     logs = sorted((options.scenarios / "evidence" / options.id).glob("*.log"))
+    if {log.stem for log in logs} != set(scenario.components):
+        raise ValueError(f"The evidence logs of {scenario.id} are not the logs of its components.")
+    settings.trajectory_dir.mkdir(parents=True, exist_ok=True)
     time = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
     path = settings.trajectory_dir / f"{scenario.id}-{time}.json"
     with open_tools(logs) as tools:
         trajectory = investigate(model, tools)
-    trajectory.save(path)
+        trajectory.save(path)
     print_trajectory(trajectory)
     print(f"Trajectory saved to {path}\n")
     answer = Answer.from_result(scenario.id, trajectory.result)

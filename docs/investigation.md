@@ -87,7 +87,7 @@ Each model call has one record in its Step:
 | `cached_tokens` | Input tokens that the provider read from its cache |
 | `cache_write_tokens` | Input tokens that the provider wrote to its cache. The Luna and Terra models have a separate price for them. |
 | `output_tokens` | The tokens that the model wrote |
-| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length` |
+| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length`. It is `unknown` if the provider gave none. |
 | `cost_usd` | The cost of the call, from the price table |
 
 ## Trajectory

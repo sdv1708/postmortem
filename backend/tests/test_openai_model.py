@@ -149,6 +149,13 @@ def test_an_endpoint_that_reports_no_cache_details_has_zero_cached_tokens(run):
     assert (call.input_tokens, call.cached_tokens, call.cache_write_tokens) == (1000, 0, 0)
 
 
+def test_a_reply_with_no_stop_reason_is_still_a_turn(run):
+    answer = reply(PROPOSE)
+    answer["choices"][0]["finish_reason"] = None
+
+    assert run(answer).model_calls[0].stop_reason == "unknown"
+
+
 def test_a_refusal_is_the_text_of_the_turn(run):
     answer = reply()
     answer["choices"][0]["message"]["refusal"] = "I cannot help."
@@ -185,8 +192,9 @@ def without(key: str) -> dict:
         reply(("lines_search", "[]")),
         without("choices"),
         without("usage"),
+        reply(PROPOSE, prompt=10, cached=5000),
     ],
-    ids=["web page", "cut arguments", "arguments are a list", "no choices", "no usage"],
+    ids=["web page", "cut arguments", "list", "no choices", "no usage", "impossible count"],
 )
 def test_a_reply_that_is_not_usable_raises_a_model_call_error(run, answer):
     with pytest.raises(ModelCallError, match="not usable"):

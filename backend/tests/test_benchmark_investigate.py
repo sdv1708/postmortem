@@ -174,16 +174,25 @@ def test_a_wrong_setting_stops_the_command_before_a_model_call(
     assert provider.requests == []
 
 
-def test_a_scenario_with_no_evidence_stops_the_command_before_a_model_call(
-    investigate, provider, tmp_path
-):
-    for log in (tmp_path / "scenarios/evidence" / ID).iterdir():
-        log.unlink()
+def test_a_missing_log_stops_the_command_before_a_model_call(investigate, provider, tmp_path):
+    (tmp_path / "scenarios/evidence" / ID / "frontend.log").unlink()
 
     code, _, err = investigate(reply(("hypothesis_propose", CORRECT)))
 
     assert code == 2
-    assert "no lines" in err
+    assert "are not the logs of its components" in err
+    assert provider.requests == []
+
+
+def test_a_bad_trajectory_folder_stops_the_command_before_a_model_call(
+    investigate, provider, tmp_path
+):
+    (tmp_path / "trajectories").write_text("a file")
+
+    code, _, err = investigate(reply(("hypothesis_propose", CORRECT)))
+
+    assert code == 2
+    assert "trajectories" in err
     assert provider.requests == []
 
 

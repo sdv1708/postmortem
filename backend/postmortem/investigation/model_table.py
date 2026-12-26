@@ -27,8 +27,11 @@ class Price(Record):
         self, *, input_tokens: int, cached_tokens: int, cache_write_tokens: int, output_tokens: int
     ) -> Decimal:
         """Return the exact cost of one model call. See ModelCall for the token counts."""
+        uncached = input_tokens - cached_tokens - cache_write_tokens
+        if uncached < 0:
+            raise ValueError("The provider reports more cached tokens than input tokens.")
         total = (
-            (input_tokens - cached_tokens - cache_write_tokens) * self.input
+            uncached * self.input
             + cached_tokens * self.cached_input
             + cache_write_tokens * self.cache_write
             + output_tokens * self.output

@@ -1,0 +1,1 @@
+`re3-0102058886.json` is the Trajectory of the first live Investigation (#84), made with `gpt-6-luna` on 2026-12-26. `re3-0102058886.tar.xz` holds its evidence: the logs of one case of [RCAEval RE3](https://zenodo.org/records/14590730) (CC BY 4.0), converted by `postmortem.benchmark convert`.
