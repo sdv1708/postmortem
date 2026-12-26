@@ -18,7 +18,8 @@
               "cursor": null
             }
           }
-        ]
+        ],
+        "model_calls": []
       },
       "results": [
         {
@@ -34,7 +35,8 @@
     {
       "turn": {
         "text": "These lines do not separate the deploy from the connection pool. I cannot name one cause.",
-        "tool_calls": []
+        "tool_calls": [],
+        "model_calls": []
       },
       "results": [],
       "times_s": [

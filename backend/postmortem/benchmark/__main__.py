@@ -5,11 +5,16 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 
+from ..config import Settings
+from ..investigation import ModelCallError, investigate
+from ..investigation.console import open_tools, print_trajectory
+from ..investigation.openai_model import OpenAIModel
 from .rcaeval import open_archive
 from .scenario import Scenario, ScenarioSet
-from .scorer import Outcome, ScoreReport, score_files
+from .scorer import Answer, Outcome, ScoreReport, report, score, score_files
 
 _HEADERS = {
     "strict_match": "strict",
@@ -25,7 +30,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(arguments)
     try:
         return options.command(options)
-    except (LookupError, ValueError, OSError) as error:
+    except (LookupError, ValueError, OSError, ModelCallError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
@@ -46,6 +51,24 @@ def _convert(options: argparse.Namespace) -> int:
             print(f"{scenario_id}  {len(scenario.components)} logs")
     print(f"Evidence      {options.out / 'evidence'}")
     print(f"Ground truth  {options.out / 'ground_truth'}")
+    return 0
+
+
+def _investigate(options: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    model = OpenAIModel(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
+    # The ground truth goes to the scorer only. An early load finds a wrong id before a paid call.
+    scenario = Scenario.load(options.scenarios / "ground_truth" / f"{options.id}.json")
+    logs = sorted((options.scenarios / "evidence" / options.id).glob("*.log"))
+    time = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
+    path = settings.trajectory_dir / f"{scenario.id}-{time}.json"
+    with open_tools(logs) as tools:
+        trajectory = investigate(model, tools)
+    trajectory.save(path)
+    print_trajectory(trajectory)
+    print(f"Trajectory saved to {path}\n")
+    answer = Answer.from_result(scenario.id, trajectory.result)
+    _print(report({path.name: score(answer, scenario)}, scenario))
     return 0
 
 
@@ -100,16 +123,28 @@ def _parser() -> argparse.ArgumentParser:
     )
     convert.set_defaults(command=_convert)
 
-    score = commands.add_parser("score", help="score answers against one scenario, with no model")
-    score.add_argument("ground_truth", type=Path, help="ground-truth file of the scenario")
-    score.add_argument("answers", type=Path, nargs="+", metavar="ANSWER", help="answer file")
-    score.add_argument(
+    live = commands.add_parser(
+        "investigate", help="investigate one scenario with the configured model. This costs money"
+    )
+    live.add_argument("id", metavar="ID", help="scenario id")
+    live.add_argument(
+        "--scenarios",
+        type=Path,
+        default=Path(".benchmark"),
+        help="folder that convert wrote (.benchmark)",
+    )
+    live.set_defaults(command=_investigate)
+
+    scored = commands.add_parser("score", help="score answers against one scenario, with no model")
+    scored.add_argument("ground_truth", type=Path, help="ground-truth file of the scenario")
+    scored.add_argument("answers", type=Path, nargs="+", metavar="ANSWER", help="answer file")
+    scored.add_argument(
         "--out",
         type=Path,
         default=Path(".benchmark/score.json"),
         help="JSON score file (.benchmark/score.json)",
     )
-    score.set_defaults(command=_score)
+    scored.set_defaults(command=_score)
     return parser
 
 

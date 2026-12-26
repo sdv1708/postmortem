@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import codecs
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -23,6 +23,12 @@ class Answer(Record):
     scenario_id: str
     hypotheses: tuple[Hypothesis, ...]
     inconclusive: Inconclusive | None = None
+
+    @classmethod
+    def from_result(cls, scenario_id: str, result: Hypothesis | Inconclusive) -> Answer:
+        if isinstance(result, Inconclusive):
+            return cls(scenario_id=scenario_id, hypotheses=(), inconclusive=result)
+        return cls(scenario_id=scenario_id, hypotheses=(result,))
 
 
 class Outcome(StrEnum):
@@ -97,9 +103,12 @@ class ScoreReport(Record):
 
 
 def score_files(paths: Sequence[Path], scenario: Scenario) -> ScoreReport:
-    scores = [
-        ScoredFile(answer_file=str(path), **dict(_score_file(path, scenario))) for path in paths
-    ]
+    return report({str(path): _score_file(path, scenario) for path in paths}, scenario)
+
+
+def report(named: Mapping[str, Score], scenario: Scenario) -> ScoreReport:
+    """Total the scores of the answers to one Scenario. Each key names the file of an answer."""
+    scores = [ScoredFile(answer_file=name, **dict(each)) for name, each in named.items()]
     totals = Counter(answers=len(scores))
     for each in scores:
         totals.update(each.counts)

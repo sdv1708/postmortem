@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -61,11 +62,28 @@ class ToolResult(Record):
     is_error: bool = False
 
 
+class ModelCall(Record):
+    """One request to a provider. The input tokens include the cached and the cache-write tokens."""
+
+    model: str
+    attempt: int = Field(ge=1)
+    latency_s: float
+    input_tokens: int
+    cached_tokens: int
+    cache_write_tokens: int
+    output_tokens: int
+    stop_reason: str
+    # A Decimal, so that the total is exactly the sum of the records.
+    cost_usd: Decimal
+
+
 class ModelTurn(Record):
     """What the model returned: free text, tool calls, or both."""
 
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+    # Empty when no provider made the turn.
+    model_calls: tuple[ModelCall, ...] = ()
 
     @model_validator(mode="after")
     def _check_json(self) -> ModelTurn:
@@ -114,6 +132,14 @@ class Trajectory(Record):
     @property
     def duration_s(self) -> float:
         return self.steps[-1].ended_s
+
+    @property
+    def model_calls(self) -> tuple[ModelCall, ...]:
+        return tuple(call for step in self.steps for call in step.turn.model_calls)
+
+    @property
+    def cost_usd(self) -> Decimal:
+        return sum((call.cost_usd for call in self.model_calls), Decimal(0))
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
