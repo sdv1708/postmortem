@@ -43,6 +43,9 @@ jobs:
       - name: Test
         run: python -m pytest
 
+      - name: Evidence store limits (ADR 0047)
+        run: python -m postmortem.evidence bench
+
   frontend:
     name: Frontend (eslint, tsc, build)
     runs-on: ubuntu-latest

@@ -226,6 +226,9 @@ tempCodeRunnerFile.py
 # Local SQLite databases
 *.db
 
+# Local evidence store
+.evidence/
+
 # PyPI configuration file
 .pypirc
 

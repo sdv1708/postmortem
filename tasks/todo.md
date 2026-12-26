@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issue #78 is implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 and #79 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -10,7 +10,7 @@ Rule for each phase: the phase ends with a number from the benchmark harness, no
 - [x] Rebuild: new subpackages beside the old pipeline in this repository. The old pipeline stays runnable as the baseline `chain-v1` until the comparison is published. Reuse of old code is optional.
 - [x] Data: discard all current data, including the hosted Neon database. Start from a fresh migration baseline.
 - [x] Evidence scope: uploaded text files only (logs, change notes, on-call notes). No live connector, no metrics, no traces. The benchmark uses the RCAEval cases whose fault is visible in logs, and the results page states that rule.
-- [x] Line store: Parquet files queried with DuckDB behind an `EvidenceStore` interface, confirmed by a prototype first (1,000,000 lines ingested in 60 s or less, pattern search in 500 ms or less, line fetch in 50 ms or less). Fallback: Postgres rows.
+- [x] Line store: Parquet files queried with DuckDB behind an `EvidenceStore` interface, confirmed by a prototype first (1,000,000 lines ingested in 60 s or less, pattern search in 500 ms or less, line fetch in 50 ms or less). Fallback: Postgres rows. Confirmed on 2026-12-26 by #79: the CI runner meets all 3 limits (ADR 0047).
 - [x] Models: two model families. The owner supplies the second key. No spend limit is set up front; I state the estimated cost before each paid run and wait for a yes.
 - [x] Headline metric: typed fields on each hypothesis (root-cause component, fault category, onset time), scored by code with no judge.
 - [x] Frontend: not frozen. The owner wants a product with good product sense and redesigned the UI in PR 76 (direction: a case file, forensic and exact). Round 2 settles the product loop and the screens, including a dashboard for cost and metrics.
@@ -107,6 +107,21 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Evidence store (#79, branch `feature/79-evidence-store`)
+
+## Plan
+- [x] `EvidenceStore` with ingest, search, and fetch, one Parquet file for each source.
+- [x] Commands, a log generator, and a benchmark that CI runs.
+- [x] Documentation of each DuckDB and Parquet concept in `docs/evidence-store.md`.
+- [x] Timings from the CI runner and the development machine. ADR 0047 is final.
+
+## Review
+- One scan gives the page and the total count of a search. The first version used 2 scans and took 380 ms at its slowest.
+- Reviews on standards, spec, and correctness found 6 defects. Commit "close the gaps that the review of the evidence store found" lists them.
+- Open for later tickets: a time with no zone is read as UTC, and a line with no time is outside each time range (#89). A cleanup task must also remove a `tmp*` folder that a killed ingest left in the store.
 
 ---
 

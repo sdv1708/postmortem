@@ -1,6 +1,6 @@
 # Evidence lines live in Parquet files that DuckDB queries
 
-Decided 2026-12-23. Provisional until the prototype in "Acceptance" passes.
+Decided 2026-12-23. Final since 2026-12-26: the prototype meets all 3 limits on the reference machine (see "Acceptance").
 
 Evidence lines are stored as immutable Parquet files and queried with DuckDB inside the process, behind one evidence store interface. Postgres holds all other state and the queue. We chose this because each query covers the evidence of one Incident, the files cannot change after they are written, and one row for each line in a transactional database did not scale in our measurements.
 
@@ -21,18 +21,26 @@ Measured on commit `bb978a6`, recorded in `tasks/architecture-review.md`:
 
 - **Scope.** Each query is limited to one Incident, which is at most some millions of lines. A column scan of that size needs no index to build or maintain.
 - **Immutability.** A citation must always resolve to the same text. A file that is written one time gives that property by construction.
-- **Time ranges.** Lines are stored in time order, so the engine skips blocks whose time range is outside the query.
+- **Time ranges.** Lines are stored in file order, which for a log is almost time order. The engine skips blocks whose time range is outside the query. File order also makes a fetch by line number fast.
 - **Tables later.** Metrics are tables. The same engine reads them, so a second evidence type does not need a second store.
 
 ## Acceptance
 
-The prototype must show all three on the reference machine, or we use the fallback:
+The condition was that the prototype meets all 3 limits on the reference machine, or we use the fallback. It meets them, so we do not use the fallback.
 
-| Operation | Limit |
-| --- | --- |
-| Ingest 1,000,000 lines, with parsing | 60 s or less |
-| Pattern search over 1,000,000 lines | 500 ms or less |
-| Fetch a range of lines by line number | 50 ms or less |
+| Operation | Limit | CI runner (reference) | Development machine |
+| --- | --- | --- | --- |
+| Ingest 1,000,000 lines, with parsing | 60 s or less | 4.5 s | 7.2 s |
+| Pattern search over 1,000,000 lines | 500 ms or less | 120 ms | 91 ms |
+| Fetch a range of 100 lines by line number | 50 ms or less | 7.6 ms | 10.7 ms |
+
+How we measured, with `python -m postmortem.evidence bench`:
+
+- The log is generated: 1,000,000 lines, 87 MB, stored in 17 MB.
+- Search and fetch show the slowest call: 25 searches with 5 patterns, and 15 fetches at the start, the middle, and the end of the file.
+- One caller runs at a time, and the operating system has the file in its cache. We did not measure a cold disk or load from many callers.
+- The CI runner is GitHub Actions `ubuntu-26.04` with Python 3.12, 1 run ([run 51891437143](https://github.com/sdv1708/postmortem/actions/runs/51891437143)). The development machine is an Intel i7-8750H with Python 3.13, and the table shows the slowest of 3 runs. Both use DuckDB 2.0.1.
+- Each CI run repeats the benchmark and fails if a limit is not met.
 
 ## Considered options
 
