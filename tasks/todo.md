@@ -117,11 +117,12 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] The `cases` and `convert` commands, with the md5 check.
 - [x] Tests on a fixture of 3 cases, and a proof that names and ids do not reveal an answer.
 - [x] The development subset of 5 cases, and `docs/benchmark.md`.
-- [ ] Run both commands on `RE3-OB.zip` from Zenodo. The owner approved the download on 2026-12-26, but Zenodo was down.
+- [x] Both commands run on `RE3-OB.zip` from Zenodo. The owner approved the download.
 
 ## Review
-- We tested the converter on the real text of all 30 RE3-OB cases (2,095,206 rows) from the Hugging Face copy, in the Zenodo layout. Separate code compared each line with its source and found no difference.
-- That copy has no log level and only whole seconds. The column names and the nanosecond times of the Zenodo file come from RCAEval's documentation until the archive is here.
+- All 30 cases convert. Separate code compared the 2,095,206 messages with the archive and found no difference. The slowest case took 0.9 s.
+- RE3-OB has a pod name and a node name for each line, and no log level.
+- For #87: a case whose faulty service has no log stops the command with an error. RE3-SS can have such cases.
 - For #86: the faulty service is the only one that restarts in each RE3-OB case. The Sweep needs that rule as a baseline row.
 
 ---

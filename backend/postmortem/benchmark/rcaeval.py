@@ -29,7 +29,7 @@ FAULT_CATEGORIES = {
     "f4": FaultCategory.CODE_DEFECT,  # incorrect return values
     "f5": FaultCategory.CODE_DEFECT,  # missing exception handlers
 }
-# In RE3-OB, the first error comes 7 to 42 s after the injection.
+# In 26 of the 30 RE3-OB cases, a new error message appears 7 to 42 s after the injection.
 ONSET_TOLERANCE_S = 60
 
 # RE3-TT holds a second batch of one fault in a folder such as ts-route-service_f3_1.
@@ -69,6 +69,7 @@ class Archive:
         if case is None:
             raise UnknownCaseError(f"The archive has no case with the id {scenario_id!r}.")
         logs = self._logs(case)
+        truth = out / "ground_truth" / f"{scenario_id}.json"
         scenario = Scenario(
             id=scenario_id,
             tier=Tier.REAL_TELEMETRY,
@@ -77,6 +78,8 @@ class Archive:
             fault_category=FAULT_CATEGORIES[case.fault],
             onset_time=self._inject_time(case),
             onset_tolerance_s=ONSET_TOLERANCE_S,
+            # A person selects gold lines after the conversion (#100).
+            gold_lines=Scenario.load(truth).gold_lines if truth.exists() else None,
             provenance=Provenance(
                 dataset="RCAEval RE3",
                 url=RECORD_URL,
@@ -89,18 +92,22 @@ class Archive:
         evidence = out / "evidence" / scenario_id
         evidence.mkdir(parents=True, exist_ok=True)
         for container, lines in logs.items():
-            lines.sort(key=lambda line: line[0])
             text = "".join(f"{_iso(time)} {message}\n" for time, message in lines)
             (evidence / f"{container}.log").write_text(text, encoding="utf-8", newline="")
-        scenario.save(out / "ground_truth" / f"{scenario_id}.json")
+        scenario.save(truth)
         return scenario
 
     def _logs(self, case: Case) -> dict[str, list[tuple[int, str]]]:
+        """Return the messages of each container in time order, with the time in nanoseconds."""
         logs = defaultdict(list)
+        # The default limit of 131,072 characters is too low for a long stack trace.
+        csv.field_size_limit(2**31 - 1)
         with self._zip.open(f"{case.path}/logs.csv") as raw:
             for row in csv.DictReader(io.TextIOWrapper(raw, "utf-8", newline="")):
                 message = row["message"].removesuffix("\n")
                 logs[row["container_name"]].append((int(row["timestamp"]), message))
+        for lines in logs.values():
+            lines.sort(key=lambda line: line[0])
         return logs
 
     def _inject_time(self, case: Case) -> datetime:

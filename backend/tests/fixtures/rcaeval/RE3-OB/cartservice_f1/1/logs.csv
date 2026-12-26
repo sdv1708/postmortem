@@ -1,10 +1,11 @@
-time,timestamp,container_name,message,level,req_path,error
-2024-01-15 21:24:02,1705353842000000500,cartservice,"System.FormatException: bad quantity
+time,timestamp,container_name,message,pod_name,node_name
+21:24,1705353842000000500,cartservice,"System.FormatException: bad quantity
    at cartservice.AddItem(String userId)
    at cartservice.Startup, line 42
-",error,,
-2024-01-15 21:24:01,1705353841000000000,frontend,"{""message"":""request started"",""severity"":""debug""}",debug,/cart,
-2024-01-15 21:24:02,1705353842000000400,cartservice,"AddItemAsync called, quantity=0",info,,
-2024-01-15 21:23:59,1705353839123456789,frontend,GET /cart ✓,info,/cart,
-2024-01-15 21:24:03,1705353843000000000,emailservice,A request to send an order confirmation email,info,,
-2024-01-15 21:24:04,1705353844000000000,cartservice,GetCartAsync called,info,,
+",cartservice-588fbcd66b-rzd62,node-1
+21:24,1705353841000000000,frontend,"{""message"":""request started"",""severity"":""debug""}",frontend-588fbcd66b-rzd62,node-1
+21:24,1705353842000000400,cartservice,"AddItemAsync called, quantity=0",cartservice-588fbcd66b-rzd62,node-1
+21:23,1705353839123456789,frontend,GET /cart ✓,frontend-588fbcd66b-rzd62,node-1
+21:24,1705353843000000000,emailservice,A request to send an order confirmation email,emailservice-588fbcd66b-rzd62,node-1
+21:24,1705353844000000000,cartservice,GetCartAsync called,cartservice-588fbcd66b-rzd62,node-1
+21:24,1705353845000000000,ts-route-service,route found,ts-route-service-588fbcd66b-rzd62,node-1

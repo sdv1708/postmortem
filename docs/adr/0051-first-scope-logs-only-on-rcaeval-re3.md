@@ -21,7 +21,7 @@ The first version reads uploaded text files only: service logs, change notes, an
 - Headline: all 90 RE3 cases. No case is removed after its result is known.
 - The input is the raw logs, written as one text file for each container. The case folder name holds the answer, so each case gets an anonymous id.
 - No written deploy note is added. A note at the fault time that names the faulty service would give the answer away.
-- The source is the Zenodo copy (3 archives, 534 MB compressed). The Hugging Face copy drops the pod name, the log level, and the sub-second part of each timestamp.
+- The source is the Zenodo copy (3 archives, 534 MB compressed). The Hugging Face copy drops the pod name and rounds each timestamp to the second. RE3-OB has no log level in either copy.
 - The evidence store holds tables from the start (ADR 0047), so metrics can follow as a second evidence type. RE2 enters the benchmark at that time.
 
 ## Considered options

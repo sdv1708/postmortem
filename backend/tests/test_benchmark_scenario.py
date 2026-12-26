@@ -32,6 +32,7 @@ def test_a_scenario_file_loads_as_the_scenario_that_was_saved(tmp_path):
     scenario.save(tmp_path / "truth" / "scenario.json")
 
     assert Scenario.load(tmp_path / "truth" / "scenario.json") == scenario
+    assert b"\r" not in (tmp_path / "truth" / "scenario.json").read_bytes()
 
 
 def test_gold_lines_are_optional():
