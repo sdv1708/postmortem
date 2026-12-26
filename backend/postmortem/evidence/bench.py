@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from .generator import generate_log
+from .generator import write_log
 from .store import EvidenceStore
 
 # The acceptance limits of ADR 0047, for 1,000,000 lines on the CI runner.
@@ -32,7 +32,8 @@ def run_bench(line_count: int) -> dict[str, float]:
             ingest_ms = _time_ms(lambda: store.ingest(_SOURCE, stream))
         # A new store has none of the state that the ingest left in memory.
         with EvidenceStore(Path(folder) / "store") as store:
-            starts = [1, line_count // 2, max(1, line_count - _FETCH_LINES)]
+            last_start = max(1, line_count - _FETCH_LINES + 1)
+            starts = [1, (1 + last_start) // 2, last_start]
             fetches = [
                 _time_ms(lambda: store.fetch(_SOURCE, first, first + _FETCH_LINES - 1))
                 for _ in range(_REPEATS)
@@ -44,11 +45,6 @@ def run_bench(line_count: int) -> dict[str, float]:
                 for pattern in _PATTERNS
             ]
     return {"ingest": ingest_ms, "pattern search": max(searches), "line fetch": max(fetches)}
-
-
-def write_log(path: Path, line_count: int) -> None:
-    with open(path, "w", encoding="utf-8", newline="\n") as log:
-        log.writelines(f"{line}\n" for line in generate_log(line_count))
 
 
 def _time_ms(operation: Callable[[], object]) -> float:

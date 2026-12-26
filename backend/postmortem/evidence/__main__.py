@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import bench
+from .generator import write_log
 from .store import EvidenceStore
 
 
@@ -60,7 +61,7 @@ def _fetch(options: argparse.Namespace) -> int:
 
 
 def _generate(options: argparse.Namespace) -> int:
-    bench.write_log(options.log, options.lines)
+    write_log(options.log, options.lines)
     return 0
 
 
@@ -68,11 +69,14 @@ def _bench(options: argparse.Namespace) -> int:
     timings = bench.run_bench(options.lines)
     print(f"{options.lines:,} lines")
     print(f"{'operation':<16}{'time':>12}{'limit':>12}  result")
+    missed = 0
     for name, elapsed in timings.items():
         limit = bench.LIMITS_MS[name]
-        result = "pass" if elapsed <= limit else "FAIL"
-        print(f"{name:<16}{elapsed:>9,.1f} ms{limit:>9,} ms  {result}")
-    return int(any(elapsed > bench.LIMITS_MS[name] for name, elapsed in timings.items()))
+        missed += elapsed > limit
+        print(
+            f"{name:<16}{elapsed:>9,.1f} ms{limit:>9,} ms  {'FAIL' if elapsed > limit else 'pass'}"
+        )
+    return int(missed > 0)
 
 
 def _parser() -> argparse.ArgumentParser:

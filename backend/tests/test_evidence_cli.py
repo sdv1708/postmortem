@@ -165,6 +165,10 @@ def test_bench_prints_three_timings_against_their_limits(run):
         assert re.search(rf"^{name} +[\d,.]+ ms +{limit} ms +pass$", out, re.M), out
 
 
+def test_bench_accepts_a_small_log(run):
+    assert run("bench", "--lines", "1")[0] == 0
+
+
 def test_bench_fails_when_a_limit_is_not_met(run, monkeypatch):
     monkeypatch.setattr(bench, "LIMITS_MS", {**bench.LIMITS_MS, "line fetch": 0})
 

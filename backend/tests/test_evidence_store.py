@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 
 import pytest
 
@@ -91,7 +93,7 @@ def test_other_content_cannot_replace_a_stored_source(store):
 
 def test_a_failed_ingest_leaves_no_file(store):
     class BrokenStream(io.BytesIO):
-        def __next__(self):
+        def readlines(self, hint=-1):
             raise OSError("disk error")
 
     with pytest.raises(OSError, match="disk error"):
@@ -121,10 +123,45 @@ def test_line_text_is_exact(store, body, expected):
 
 
 def test_lines_keep_their_numbers_across_ingest_batches(store):
-    body = [f"line {number}" for number in range(1, 45_001)]
+    # The byte order mark is text on each line except the first.
+    body = ["first", *(f"\ufeffline {number} {'x' * 200}" for number in range(2, 45_001))]
     ingest(store, "big.log", "\n".join(body).encode())
 
-    assert texts(store.fetch("big.log", 19_999, 40_002)) == body[19_998:40_002]
+    assert texts(store.fetch("big.log", 1, 45_000)) == body
+
+
+def test_simultaneous_ingests_of_one_source_store_one_content(store):
+    # Each stream waits at its end, so that all threads write at the same time.
+    barrier = Barrier(8)
+
+    class WaitingStream(io.BytesIO):
+        def readlines(self, hint=-1):
+            batch = super().readlines(hint)
+            if not batch:
+                barrier.wait(timeout=30)
+            return batch
+
+    def attempt(body: bytes) -> str | None:
+        try:
+            return store.ingest("api.log", WaitingStream(body)).content_hash
+        except SourceConflictError:
+            return None
+
+    bodies = [LOG, LOG + b"more\n"] * 4
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(attempt, bodies))
+
+    winner = ingest(store, "api.log", LOG if results[0] else bodies[1]).content_hash
+    assert results in ([winner, None] * 4, [None, winner] * 4)
+    assert len(stored_files(store)) == 1
+
+
+@pytest.mark.parametrize("folder", ["source=foo", "number=7", "time=2020-01-01"])
+def test_a_folder_name_does_not_change_the_columns(tmp_path, folder):
+    with EvidenceStore(tmp_path / folder) as store:
+        ingest(store, "api.log", LOG)
+        assert hits(store.search("ERROR")) == [("api.log", 2)]
+        assert store.fetch("api.log", 2, 2)[0].time == utc(2026, 5, 9, 14, 0, 1, 500_000)
 
 
 @pytest.mark.parametrize("name", ["it's a [log]/../*.log", "日志.log", "x" * 400])
@@ -145,11 +182,14 @@ def test_any_source_name_is_safe(tmp_path, name):
         ("2026-05-09 14:28:31 +02:00", utc(2026, 5, 9, 12, 28, 31)),
         ("2026-05-09 14:28:31.5+02", utc(2026, 5, 9, 12, 28, 31, 500_000)),
         ("2026-05-09T14:28+02:00:", utc(2026, 5, 9, 12, 28)),
+        ("2026-05-09T14:28:31+02:00[Europe/Paris]", utc(2026, 5, 9, 12, 28, 31)),
         # A zone or a date that is not valid gives no time, not a wrong time.
         ("2026-05-09T14:28:31EST", None),
         ("2026-05-09T14:28:31,250EST", None),
         ("2026-05-09T14:28:31+25:00", None),
         ("2026-05-09T14:28+2:00", None),
+        ("2026-05-09T14:28+05:99", None),
+        ("2026-05-09T14:28 +05:99", None),
         ("2026-02-31T14:28:31Z", None),
         ("0001-01-01T00:00+05:00", None),
         ("[2026-05-09T14:28:31Z]", None),
@@ -169,7 +209,7 @@ def test_fetch_past_the_end_returns_the_lines_that_exist(store):
     assert store.fetch("api.log", 7, 50) == []
 
 
-@pytest.mark.parametrize(("first", "last"), [(0, 5), (5, 4)])
+@pytest.mark.parametrize(("first", "last"), [(0, 5), (5, 4), (1, 2**63)])
 def test_fetch_rejects_a_range_that_is_not_valid(store, first, last):
     ingest(store, "api.log", LOG)
 
@@ -267,6 +307,8 @@ def test_search_of_an_empty_store_finds_nothing(store):
     page = store.search("anything")
 
     assert (page.lines, page.total, page.next_cursor) == ([], 0, None)
+    with pytest.raises(ValueError, match="pattern"):
+        store.search("(")
 
 
 @pytest.mark.parametrize(
@@ -274,7 +316,10 @@ def test_search_of_an_empty_store_finds_nothing(store):
     [
         ({"pattern": "timeout ("}, "pattern"),
         ({"pattern": "x", "limit": 0}, "limit"),
+        ({"pattern": "x", "limit": 1_000_000}, "limit"),
         ({"pattern": "x", "cursor": "not-a-cursor"}, "cursor"),
+        ({"pattern": "x", "cursor": f"{10**40}:api.log"}, "cursor"),
+        ({"pattern": "x", "cursor": ""}, "cursor"),
     ],
 )
 def test_search_says_which_input_is_not_valid(two_sources, arguments, message):
@@ -282,6 +327,7 @@ def test_search_says_which_input_is_not_valid(two_sources, arguments, message):
         two_sources.search(**arguments)
 
 
-def test_search_names_a_source_that_does_not_exist(two_sources):
-    with pytest.raises(UnknownSourceError, match="missing.log"):
-        two_sources.search("x", source="missing.log")
+@pytest.mark.parametrize("name", ["missing.log", ""])
+def test_search_names_a_source_that_does_not_exist(two_sources, name):
+    with pytest.raises(UnknownSourceError, match=f"'{name}'"):
+        two_sources.search("x", source=name)

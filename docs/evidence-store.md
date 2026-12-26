@@ -21,17 +21,20 @@ python -m postmortem.evidence bench
 
 - **Parquet** is a file format that stores each column apart from the others and compresses it. A query reads only the columns that it names, so a count of the matches in the `text` column does not load the other columns.
 - **DuckDB** is a database engine that runs inside the Python process, as SQLite does. It is built to scan columns, and it reads a Parquet file directly, so there is no server and no import step.
-- **A row group** is a block of rows inside a Parquet file. Ours hold 20,000 lines each. DuckDB decodes a whole group to read one line from it, so small groups make a line fetch fast.
-- **Group statistics** are the lowest and the highest value of each column, stored with each row group. DuckDB skips a group whose statistics show that it cannot hold a match. This is why a fetch by line number, or a search with a time range, reads only a part of the file.
+- **A row group** is a block of rows inside a Parquet file. Ours hold about 20,000 lines each, because DuckDB decodes a whole group to read one line from it.
+- **Group statistics** are the lowest and the highest value of each column, stored with each row group. DuckDB skips a group that cannot hold a match, so a fetch by line number, or a search with a time range, reads only a part of the file.
 - **`read_parquet`** is the DuckDB function that queries a Parquet file as if it were a table. It accepts a file pattern, so one query can read all the sources of an Incident.
-- **`COPY ... TO`** is the DuckDB statement that writes the result of a query to a file. Ingest collects the lines in a temporary table, then writes the Parquet file with one `COPY`.
-- **`unnest`** turns a list into rows. Ingest passes lists of 20,000 lines to DuckDB, which is much faster than one `INSERT` for each line.
+- **`COPY ... TO`** is the DuckDB statement that writes the result of a query to a file. Ingest collects the lines in a temporary table, which exists only for that ingest, then writes the Parquet file with one `COPY`.
+- **zstd** is the compression method of the files. In our measurement the file was 25 MB in place of 42 MB with the DuckDB default, and a search took about 20 ms longer.
+- **Key-value metadata** is a set of named values stored in a Parquet file next to its rows. Ours holds the content hash.
+- **`unnest`** turns a list into rows. Ingest passes the lines to DuckDB as lists of about 4 MB, which is much faster than one `INSERT` for each line.
+- **`min(row, n)`** returns the `n` lowest rows. A search uses it with `count(*)`, so one scan of the file gives the page and the total count.
 
 ## What the store guarantees
 
-- **A stored file does not change.** Ingest writes a draft in a temporary folder and then links the complete file to its final name. The link step cannot replace a file. A second ingest of the same content keeps the first file. Other content under the same source name raises `SourceConflictError`.
+- **A stored file does not change.** Ingest writes a draft in a temporary folder and then syncs the complete file to the disk and links it to its final name. The link step cannot replace a file. A second ingest of the same content keeps the first file. Other content under the same source name raises `SourceConflictError`.
 - **The content hash** is the SHA-256 of the original bytes. The same content always gives the same hash.
-- **Line text is the original text**, without the line ending (`\n` or `\r\n`) and without a byte order mark at the start of the file. Parquet text must be UTF-8, so an invalid byte appears as `\xNN`.
+- **Line text is the original text**, without the line ending (`\n` or `\r\n`) and without a byte order mark at the start of the file. Parquet text must be UTF-8, so an invalid byte appears as `\xNN`. This is the one case where the text is not equal to the original.
 - **Line numbers start at 1.** Only `\n` ends a line.
 
 ## Rules for time

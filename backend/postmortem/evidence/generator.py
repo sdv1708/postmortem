@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from itertools import accumulate, islice
+from pathlib import Path
 from random import Random
 
 _START = datetime(2026, 5, 9, 14, tzinfo=timezone.utc)
@@ -49,6 +50,11 @@ _RECORDS = [
 def generate_log(line_count: int, seed: int = 79) -> Iterator[str]:
     """Yield the lines of a service log. The same seed gives the same log."""
     return islice(_lines(Random(seed)), line_count)
+
+
+def write_log(path: Path, line_count: int) -> None:
+    with open(path, "w", encoding="utf-8", newline="\n") as log:
+        log.writelines(f"{line}\n" for line in generate_log(line_count))
 
 
 def _lines(rng: Random) -> Iterator[str]:
