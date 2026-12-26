@@ -157,3 +157,8 @@
   because fixtures run after the import. A server or a script that calls `create_app()`
   with no settings still reads `.env`: set `POSTMORTEM_DATABASE_URL` and an empty
   `POSTMORTEM_LLM_API_KEY` for a throwaway local run.
+- `npm run build` downloads the fonts from Google. In December 2026 the CI build of #80 failed
+  with "next/font/google queries have exactly one entry", on a branch with no frontend change.
+  For a short time, Google returned URLs such as `/l/font?kit=...&skey=...`, and Next.js 16.2.6
+  could not read them (vercel/next.js#99114). Next.js 16.5.3 reads them. To test a font response
+  offline, set `NEXT_FONT_GOOGLE_MOCKED_RESPONSES` to a JS file that maps each CSS URL to its text.
