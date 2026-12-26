@@ -1,0 +1,324 @@
+from __future__ import annotations
+
+import io
+import json
+import re
+from datetime import datetime, timezone
+
+import pytest
+
+from postmortem.evidence import EvidenceStore
+from postmortem.investigation import FaultCategory, InvestigationTools, ToolCall
+
+API_LOG = b"""\
+2026-05-09T14:00:00Z INFO  checkout started
+2026-05-09T14:00:01Z ERROR payment failed
+\tat com.shop.Payment.charge(Payment.java:42)
+2026-05-09T14:00:02Z INFO  retry ok
+"""
+DB_LOG = b"2026-05-09T14:00:01Z ERROR deadlock\n"
+
+
+@pytest.fixture
+def store(tmp_path):
+    with EvidenceStore(tmp_path / "store") as store:
+        store.ingest("api.log", io.BytesIO(API_LOG))
+        store.ingest("db.log", io.BytesIO(DB_LOG))
+        yield store
+
+
+@pytest.fixture
+def tools(store):
+    return InvestigationTools(store, components=["api", "db"])
+
+
+def search(tools, pattern, **changes):
+    blank = {"source": None, "start": None, "end": None, "cursor": None}
+    result, _ = tools.run(
+        ToolCall(name="lines_search", input={"pattern": pattern, **blank, **changes})
+    )
+    return result
+
+
+def cited(text: str) -> list[str]:
+    return re.findall(r"^(\S+:\d+): ", text, re.M)
+
+
+def cursor_in(text: str) -> str | None:
+    match = re.search(r'cursor ("(?:[^"\\]|\\.)*")', text)
+    return match and json.loads(match[1])
+
+
+def test_search_returns_each_match_with_its_source_line_number_and_the_total(tools):
+    result = search(tools, "ERROR")
+
+    assert not result.is_error
+    assert result.text.splitlines() == [
+        "2 of 2 matches.",
+        "<evidence>",
+        "api.log:2: 2026-05-09T14:00:01Z ERROR payment failed",
+        "db.log:1: 2026-05-09T14:00:01Z ERROR deadlock",
+        "</evidence>",
+    ]
+
+
+def test_search_filters_by_source_and_time_range(tools):
+    start, end = "2026-05-09T16:00:01+02:00", "2026-05-09T14:00:02Z"
+
+    assert cited(search(tools, "ERROR", source="db.log").text) == ["db.log:1"]
+    assert cited(search(tools, "", source="api.log", start=start, end=end).text) == ["api.log:2"]
+
+
+@pytest.fixture
+def big_tools(tmp_path):
+    with EvidenceStore(tmp_path / "big") as store:
+        store.ingest("big.log", io.BytesIO(b"".join(b"hit %d\n" % n for n in range(1, 451))))
+        yield InvestigationTools(store, components=["big"])
+
+
+def test_search_pages_cover_each_match_and_the_notice_names_a_cheaper_call(big_tools):
+    seen, cursor = [], None
+    for _ in range(9):
+        text = search(big_tools, "hit", cursor=cursor).text
+        assert text.startswith("50 of 450 matches.")
+        seen += cited(text)
+        cursor = cursor_in(text)
+        assert ("Cheaper: lines_search with a narrower pattern" in text) == (cursor is not None)
+
+    assert cursor is None
+    assert seen == [f"big.log:{n}" for n in range(1, 451)]
+
+
+def test_search_output_stays_small_when_the_lines_are_long(tmp_path):
+    with EvidenceStore(tmp_path / "long") as store:
+        store.ingest("long.log", io.BytesIO((b"x" * 5_000 + b"\n") * 60))
+        text = search(InvestigationTools(store, components=["long"]), "x").text
+
+    assert len(text) < 20_000
+    assert "[+4,700 characters]" in text
+    assert "lines_fetch" in text
+
+
+def test_a_log_line_cannot_look_like_two_lines_or_control_the_terminal(tmp_path):
+    with EvidenceStore(tmp_path / "odd") as store:
+        store.ingest("odd.log", io.BytesIO("a\rodd.log:9: b\u2028c \x1b[2J\td é\n".encode()))
+        text = search(InvestigationTools(store, components=["odd"]), "a").text
+
+    assert text.splitlines()[2] == "odd.log:1: a\\rodd.log:9: b\\u2028c \\x1b[2J\td é"
+
+
+def test_escaped_characters_count_toward_the_output_limit(tmp_path):
+    with EvidenceStore(tmp_path / "odd") as store:
+        store.ingest("odd.log", io.BytesIO((b"\x1b" * 5_000 + b"\n") * 60))
+        tools = InvestigationTools(store, components=["odd"])
+        outputs = [search(tools, "").text, fetch(tools, 1, 60, "odd.log").text]
+
+    assert max(map(len, outputs)) < 20_000
+
+
+def valid_input(error: str) -> dict:
+    return json.loads(error.split("Valid input: ")[1])
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"pattern": "("}, "pattern"),
+        ({"pattern": 5}, "pattern: Input should be a valid string"),
+        ({"source": "missing.log"}, "source: Input should be 'api.log' or 'db.log'"),
+        ({"start": "yesterday"}, "start: "),
+        ({"start": 1778335200}, "start: "),
+        ({"start": "2026-05-09T14:00:00"}, "start: Input should have timezone info"),
+        ({"start": "0001-01-01T00:00:00+05:00"}, "start: "),
+        ({"start": "2026-05-09T15:00:00Z", "end": "2026-05-09T14:00:00Z"}, "start must be before"),
+        ({"cursor": "nonsense"}, "cursor"),
+        ({"limit": 5}, "limit: Extra inputs are not permitted"),
+    ],
+)
+def test_a_bad_search_input_gives_an_error_that_shows_a_valid_input(tools, changes, message):
+    result = search(tools, **{"pattern": "ERROR", **changes})
+
+    assert result.is_error
+    assert message in result.text
+    retry, _ = tools.run(ToolCall(name="lines_search", input=valid_input(result.text)))
+    assert not retry.is_error
+
+
+def test_a_missing_field_is_an_error(tools):
+    result, _ = tools.run(ToolCall(name="lines_search", input={"pattern": "ERROR"}))
+
+    assert result.is_error
+    assert "cursor: Field required" in result.text
+
+
+def test_an_error_stays_small_when_the_input_is_large(tools):
+    result = search(tools, "(" * 100_000)
+
+    assert result.is_error
+    assert len(result.text) < 5_000
+    assert valid_input(result.text)
+
+
+def test_an_unknown_tool_is_an_error_that_names_the_tools(tools):
+    result, _ = tools.run(ToolCall(name="run_sql", input={}))
+
+    assert result.is_error
+    for name in ("run_sql", "lines_search", "lines_fetch", "hypothesis_propose"):
+        assert name in result.text
+    retry, _ = tools.run(ToolCall(name="lines_search", input=valid_input(result.text)))
+    assert not retry.is_error
+
+
+def fetch(tools, first, last, source="api.log", cursor=None):
+    values = {"source": source, "first": first, "last": last, "cursor": cursor}
+    return tools.run(ToolCall(name="lines_fetch", input=values))[0]
+
+
+def test_fetch_returns_a_line_range_and_the_line_count_of_the_source(tools):
+    assert fetch(tools, 2, 3).text.splitlines() == [
+        "Lines 2 to 3 of 4 in api.log.",
+        "<evidence>",
+        "api.log:2: 2026-05-09T14:00:01Z ERROR payment failed",
+        "api.log:3: \tat com.shop.Payment.charge(Payment.java:42)",
+        "</evidence>",
+    ]
+    assert fetch(tools, 4, 99).text.startswith("Lines 4 to 4 of 4 in api.log.")
+
+
+def test_fetch_pages_cover_the_range_and_the_notice_names_a_cheaper_call(big_tools):
+    seen, cursor = [], None
+    for _ in range(3):
+        text = fetch(big_tools, 5, 410, "big.log", cursor).text
+        seen += cited(text)
+        cursor = cursor_in(text)
+        assert ('Cheaper: lines_search with source "big.log"' in text) == (cursor is not None)
+
+    assert cursor is None
+    assert seen == [f"big.log:{n}" for n in range(5, 411)]
+
+
+def test_fetch_output_stays_small_when_the_lines_are_long(tmp_path):
+    with EvidenceStore(tmp_path / "long") as store:
+        store.ingest("long.log", io.BytesIO(b"x" * 100_000 + b"\n" + (b"y" * 7_000 + b"\n") * 4))
+        tools = InvestigationTools(store, components=["long"])
+        first = fetch(tools, 1, 5, "long.log").text
+        second = fetch(tools, 1, 5, "long.log", cursor_in(first)).text
+
+    assert max(len(first), len(second)) < 20_000
+    assert cited(first) == ["long.log:1"]
+    assert "[+84,000 characters]" in first
+    assert cited(second) == ["long.log:2", "long.log:3"]
+    assert "y" * 7_000 in second
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "cursor", "message"),
+    [
+        (0, 3, None, "0"),
+        (3, 2, None, "3 to 2"),
+        (5, 9, None, "api.log has 4 lines"),
+        (10**30, 10**30, None, "api.log has 4 lines"),
+        ("1", 2, None, "first: Input should be a valid integer"),
+        (1, 3, "4", "cursor"),
+        (1, 3, "x", "cursor"),
+    ],
+)
+def test_a_bad_fetch_input_gives_an_error_that_shows_a_valid_input(
+    tools, first, last, cursor, message
+):
+    result = fetch(tools, first, last, cursor=cursor)
+
+    assert result.is_error
+    assert message in result.text
+    retry, _ = tools.run(ToolCall(name="lines_fetch", input=valid_input(result.text)))
+    assert not retry.is_error
+
+
+HYPOTHESIS = {
+    "component": "api",
+    "fault_category": "code_defect",
+    "onset_time": "2026-05-09T16:00:01+02:00",
+    "statement": "The payment client fails on each charge.",
+    "cited_lines": [{"source": "api.log", "line": 2}, {"source": "api.log", "line": 3}],
+}
+
+
+def propose(tools, **changes):
+    return tools.run(ToolCall(name="hypothesis_propose", input={**HYPOTHESIS, **changes}))
+
+
+def test_a_valid_hypothesis_is_accepted_with_its_typed_fields(tools):
+    result, hypothesis = propose(tools)
+
+    assert not result.is_error
+    assert hypothesis.component == "api"
+    assert hypothesis.fault_category == FaultCategory.CODE_DEFECT
+    assert hypothesis.onset_time == datetime(2026, 5, 9, 14, 0, 1, tzinfo=timezone.utc)
+    assert hypothesis.statement == "The payment client fails on each charge."
+    assert [(c.source, c.line) for c in hypothesis.cited_lines] == [("api.log", 2), ("api.log", 3)]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"component": "cache"}, "component: Input should be 'api' or 'db'"),
+        ({"fault_category": "gremlins"}, "fault_category: Input should be 'code_defect'"),
+        ({"onset_time": "2026-05-09T14:00:01"}, "onset_time: Input should have timezone info"),
+        ({"onset_time": None}, "onset_time: "),
+        ({"statement": "  "}, "statement: "),
+        ({"cited_lines": []}, "cited_lines: "),
+        ({"cited_lines": [{"source": "x.log", "line": 1}]}, "cited_lines.0.source: "),
+        ({"cited_lines": [{"source": "api.log", "line": 5}]}, "api.log has 4 lines"),
+        ({"cited_lines": [{"source": "api.log", "line": 0}]}, "api.log has 4 lines"),
+        ({"confidence": 0.9}, "confidence: Extra inputs are not permitted"),
+    ],
+)
+def test_an_invalid_hypothesis_is_rejected_with_what_to_fix(tools, changes, message):
+    result, hypothesis = propose(tools, **changes)
+
+    assert hypothesis is None
+    assert result.is_error
+    assert message in result.text
+    retry, accepted = tools.run(ToolCall(name="hypothesis_propose", input=valid_input(result.text)))
+    assert accepted and not retry.is_error
+
+
+def objects_in(schema) -> list[dict]:
+    children = schema.values() if isinstance(schema, dict) else schema
+    nested = [o for child in children if isinstance(child, dict | list) for o in objects_in(child)]
+    is_object = isinstance(schema, dict) and schema.get("type") == "object"
+    return [schema, *nested] if is_object else nested
+
+
+def test_each_tool_has_a_schema_that_both_providers_accept_as_strict(tools):
+    assert [tool.name for tool in tools.definitions] == [
+        "lines_search",
+        "lines_fetch",
+        "hypothesis_propose",
+    ]
+    for tool in tools.definitions:
+        assert tool.description
+        for schema in objects_in(tool.input_schema):
+            assert schema["additionalProperties"] is False
+            assert schema["required"] == list(schema["properties"])
+        # Anthropic rejects numeric limits and does not enforce string limits.
+        assert not re.search(
+            r'"(minimum|maximum|exclusive\w+|minLength|maxLength|default)"',
+            json.dumps(tool.input_schema),
+        )
+
+
+def test_the_schemas_list_the_valid_sources_components_and_categories(tools):
+    search_tool, fetch_tool, propose_tool = (json.dumps(t.input_schema) for t in tools.definitions)
+
+    assert '["api.log", "db.log"]' in search_tool
+    assert '["api.log", "db.log"]' in fetch_tool
+    assert '["api", "db"]' in propose_tool
+    assert json.dumps([category.value for category in FaultCategory]) in propose_tool
+
+
+def test_tools_need_evidence_and_components(store, tmp_path):
+    with pytest.raises(ValueError, match="component"):
+        InvestigationTools(store, components=[])
+    with EvidenceStore(tmp_path / "empty") as empty, pytest.raises(ValueError, match="no lines"):
+        InvestigationTools(empty, components=["api"])

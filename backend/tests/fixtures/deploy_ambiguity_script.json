@@ -1,0 +1,59 @@
+[
+  {
+    "text": "I search for failures in all sources.",
+    "tool_calls": [
+      {
+        "name": "lines_search",
+        "input": {"pattern": "ERROR|WARN", "source": null, "start": null, "end": null, "cursor": null}
+      }
+    ]
+  },
+  {
+    "text": "The connection wait comes first. I read the pool log and look for a deploy.",
+    "tool_calls": [
+      {"name": "lines_fetch", "input": {"source": "db-pool.log", "first": 1, "last": 6, "cursor": null}},
+      {
+        "name": "lines_search",
+        "input": {
+          "pattern": "deploy",
+          "source": "api-gateway.log",
+          "start": null,
+          "end": "2026-05-09T14:32:00Z",
+          "cursor": null
+        }
+      }
+    ]
+  },
+  {
+    "tool_calls": [
+      {
+        "name": "hypothesis_propose",
+        "input": {
+          "component": "database",
+          "fault_category": "resource_exhaustion",
+          "onset_time": "2026-05-09T14:31:08Z",
+          "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+          "cited_lines": [{"source": "db-pool.log", "line": 1}]
+        }
+      }
+    ]
+  },
+  {
+    "text": "The component must be one of the listed names.",
+    "tool_calls": [
+      {
+        "name": "hypothesis_propose",
+        "input": {
+          "component": "db-pool",
+          "fault_category": "resource_exhaustion",
+          "onset_time": "2026-05-09T14:31:08Z",
+          "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+          "cited_lines": [
+            {"source": "db-pool.log", "line": 1},
+            {"source": "api-gateway.log", "line": 4}
+          ]
+        }
+      }
+    ]
+  }
+]

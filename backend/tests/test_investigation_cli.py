@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from postmortem.investigation.__main__ import main
+
+BACKEND = Path(__file__).parents[1]
+SCRIPT = str(BACKEND / "tests/fixtures/deploy_ambiguity_script.json")
+EVIDENCE = BACKEND / "scenarios/deploy-ambiguity/evidence"
+LOGS = [str(EVIDENCE / "api-gateway.log"), str(EVIDENCE / "db-pool.log")]
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+
+    def run(*arguments: str) -> tuple[int, str, str]:
+        code = main(arguments)
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return run
+
+
+def test_run_prints_each_step_and_the_result(run):
+    code, out, _ = run("run", SCRIPT, *LOGS)
+
+    assert code == 0
+    assert re.findall(r"^Step (\d+)", out, re.M) == ["1", "2", "3", "4"]
+    assert '  lines_search {"pattern": "ERROR|WARN", "source": null,' in out
+    assert "    4 of 4 matches." in out
+    assert "    Lines 1 to 6 of 6 in db-pool.log." in out
+    assert "    error: component: Input should be 'api-gateway' or 'db-pool'" in out
+    assert re.search(r"^Result: RCA Hypothesis$", out, re.M)
+    assert re.search(r"^  component +db-pool$", out, re.M)
+    assert re.search(r"^  fault category +resource_exhaustion$", out, re.M)
+    assert re.search(r"^  onset time +2026-05-09T14:31:08\+00:00$", out, re.M)
+    assert re.search(r"^  statement +The primary connection pool had no idle", out, re.M)
+    assert re.search(r"^  cited lines +db-pool.log:1, api-gateway.log:4$", out, re.M)
+    assert re.search(r"^4 Steps, 5 tool calls, ", out, re.M)
+
+
+def test_a_saved_run_replays_with_the_logs_in_any_order(run):
+    _, first, _ = run("run", SCRIPT, *LOGS, "--save", "saved.json")
+
+    code, second, _ = run("replay", "saved.json", *reversed(LOGS))
+
+    assert code == 0
+    assert "Trajectory saved to saved.json" in first
+    assert "The replay gives the recorded Steps and result." in second
+    assert second.splitlines()[:-1] == first.splitlines()[:-1]
+
+
+def test_a_script_that_never_concludes_prints_the_reason(run, tmp_path):
+    turn = json.loads(Path(SCRIPT).read_text())[0]
+    (tmp_path / "endless.json").write_text(json.dumps([turn] * 60))
+
+    code, out, _ = run("run", "endless.json", *LOGS)
+
+    assert code == 0
+    assert "Step 40 " in out and "Step 41 " not in out
+    assert re.search(r"^Result: Inconclusive Investigation$", out, re.M)
+    assert "limit of 40 tool calls" in out
+
+
+def test_a_call_that_did_not_run_says_so(run, tmp_path):
+    turn = json.loads(Path(SCRIPT).read_text())[3]
+    turn["tool_calls"] *= 2
+    (tmp_path / "extra.json").write_text(json.dumps([turn]))
+
+    _, out, _ = run("run", "extra.json", *LOGS)
+
+    assert out.count("    not run") == 1
+    assert "1 Steps, 1 tool calls" not in out
+    assert "1 Step, 1 tool call, " in out
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (("run", "missing.json", *LOGS), "missing.json"),
+        (("run", SCRIPT, "missing.log"), "missing.log"),
+        (("run", "short.json", *LOGS), "script ended"),
+        (("run", "bad.json", *LOGS), "tool_calls"),
+        (("replay", "saved.json", LOGS[0]), "Step 2"),
+    ],
+)
+def test_a_bad_input_prints_an_error_and_no_stack_trace(run, tmp_path, arguments, message):
+    run("run", SCRIPT, *LOGS, "--save", "saved.json")
+    (tmp_path / "short.json").write_text("[]")
+    (tmp_path / "bad.json").write_text('[{"tool_calls": 5}]')
+
+    code, out, err = run(*arguments)
+
+    assert (code, out) == (2, "")
+    assert message in err
+    assert "Traceback" not in err
+
+
+def test_the_module_prints_utf8_when_the_console_encoding_is_not(tmp_path):
+    (tmp_path / "api.log").write_text("2026-05-09T14:00:00Z ERROR ✓\n", encoding="utf-8")
+    call = {"name": "lines_fetch", "input": {"source": "api.log", "first": 1, "last": 1}}
+    call["input"]["cursor"] = None
+    (tmp_path / "script.json").write_text(json.dumps([{"tool_calls": [call]}, {"text": "Stop."}]))
+
+    done = subprocess.run(
+        [sys.executable, "-m", "postmortem.investigation", "run", "script.json", "api.log"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+
+    assert "ERROR ✓" in done.stdout.decode()
+    assert (tmp_path / "trajectory.json").exists()

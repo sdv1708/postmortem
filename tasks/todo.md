@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 and #79 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78, #79, and #82 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,21 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Scripted Investigation (#82, branch `feature/82-scripted-investigation`)
+
+## Plan
+- [x] `lines_search`, `lines_fetch`, and `hypothesis_propose`, with strict inputs and bounded output.
+- [x] The loop with its limits, behind a model client interface with a scripted model.
+- [x] The Trajectory file, and a replay that compares each Step and the result.
+- [x] The `run` and `replay` commands, and `docs/investigation.md`.
+
+## Review
+- The issue names no list of Fault Categories, so this ticket defines 5. #80 must map the RE3 fault types to them.
+- The commands use each log file name as a component until #89 reads components from the lines.
+- For #84: the loop cannot stop a model call that is in progress, so the adapter must set a timeout.
 
 ---
 

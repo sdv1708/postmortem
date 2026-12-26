@@ -100,6 +100,18 @@ class EvidenceStore:
             raise SourceConflictError(f"Source {source!r} is already stored with other content.")
         return summary
 
+    def line_counts(self) -> dict[str, int]:
+        """Return the line count of each source, in name order. A source with no lines is absent."""
+        files = self._all_files()
+        if files is None:
+            return {}
+        with self._db.cursor() as db:
+            rows = db.execute(
+                f"SELECT source, count(*) FROM {_FILES} GROUP BY source ORDER BY source",
+                {"files": files},
+            ).fetchall()
+        return dict(rows)
+
     def fetch(self, source: str, first: int, last: int) -> list[EvidenceLine]:
         """Return lines first to last, both included."""
         if not 1 <= first <= last <= _MAX_NUMBER:
@@ -130,11 +142,8 @@ class EvidenceStore:
             raise ValueError(f"The limit {limit} is not valid. Use 1 to {_MAX_LIMIT}.")
         after, after_number = ("", 0) if cursor is None else _parse_cursor(cursor)
         self._check_pattern(pattern)
-        if source is not None:
-            files = self._files(source)
-        elif any(self.root.glob("*.parquet")):
-            files = f"{escape(str(self.root))}/*.parquet"
-        else:
+        files = self._all_files() if source is None else self._files(source)
+        if files is None:
             return SearchPage([], 0, None)
 
         values = {
@@ -176,6 +185,11 @@ class EvidenceStore:
     def _path(self, source: str) -> Path:
         # A hash is a safe file name for any source name, on any file system.
         return self.root / f"{hashlib.sha256(source.encode()).hexdigest()}.parquet"
+
+    def _all_files(self) -> str | None:
+        if any(self.root.glob("*.parquet")):
+            return f"{escape(str(self.root))}/*.parquet"
+        return None
 
     def _files(self, source: str) -> str:
         path = self._path(source)
