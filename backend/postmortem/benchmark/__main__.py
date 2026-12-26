@@ -14,7 +14,7 @@ from ..investigation.console import open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
 from .rcaeval import open_archive
 from .scenario import Scenario, ScenarioSet
-from .scorer import Answer, Outcome, ScoreReport, report, score, score_files
+from .scorer import Answer, Outcome, ScoreReport, score, score_files, total_scores
 
 _HEADERS = {
     "strict_match": "strict",
@@ -68,7 +68,7 @@ def _investigate(options: argparse.Namespace) -> int:
     print_trajectory(trajectory)
     print(f"Trajectory saved to {path}\n")
     answer = Answer.from_result(scenario.id, trajectory.result)
-    _print(report({path.name: score(answer, scenario)}, scenario))
+    _print(total_scores({path.name: score(answer, scenario)}, scenario))
     return 0
 
 

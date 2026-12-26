@@ -15,6 +15,8 @@ from postmortem.app import create_app
 from postmortem.config import Settings
 from postmortem.db import Base, make_engine, make_session_factory
 
+from ._fake_provider import fake_provider
+
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:
@@ -82,3 +84,9 @@ def fresh_session(fresh_engine) -> Iterator[Session]:
         yield session
     finally:
         session.close()
+
+
+@pytest.fixture
+def provider():
+    with fake_provider() as provider:
+        yield provider

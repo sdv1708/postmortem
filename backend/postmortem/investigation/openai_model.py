@@ -14,7 +14,7 @@ from .model_client import ModelCallError, StaticPrefix
 from .model_table import load_model_entry
 from .records import ModelCall, ModelTurn, Step, ToolCall
 
-# The loop cannot stop a call that is in progress.
+# The loop cannot stop a call that is in progress. This is the longest wait for data.
 _TIMEOUT_S = 60
 _MAX_OUTPUT_TOKENS = 8_000
 # Some endpoints reject a request with no user message.
@@ -69,16 +69,16 @@ class OpenAIModel:
         choice, usage = completion.choices[0], completion.usage
         details = usage.prompt_tokens_details
         tokens = {
-            "input": usage.prompt_tokens,
-            "cached": (details and details.cached_tokens) or 0,
-            "cache_write": (details and details.cache_write_tokens) or 0,
-            "output": usage.completion_tokens,
+            "input_tokens": usage.prompt_tokens,
+            "cached_tokens": (details and details.cached_tokens) or 0,
+            "cache_write_tokens": (details and details.cache_write_tokens) or 0,
+            "output_tokens": usage.completion_tokens,
         }
         call = ModelCall(
             model=completion.model,
             attempt=1,
             latency_s=latency_s,
-            **{f"{kind}_tokens": count for kind, count in tokens.items()},
+            **tokens,
             stop_reason=choice.finish_reason,
             cost_usd=self._entry.usd_per_million_tokens.cost_usd(**tokens),
         )
@@ -93,7 +93,7 @@ class OpenAIModel:
 
 
 def _messages(prefix: StaticPrefix, steps: Sequence[Step]) -> Iterator[dict[str, Any]]:
-    """The same Steps always give the same messages, so the provider cache can serve them."""
+    """Yield the request messages. They only grow with the Steps, so the cache can serve them."""
     yield {"role": "system", "content": prefix.system}
     yield {"role": "user", "content": _START}
     for number, step in enumerate(steps):

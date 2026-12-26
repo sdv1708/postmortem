@@ -12,7 +12,7 @@ from postmortem.benchmark.__main__ import main
 from postmortem.investigation import Hypothesis, Trajectory
 from postmortem.investigation.__main__ import main as investigation_main
 
-from ._fake_provider import fake_provider, reply
+from ._fake_provider import reply
 
 ID = "re3-0123456789"
 SEARCH = {"pattern": "ERROR", "source": None, "start": None, "end": None, "cursor": None}
@@ -23,12 +23,6 @@ CORRECT = {
     "statement": "The cart service rejects each quantity.",
     "cited_lines": [{"source": "cartservice.log", "line": 2}],
 }
-
-
-@pytest.fixture
-def provider():
-    with fake_provider() as provider:
-        yield provider
 
 
 @pytest.fixture
@@ -177,6 +171,19 @@ def test_a_wrong_setting_stops_the_command_before_a_model_call(
 
     assert (code, out) == (2, "")
     assert message in err
+    assert provider.requests == []
+
+
+def test_a_scenario_with_no_evidence_stops_the_command_before_a_model_call(
+    investigate, provider, tmp_path
+):
+    for log in (tmp_path / "scenarios/evidence" / ID).iterdir():
+        log.unlink()
+
+    code, _, err = investigate(reply(("hypothesis_propose", CORRECT)))
+
+    assert code == 2
+    assert "no lines" in err
     assert provider.requests == []
 
 

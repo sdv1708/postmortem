@@ -103,10 +103,10 @@ class ScoreReport(Record):
 
 
 def score_files(paths: Sequence[Path], scenario: Scenario) -> ScoreReport:
-    return report({str(path): _score_file(path, scenario) for path in paths}, scenario)
+    return total_scores({str(path): _score_file(path, scenario) for path in paths}, scenario)
 
 
-def report(named: Mapping[str, Score], scenario: Scenario) -> ScoreReport:
+def total_scores(named: Mapping[str, Score], scenario: Scenario) -> ScoreReport:
     """Total the scores of the answers to one Scenario. Each key names the file of an answer."""
     scores = [ScoredFile(answer_file=name, **dict(each)) for name, each in named.items()]
     totals = Counter(answers=len(scores))

@@ -23,13 +23,15 @@ class Price(Record):
     cache_write: _Usd
     output: _Usd
 
-    def cost_usd(self, *, input: int, cached: int, cache_write: int, output: int) -> Decimal:
-        """The input count includes the cached tokens and the cache-write tokens."""
+    def cost_usd(
+        self, *, input_tokens: int, cached_tokens: int, cache_write_tokens: int, output_tokens: int
+    ) -> Decimal:
+        """Return the exact cost of one model call. See ModelCall for the token counts."""
         total = (
-            (input - cached - cache_write) * self.input
-            + cached * self.cached_input
-            + cache_write * self.cache_write
-            + output * self.output
+            (input_tokens - cached_tokens - cache_write_tokens) * self.input
+            + cached_tokens * self.cached_input
+            + cache_write_tokens * self.cache_write
+            + output_tokens * self.output
         )
         return total / 1_000_000
 

@@ -7,9 +7,10 @@ import pytest
 
 from postmortem.evidence import EvidenceStore
 from postmortem.investigation import InvestigationTools, ModelCallError, Trajectory, investigate
+from postmortem.investigation import openai_model
 from postmortem.investigation.openai_model import OpenAIModel
 
-from ._fake_provider import fake_provider, reply
+from ._fake_provider import reply
 
 LOG = b"""\
 2026-05-09T14:00:00Z INFO  checkout started
@@ -31,12 +32,6 @@ PROPOSE = (
         "cited_lines": [{"source": "api.log", "line": 2}],
     },
 )
-
-
-@pytest.fixture
-def provider():
-    with fake_provider() as provider:
-        yield provider
 
 
 @pytest.fixture
@@ -124,14 +119,15 @@ def test_the_model_can_see_that_a_tool_call_failed(run, provider):
     assert provider.requests[-1]["messages"][-1]["content"].startswith("Error: ")
 
 
-def test_each_model_call_has_one_record(run):
+def test_each_model_call_has_one_record(run, provider):
+    provider.delay_s = 0.1
     trajectory = run(
         reply(SEARCH, prompt=1000, written=900, completion=50),
         reply(PROPOSE, prompt=2000, cached=900, written=1000, completion=100),
     )
 
     first, second = trajectory.model_calls
-    assert first.latency_s >= 0
+    assert 0.1 <= first.latency_s <= trajectory.duration_s
     assert second.model_dump(exclude={"latency_s"}, mode="json") == {
         "model": "small-model-2026-12-01",
         "attempt": 1,
@@ -167,6 +163,14 @@ def test_a_provider_error_is_not_retried_without_a_record(run, provider):
         run((429, error), reply(PROPOSE))
 
     assert len(provider.requests) == 1
+
+
+def test_a_provider_that_sends_no_data_times_out(run, provider, monkeypatch):
+    monkeypatch.setattr(openai_model, "_TIMEOUT_S", 0.1)
+    provider.delay_s = 0.5
+
+    with pytest.raises(ModelCallError, match="timed out"):
+        run(reply(PROPOSE))
 
 
 def without(key: str) -> dict:

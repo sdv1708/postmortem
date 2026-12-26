@@ -31,7 +31,7 @@ python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.j
 | 10 minutes passed | Inconclusive Investigation, with the reason |
 | A turn has no tool call | Inconclusive Investigation, with the reason |
 
-A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so the live model stops each call after 60 s.
+A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so the live model gives up after 60 s with no data from the provider.
 
 ## Tools
 

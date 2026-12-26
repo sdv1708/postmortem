@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -52,6 +53,7 @@ class FakeProvider:
         # A pair is an HTTP status and a body. A plain dict is a body with the status 200.
         self.replies: list[dict | tuple[int, dict | str]] = []
         self.requests: list[dict] = []
+        self.delay_s = 0.0
 
 
 @contextmanager
@@ -63,6 +65,7 @@ def fake_provider():
             provider.requests.append({"path": self.path, "headers": headers, **body})
             answer = provider.replies.pop(0)
             status, answer = answer if isinstance(answer, tuple) else (200, answer)
+            time.sleep(provider.delay_s)
             is_text = isinstance(answer, str)
             content = (answer if is_text else json.dumps(answer)).encode()
             self.send_response(status)
