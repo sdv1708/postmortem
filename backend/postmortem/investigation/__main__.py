@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from pydantic import TypeAdapter
 
+from ..config import Settings
 from ..evidence import EvidenceStore
 from .loop import investigate, replay
 from .model_client import ScriptedModel
@@ -35,9 +36,10 @@ def _run(options: argparse.Namespace) -> int:
     turns = TypeAdapter(list[ModelTurn]).validate_json(options.script.read_bytes())
     with _tools(options.logs) as tools:
         trajectory = investigate(ScriptedModel(turns), tools)
-    trajectory.save(options.save)
+    path = options.save or Settings.from_env().trajectory_dir / f"{options.script.stem}.json"
+    trajectory.save(path)
     _print(trajectory)
-    print(f"Trajectory saved to {options.save}")
+    print(f"Trajectory saved to {path}")
     return 0
 
 
@@ -85,8 +87,8 @@ def _print(trajectory: Trajectory) -> None:
         print("Result: Inconclusive Investigation")
         print(f"  reason          {result.reason}")
     steps = _count(len(trajectory.steps), "Step")
-    calls = _count(sum(len(step.results) for step in trajectory.steps), "tool call")
-    print(f"{steps}, {calls}, {trajectory.steps[-1].ended_s:.1f} s")
+    calls = _count(trajectory.tool_call_count, "tool call")
+    print(f"{steps}, {calls}, {trajectory.duration_s:.1f} s")
 
 
 def _short(result: ToolResult) -> str:
@@ -113,7 +115,7 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run a scripted Investigation, with no model")
     run.add_argument("script", type=Path, help="JSON list of model turns")
     run.add_argument(
-        "--save", type=Path, default=Path("trajectory.json"), help="file (trajectory.json)"
+        "--save", type=Path, help="file (SCRIPT.json in the folder that the trace page reads)"
     )
     run.set_defaults(command=_run)
 

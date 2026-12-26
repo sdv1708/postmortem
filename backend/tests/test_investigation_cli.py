@@ -113,11 +113,28 @@ def test_the_module_prints_utf8_when_the_console_encoding_is_not(tmp_path):
     done = subprocess.run(
         [sys.executable, "-m", "postmortem.investigation", "run", "script.json", "api.log"],
         cwd=tmp_path,
-        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        env={**os.environ, "POSTMORTEM_TRAJECTORY_DIR": "", "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
         capture_output=True,
         check=True,
         timeout=60,
     )
 
     assert "ERROR ✓" in done.stdout.decode()
-    assert (tmp_path / "trajectory.json").exists()
+    assert (tmp_path / "trajectories/script.json").exists()
+
+
+def test_run_saves_where_the_trace_page_reads(run, tmp_path, monkeypatch):
+    monkeypatch.setenv("POSTMORTEM_TRAJECTORY_DIR", "recorded/here")
+
+    code, out, _ = run("run", SCRIPT, *LOGS)
+
+    assert code == 0
+    assert "deploy_ambiguity_script.json" in out.splitlines()[-1]
+    assert (tmp_path / "recorded/here/deploy_ambiguity_script.json").is_file()
+
+
+@pytest.mark.parametrize("name", ["deploy-ambiguity.json", "no-conclusion.json"])
+def test_the_recorded_fixtures_still_replay(run, name):
+    code, _, err = run("replay", str(BACKEND / "tests/fixtures/trajectories" / name), *LOGS)
+
+    assert (code, err) == (0, "")

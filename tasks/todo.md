@@ -110,6 +110,20 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ---
 
+# Trace page (#83, branch `feature/83-trace-page`)
+
+## Plan
+- [x] An API that lists the recorded Trajectory files and reads one.
+- [x] The `run` command saves to the folder that the API reads.
+- [x] The list page and the trace page, with their empty and error states.
+- [x] End-to-end tests on 2 recorded fixtures. A backend test replays the fixtures, so a format change cannot leave them stale.
+
+## Review
+- The click-through found that the proxy did not encode a path again, so a name with `#` did not open. The proxy now encodes each segment.
+- For #103: the trace page reads files only. Status has 2 values, `concluded` and `inconclusive`, until an Investigation can be in progress.
+
+---
+
 # Scripted Investigation (#82, branch `feature/82-scripted-investigation`)
 
 ## Plan

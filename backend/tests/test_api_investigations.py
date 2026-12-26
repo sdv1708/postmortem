@@ -1,0 +1,115 @@
+"""Read recorded Trajectory files through the API."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from postmortem.app import create_app
+from postmortem.config import Settings
+
+RECORDED = Path(__file__).parent / "fixtures/trajectories"
+
+
+@pytest.fixture
+def folder(tmp_path) -> Path:
+    return tmp_path / "trajectories"
+
+
+@pytest.fixture
+def client(tmp_path, folder):
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path}/test.db",
+        api_token="test-token",
+        dev_bypass=False,
+        cors_origins=(),
+        trajectory_dir=folder,
+    )
+    with TestClient(create_app(settings), headers={"Authorization": "Bearer test-token"}) as client:
+        yield client
+
+
+@pytest.fixture
+def recorded(folder) -> Path:
+    shutil.copytree(RECORDED, folder)
+    os.utime(folder / "deploy-ambiguity.json", (1_800_000_000, 1_800_000_000))
+    os.utime(folder / "no-conclusion.json", (1_800_000_060, 1_800_000_060))
+    return folder
+
+
+def test_the_list_gives_the_status_result_and_totals_newest_first(client, recorded):
+    body = client.get("/api/investigations").json()
+
+    assert body["unreadable"] == []
+    inconclusive, concluded = body["investigations"]
+    assert inconclusive == {
+        "id": "no-conclusion",
+        "saved_at": "2027-01-15T08:01:00Z",
+        "status": "inconclusive",
+        "result": {"reason": "The model stopped: its last turn has no tool call."},
+        "step_count": 2,
+        "tool_call_count": 1,
+        "duration_s": inconclusive["duration_s"],
+    }
+    assert concluded["id"] == "deploy-ambiguity"
+    assert concluded["status"] == "concluded"
+    assert concluded["result"]["component"] == "db-pool"
+    assert (concluded["step_count"], concluded["tool_call_count"]) == (4, 5)
+    assert "steps" not in concluded
+
+
+def test_the_detail_gives_the_recorded_steps_result_and_limits(client, recorded):
+    body = client.get("/api/investigations/deploy-ambiguity").json()
+
+    saved = json.loads((recorded / "deploy-ambiguity.json").read_text(encoding="utf-8"))
+    assert body["steps"] == saved["steps"]
+    assert body["result"] == saved["result"]
+    assert body["limits"] == saved["limits"]
+    assert body["duration_s"] == saved["steps"][-1]["times_s"][-1]
+    assert (body["step_count"], body["tool_call_count"]) == (4, 5)
+
+
+def test_a_call_that_did_not_run_is_not_counted(client, recorded):
+    path = recorded / "deploy-ambiguity.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["steps"][1]["results"].pop()
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    assert client.get("/api/investigations/deploy-ambiguity").json()["tool_call_count"] == 4
+
+
+def test_a_missing_folder_is_an_empty_list(client):
+    assert client.get("/api/investigations").json() == {"investigations": [], "unreadable": []}
+
+
+@pytest.mark.parametrize("text", ["{", '{"steps": []}', None])
+def test_a_file_that_is_not_a_trajectory_does_not_hide_the_others(client, recorded, text):
+    if text is None:
+        saved = json.loads((recorded / "no-conclusion.json").read_text(encoding="utf-8"))
+        text = json.dumps({**saved, "steps": []})
+    (recorded / "broken.json").write_text(text, encoding="utf-8")
+
+    body = client.get("/api/investigations").json()
+    detail = client.get("/api/investigations/broken")
+
+    assert len(body["investigations"]) == 2
+    assert body["unreadable"] == ["broken.json"]
+    assert detail.status_code == 422
+    assert "broken.json" in detail.json()["detail"]
+
+
+@pytest.mark.parametrize("name", ["missing", "..%2Fsecret", "..%5Csecret", "deploy-ambiguity.json"])
+def test_an_id_outside_the_list_is_not_found(client, recorded, name):
+    shutil.copy(recorded / "no-conclusion.json", recorded.parent / "secret.json")
+
+    assert client.get(f"/api/investigations/{name}").status_code == 404
+
+
+def test_the_endpoints_need_the_token(client, recorded):
+    for path in ("/api/investigations", "/api/investigations/deploy-ambiguity"):
+        assert client.get(path, headers={"Authorization": ""}).status_code == 401

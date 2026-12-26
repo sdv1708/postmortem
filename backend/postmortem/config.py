@@ -34,6 +34,8 @@ class Settings:
     # name.
     principal_id: str = "single-user"
     principal_display: str | None = None
+    # The trace page reads each Trajectory file in this folder.
+    trajectory_dir: Path = Path("trajectories")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -56,6 +58,7 @@ class Settings:
             log_level=os.environ.get("POSTMORTEM_LOG_LEVEL", "INFO"),
             principal_id=os.environ.get("POSTMORTEM_PRINCIPAL_ID") or "single-user",
             principal_display=os.environ.get("POSTMORTEM_PRINCIPAL_DISPLAY") or None,
+            trajectory_dir=Path(os.environ.get("POSTMORTEM_TRAJECTORY_DIR") or "trajectories"),
         )
 
 

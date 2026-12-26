@@ -1,0 +1,48 @@
+{
+  "limits": {
+    "tool_calls": 40,
+    "seconds": 600.0
+  },
+  "steps": [
+    {
+      "turn": {
+        "text": "I read all the lines first.",
+        "tool_calls": [
+          {
+            "name": "lines_search",
+            "input": {
+              "pattern": ".",
+              "source": null,
+              "start": null,
+              "end": null,
+              "cursor": null
+            }
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "14 of 14 matches.\n<evidence>\napi-gateway.log:1: 2026-05-09T14:28:31Z INFO deploy v184 rollout reached the api-gateway fleet\napi-gateway.log:2: 2026-05-09T14:29:02Z INFO request latency p95 nominal at 180ms\napi-gateway.log:3: 2026-05-09T14:31:10Z WARN upstream database connection acquire wait 1200ms\napi-gateway.log:4: 2026-05-09T14:32:02Z ERROR HTTP 500 rate climbing: 6% of requests failing\napi-gateway.log:5: 2026-05-09T14:33:20Z ERROR HTTP 500 rate 22% on checkout and cart endpoints\napi-gateway.log:6: 2026-05-09T14:36:45Z WARN cache node cache-2 evicted under memory pressure\napi-gateway.log:7: 2026-05-09T14:41:12Z INFO error rate falling after connection pool resize\napi-gateway.log:8: 2026-05-09T14:44:50Z INFO HTTP 500 rate back to baseline at 0.2%\ndb-pool.log:1: 2026-05-09T14:31:08Z pool=primary acquired=40 idle=0 pending=37 wait_ms=1200\ndb-pool.log:2: 2026-05-09T14:32:15Z pool=primary acquired=40 idle=0 pending=58 wait_ms=2600\ndb-pool.log:3: 2026-05-09T14:33:40Z evt=cache_evict node=cache-2 reason=memory_pressure freed_mb=512\ndb-pool.log:4: 2026-05-09T14:34:05Z pool=primary acquired=40 idle=0 pending=61 wait_ms=3100\ndb-pool.log:5: 2026-05-09T14:40:30Z action=pool_resize max_connections=40->80 by=oncall\ndb-pool.log:6: 2026-05-09T14:41:00Z pool=primary acquired=52 idle=12 pending=0 wait_ms=40\n</evidence>",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.0,
+        0.007
+      ]
+    },
+    {
+      "turn": {
+        "text": "These lines do not separate the deploy from the connection pool. I cannot name one cause.",
+        "tool_calls": []
+      },
+      "results": [],
+      "times_s": [
+        0.007
+      ]
+    }
+  ],
+  "result": {
+    "reason": "The model stopped: its last turn has no tool call."
+  }
+}

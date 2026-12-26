@@ -84,6 +84,7 @@ jobs:
       # Dev bypass, a throwaway SQLite file, and no LLM key: the suite runs offline.
       POSTMORTEM_DEV_BYPASS: "1"
       POSTMORTEM_DATABASE_URL: sqlite:///./_e2e.db
+      POSTMORTEM_TRAJECTORY_DIR: tests/fixtures/trajectories
       POSTMORTEM_API_ORIGIN: http://localhost:8000
       POSTMORTEM_API_TOKEN: ""
       # The suite sends more than the default 30 mutations a minute from one IP.

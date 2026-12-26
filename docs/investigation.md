@@ -12,12 +12,12 @@ Run each command from `backend/`.
 python -m postmortem.investigation run tests/fixtures/deploy_ambiguity_script.json \
     scenarios/deploy-ambiguity/evidence/api-gateway.log \
     scenarios/deploy-ambiguity/evidence/db-pool.log
-python -m postmortem.investigation replay trajectory.json \
+python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.json \
     scenarios/deploy-ambiguity/evidence/api-gateway.log \
     scenarios/deploy-ambiguity/evidence/db-pool.log
 ```
 
-- `run` prints each Step and the result, then saves the Trajectory (`--save FILE`, default `trajectory.json`). It replaces an existing file.
+- `run` prints each Step and the result, then saves the Trajectory as `SCRIPT.json` in the Trajectory folder. `--save FILE` selects another file. It replaces an existing file.
 - `replay` runs the recorded turns through the same loop and the same tools. It exits with code 2 and names the first Step that differs if the evidence or the code gives another result.
 - A script is a JSON list of model turns. Each turn has `text`, `tool_calls`, or both.
 - The commands use each log file name without its extension as a component name.
@@ -62,3 +62,17 @@ A rejected call counts as a call. The loop reads the clock when a turn arrives a
 ## Trajectory
 
 The Trajectory file holds the limits, each Step, and the result. A Step holds the model turn, the result of each call, and the times in seconds from the start: when the turn arrived, then when each call ended. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.
+
+## Trace page
+
+The page `/investigations` lists each Trajectory file in the Trajectory folder, newest first. A click opens one Investigation, with its totals, its result, and each Step. The pages need no model, no queue, and no database row.
+
+- The folder is `trajectories/` in the folder where the backend starts. `POSTMORTEM_TRAJECTORY_DIR` selects another one. The `run` command and the API read the same setting.
+- The id of an Investigation is its file name without `.json`. The saved time is the time of the last change of the file.
+- A file that is not a valid Trajectory does not stop the page. The list page shows its name.
+- All visitors of one backend see the same files, because a Trajectory file belongs to no Workspace.
+
+| Endpoint | Output |
+| --- | --- |
+| `GET /api/investigations` | The status, the result, and the totals of each Investigation, and the names of the unreadable files |
+| `GET /api/investigations/{id}` | The same fields for one Investigation, with its limits and Steps |

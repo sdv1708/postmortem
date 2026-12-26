@@ -11,6 +11,7 @@ from .api.analysis_runs import router as analysis_runs_router
 from .api.artifacts import router as artifacts_router
 from .api.evaluations import router as evaluations_router
 from .api.incidents import router as incidents_router
+from .api.investigations import router as investigations_router
 from .api.scenarios import router as scenarios_router
 from .auth import configure_auth
 from .config import Settings
@@ -114,5 +115,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(analysis_runs_router)
     app.include_router(scenarios_router)
     app.include_router(evaluations_router)
+    app.include_router(investigations_router)
     log_event(logger, logging.INFO, "app_ready")
     return app

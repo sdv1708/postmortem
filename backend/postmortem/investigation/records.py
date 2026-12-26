@@ -87,10 +87,20 @@ class Inconclusive(Record):
 
 class Trajectory(Record):
     limits: Limits
-    steps: tuple[Step, ...]
+    steps: tuple[Step, ...] = Field(min_length=1)
     result: Hypothesis | Inconclusive
 
+    @property
+    def tool_call_count(self) -> int:
+        """The calls that ran."""
+        return sum(len(step.results) for step in self.steps)
+
+    @property
+    def duration_s(self) -> float:
+        return self.steps[-1].ended_s
+
     def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
 
     @classmethod
