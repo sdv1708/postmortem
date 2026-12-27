@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api, type InvestigationSummary } from "@/lib/api";
 import {
-  formatCategory,
+  formatCode,
   formatDuration,
   formatSaved,
   LoadError,
@@ -98,7 +98,7 @@ function Row({ item }: { item: InvestigationSummary }) {
         {item.status === "concluded" ? (
           <>
             <p className="text-stone-900">
-              {item.result.component}: {formatCategory(item.result.fault_category)}
+              {item.result.component}: {formatCode(item.result.fault_category)}
             </p>
             <p className="line-clamp-2">{item.result.statement}</p>
           </>

@@ -316,7 +316,7 @@ LLM output that must conform to a stage-specific JSON schema before it can becom
 Added 2026-12-23. These terms describe the investigator design that replaces the Baseline Chain.
 
 ### Investigation
-One bounded execution of the **Investigator** on the evidence of an Incident. It ends with ranked RCA Hypotheses, or as an **Inconclusive Investigation**.
+One bounded execution of the **Investigator** on the evidence of an Incident. It ends with ranked RCA Hypotheses, as an **Inconclusive Investigation**, or as a **Failed Investigation**.
 _Avoid_: Analysis Run, run, analysis
 
 ### Investigator
@@ -369,6 +369,10 @@ A question from the **Investigator** to the **Reviewer** that names evidence whi
 
 ### Inconclusive Investigation
 An **Investigation** that reached its limits with no RCA Hypothesis that survived the **Falsifier**. It reports the best-supported hypotheses and the Evidence Gaps, and it names no cause.
+
+### Failed Investigation
+An **Investigation** that stopped on an error, such as a provider that did not answer. It has an error code and its **Trajectory**, and it says nothing about the evidence, so it has no **Answer**.
+_Avoid_: Inconclusive Investigation (that one read the evidence and reached a limit)
 
 ### Scenario
 One failure case of the benchmark: its evidence, which the **Investigator** reads, and its ground truth, which only the scorer reads. A **Scenario Set** is a file that names the Scenarios of one **Sweep**.

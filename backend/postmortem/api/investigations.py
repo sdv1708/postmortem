@@ -9,8 +9,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..auth import require_user
-from ..investigation import Hypothesis, Trajectory
+from ..investigation import Failed, Hypothesis, Inconclusive, Trajectory
 from ..schemas import InvestigationList, InvestigationRead, InvestigationSummary
+
+_STATUSES = {Hypothesis: "concluded", Inconclusive: "inconclusive", Failed: "failed"}
 
 router = APIRouter(
     prefix="/api/investigations", tags=["investigations"], dependencies=[Depends(require_user)]
@@ -23,11 +25,10 @@ def _files(request: Request) -> dict[str, Path]:
 
 
 def _summary(path: Path, trajectory: Trajectory) -> dict[str, Any]:
-    concluded = isinstance(trajectory.result, Hypothesis)
     return {
         "id": path.stem,
         "saved_at": datetime.fromtimestamp(path.stat().st_mtime, timezone.utc),
-        "status": "concluded" if concluded else "inconclusive",
+        "status": _STATUSES[type(trajectory.result)],
         "result": trajectory.result,
         "step_count": len(trajectory.steps),
         "tool_call_count": trajectory.tool_call_count,

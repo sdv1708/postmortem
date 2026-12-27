@@ -110,6 +110,22 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ---
 
+# Provider errors (#85, branch `feature/85-provider-errors`)
+
+## Plan
+- [x] The loop retries a failed attempt with backoff, and obeys the retry time of the provider.
+- [x] One record with an error code for each attempt.
+- [x] A truncated output is not an answer. A malformed tool call returns a tool error, 5 times at most.
+- [x] A Failed Investigation with a code. The command saves its Trajectory, and the trace page shows each attempt.
+
+## Review
+- The loop owns the retries, and the adapter only classifies an error. The loop knows the 10-minute limit, and the second adapter (#94) needs no retry code.
+- No paid run was necessary. The tests use a local fake provider, so no live rate limit tested this.
+- An error in a tool (a defect, or a full disk) still ends the command and loses the Trajectory. The ticket is about provider errors only.
+- For #86: a Failed Investigation has no Answer. The Sweep must count it in the failure rate and keep it in the total.
+
+---
+
 # Live model (#84, branch `feature/84-live-investigation`)
 
 ## Plan

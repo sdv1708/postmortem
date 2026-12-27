@@ -9,6 +9,8 @@ from .model_client import (
 )
 from .records import (
     CitedLine,
+    ErrorCode,
+    Failed,
     FaultCategory,
     Hypothesis,
     Inconclusive,
@@ -26,6 +28,8 @@ from .tools import InvestigationTools
 
 __all__ = [
     "CitedLine",
+    "ErrorCode",
+    "Failed",
     "FaultCategory",
     "Hypothesis",
     "Inconclusive",

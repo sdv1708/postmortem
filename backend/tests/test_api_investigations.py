@@ -39,6 +39,7 @@ def recorded(folder) -> Path:
     shutil.copytree(RECORDED, folder)
     os.utime(folder / "deploy-ambiguity.json", (1_800_000_000, 1_800_000_000))
     os.utime(folder / "no-conclusion.json", (1_800_000_060, 1_800_000_060))
+    os.utime(folder / "rate-limited.json", (1_800_000_120, 1_800_000_120))
     return folder
 
 
@@ -48,7 +49,11 @@ def test_the_list_gives_the_status_result_and_totals_newest_first(client, record
     body = client.get("/api/investigations").json()
 
     assert body["unreadable"] == []
-    inconclusive, concluded = body["investigations"]
+    failed, inconclusive, concluded = body["investigations"]
+    assert (failed["id"], failed["status"]) == ("rate-limited", "failed")
+    assert failed["result"]["code"] == "rate_limited"
+    assert "Please try again in 20s." in failed["result"]["reason"]
+    assert (failed["step_count"], failed["tool_call_count"]) == (3, 3)
     assert inconclusive == {
         "id": "no-conclusion",
         "saved_at": "2027-01-15T08:01:00Z",
@@ -74,6 +79,21 @@ def test_the_detail_gives_the_recorded_steps_result_and_limits(client, recorded)
     assert body["limits"] == saved["limits"]
     assert body["duration_s"] == saved["steps"][-1]["times_s"][-1]
     assert (body["step_count"], body["tool_call_count"]) == (4, 5)
+
+
+def test_the_detail_of_a_failed_investigation_gives_each_attempt(client, recorded):
+    body = client.get("/api/investigations/rate-limited").json()
+
+    attempts = [
+        [(call["attempt"], call["error_code"]) for call in step["turn"]["model_calls"]]
+        for step in body["steps"]
+    ]
+    limited = "rate_limited"
+    assert attempts == [
+        [(1, None)],
+        [(1, limited), (2, None)],
+        [(1, limited), (2, limited), (3, "provider_error"), (4, limited), (5, limited)],
+    ]
 
 
 def test_a_call_that_did_not_run_is_not_counted(client, recorded):
@@ -104,7 +124,7 @@ def test_a_file_that_is_not_a_trajectory_does_not_hide_the_others(client, record
     body = client.get("/api/investigations").json()
     detail = client.get("/api/investigations/broken")
 
-    assert len(body["investigations"]) == 2
+    assert len(body["investigations"]) == 3
     assert body["unreadable"] == ["broken.json"]
     assert detail.status_code == 422
     assert "broken.json" in detail.json()["detail"]

@@ -1,7 +1,8 @@
 {
   "limits": {
     "tool_calls": 40,
-    "seconds": 600.0
+    "seconds": 600.0,
+    "malformed_calls": 5
   },
   "steps": [
     {

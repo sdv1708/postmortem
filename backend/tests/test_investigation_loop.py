@@ -10,10 +10,13 @@ from pydantic import ValidationError
 
 from postmortem.evidence import EvidenceStore
 from postmortem.investigation import (
+    ErrorCode,
+    Failed,
     Hypothesis,
     Inconclusive,
     InvestigationTools,
     Limits,
+    ModelCall,
     ModelTurn,
     ReplayError,
     ScriptedModel,
@@ -46,6 +49,7 @@ PROPOSE = ToolCall(
         "cited_lines": [{"source": "api.log", "line": 2}],
     },
 )
+MALFORMED = ToolCall(name="lines_search", input='{"pattern": "ERR')
 INVALID = ToolCall(name="hypothesis_propose", input={**PROPOSE.input, "component": "cache"})
 
 
@@ -107,6 +111,16 @@ class RecordingModel(ScriptedModel):
     def next_turn(self, prefix, steps):
         self.requests.append((prefix.model_dump_json(), steps))
         return super().next_turn(prefix, steps)
+
+
+def no_turn(attempts: int) -> ModelTurn:
+    """What the retries give when each attempt failed."""
+    call = ModelCall(
+        model="small", latency_s=60, error_code=ErrorCode.TIMEOUT, error_message="No data."
+    )
+    return ModelTurn(
+        model_calls=[call.model_copy(update={"attempt": n + 1}) for n in range(attempts)]
+    )
 
 
 def calls_run(trajectory: Trajectory) -> int:
@@ -214,6 +228,31 @@ def test_a_turn_with_no_tool_call_ends_as_inconclusive(tools):
     assert "no tool call" in trajectory.result.reason
 
 
+def test_a_failure_is_not_inconclusive_when_the_time_is_also_over(tools):
+    model = SlowModel([no_turn(1)], seconds=601)
+
+    trajectory = investigate(model, tools, clock=model.clock)
+
+    assert trajectory.result == Failed(
+        code=ErrorCode.TIMEOUT, reason="The model call failed after 1 attempt: No data."
+    )
+
+
+def test_malformed_calls_count_across_steps(tools):
+    turns = [turn(MALFORMED, SEARCH, MALFORMED), turn(SEARCH), turn(MALFORMED), turn(PROPOSE)]
+
+    trajectory = investigate(ScriptedModel(turns), tools, Limits(malformed_calls=3))
+
+    assert len(trajectory.steps) == 3
+    assert trajectory.result.code is ErrorCode.MALFORMED_TOOL_CALLS
+
+
+def test_a_rejected_input_is_not_a_malformed_call(tools):
+    turns = [turn(INVALID)] * 9 + [turn(PROPOSE)]
+
+    assert isinstance(investigate(ScriptedModel(turns), tools).result, Hypothesis)
+
+
 def test_a_script_that_is_too_short_says_so(tools):
     with pytest.raises(ScriptEndedError, match="1 turn"):
         investigate(ScriptedModel([turn(SEARCH)]), tools)
@@ -245,8 +284,10 @@ def test_the_prefix_is_the_same_for_the_same_evidence(make_tools):
         ([turn(SEARCH)] * 30, Limits(), 60),
         ([turn(SEARCH)] * 2, Limits(), 301),
         ([turn(text="I am done.")], Limits(), 1),
+        ([turn(SEARCH), no_turn(5)], Limits(), 1),
+        ([turn(MALFORMED)] * 2, Limits(malformed_calls=2), 1),
     ],
-    ids=["concluded", "call limit", "time limit", "late turn", "no call"],
+    ids=["concluded", "call limit", "time limit", "late turn", "no call", "no turn", "malformed"],
 )
 def test_a_saved_trajectory_replays_to_the_same_steps_and_result(
     make_tools, tmp_path, turns, limits, seconds

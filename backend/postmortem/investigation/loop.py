@@ -5,8 +5,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 
-from .model_client import ModelClient, StaticPrefix
-from .records import Inconclusive, Limits, ModelTurn, Step, Trajectory
+from .model_client import ModelClient, StaticPrefix, next_turn
+from .records import ErrorCode, Failed, Inconclusive, Limits, ModelTurn, Step, Trajectory
 from .tools import EVIDENCE_TAGS, InvestigationTools
 
 _SYSTEM = """\
@@ -25,8 +25,9 @@ def investigate(
     tools: InvestigationTools,
     limits: Limits = Limits(),
     clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> Trajectory:
-    """Run Steps until the model concludes or a limit ends the Investigation."""
+    """Run Steps until the model concludes, a limit is reached, or the model calls fail."""
     prefix = StaticPrefix(
         system=_SYSTEM.format(limits=limits, tags=EVIDENCE_TAGS), tools=tools.definitions
     )
@@ -39,7 +40,7 @@ def investigate(
     calls_left = limits.tool_calls
     result = None
     while result is None:
-        turn = model.next_turn(prefix, tuple(steps))
+        turn = next_turn(model, prefix, tuple(steps), lambda: limits.seconds - elapsed(), sleep)
         # A replay supplies the clock from times_s, so each reading must go into it.
         results, times = [], [elapsed()]
         for call in turn.tool_calls[:calls_left]:
@@ -52,14 +53,26 @@ def investigate(
                 break
         calls_left -= len(results)
         steps.append(Step(turn=turn, results=tuple(results), times_s=tuple(times)))
-        result = result or _stop_reason(turn, limits, calls_left, times[-1])
+        result = result or _stopped(steps, limits, calls_left)
     return Trajectory(limits=limits, steps=tuple(steps), result=result)
 
 
-def _stop_reason(
-    turn: ModelTurn, limits: Limits, calls_left: int, ended_s: float
-) -> Inconclusive | None:
-    if ended_s >= limits.seconds:
+def _stopped(steps: Sequence[Step], limits: Limits, calls_left: int) -> Failed | Inconclusive | None:
+    turn = steps[-1].turn
+    attempts = turn.model_calls
+    if attempts and attempts[-1].error_code:
+        count = f"{len(attempts)} attempt{'' if len(attempts) == 1 else 's'}"
+        return Failed(
+            code=attempts[-1].error_code,
+            reason=f"The model call failed after {count}: {attempts[-1].error_message}",
+        )
+    if sum(step.malformed_calls for step in steps) >= limits.malformed_calls:
+        return Failed(
+            code=ErrorCode.MALFORMED_TOOL_CALLS,
+            reason=f"The Investigation reached its limit of {limits.malformed_calls} malformed"
+            " tool calls.",
+        )
+    if steps[-1].ended_s >= limits.seconds:
         reason = f"The Investigation reached its limit of {limits.seconds / 60:g} minutes."
     elif not calls_left:
         reason = f"The Investigation reached its limit of {limits.tool_calls} tool calls."

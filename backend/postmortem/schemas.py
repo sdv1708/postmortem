@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .investigation import Hypothesis, Inconclusive, Limits, Step
+from .investigation import Failed, Hypothesis, Inconclusive, Limits, Step
 
 Severity = Literal["sev0", "sev1", "sev2", "sev3", "sev4"]
 IncidentStatus = Literal["open", "investigating", "mitigated", "resolved", "closed"]
@@ -656,8 +656,8 @@ class InvestigationSummary(BaseModel):
 
     id: str
     saved_at: datetime
-    status: Literal["concluded", "inconclusive"]
-    result: Hypothesis | Inconclusive
+    status: Literal["concluded", "inconclusive", "failed"]
+    result: Hypothesis | Inconclusive | Failed
     step_count: int
     tool_call_count: int
     duration_s: float

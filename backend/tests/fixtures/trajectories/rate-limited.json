@@ -1,0 +1,195 @@
+{
+  "limits": {
+    "tool_calls": 40,
+    "seconds": 600.0,
+    "malformed_calls": 5
+  },
+  "steps": [
+    {
+      "turn": {
+        "text": "I look for errors and warnings first.",
+        "tool_calls": [
+          {
+            "name": "lines_search",
+            "input": {
+              "pattern": "ERROR|WARN",
+              "source": null,
+              "start": null,
+              "end": null,
+              "cursor": null
+            }
+          }
+        ],
+        "model_calls": [
+          {
+            "model": "gpt-6-luna",
+            "attempt": 1,
+            "latency_s": 0.179,
+            "input_tokens": 1200,
+            "cached_tokens": 0,
+            "cache_write_tokens": 1150,
+            "output_tokens": 60,
+            "stop_reason": "tool_calls",
+            "cost_usd": "0.00017875",
+            "error_code": null,
+            "error_message": ""
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "4 of 4 matches.\n<evidence>\napi-gateway.log:3: 2026-05-09T14:31:10Z WARN upstream database connection acquire wait 1200ms\napi-gateway.log:4: 2026-05-09T14:32:02Z ERROR HTTP 500 rate climbing: 6% of requests failing\napi-gateway.log:5: 2026-05-09T14:33:20Z ERROR HTTP 500 rate 22% on checkout and cart endpoints\napi-gateway.log:6: 2026-05-09T14:36:45Z WARN cache node cache-2 evicted under memory pressure\n</evidence>",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.182,
+        0.19
+      ]
+    },
+    {
+      "turn": {
+        "text": "The pool looks busy. I read its log.",
+        "tool_calls": [
+          {
+            "name": "lines_fetch",
+            "input": {
+              "source": "db-pool.log",
+              "first": 1,
+              "last": 6,
+              "cursor": null
+            }
+          },
+          {
+            "name": "lines_search",
+            "input": "{\"pattern\": \"pool\", \"source\": \"db-po"
+          }
+        ],
+        "model_calls": [
+          {
+            "model": "gpt-6-luna",
+            "attempt": 1,
+            "latency_s": 0.071,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "stop_reason": null,
+            "cost_usd": "0",
+            "error_code": "rate_limited",
+            "error_message": "Error code: 429 - Rate limit reached for gpt-6-luna. Please try again in 20s."
+          },
+          {
+            "model": "gpt-6-luna",
+            "attempt": 2,
+            "latency_s": 0.054,
+            "input_tokens": 2100,
+            "cached_tokens": 1150,
+            "cache_write_tokens": 900,
+            "output_tokens": 90,
+            "stop_reason": "tool_calls",
+            "cost_usd": "0.000174",
+            "error_code": null,
+            "error_message": ""
+          }
+        ]
+      },
+      "results": [
+        {
+          "text": "Lines 1 to 6 of 6 in db-pool.log.\n<evidence>\ndb-pool.log:1: 2026-05-09T14:31:08Z pool=primary acquired=40 idle=0 pending=37 wait_ms=1200\ndb-pool.log:2: 2026-05-09T14:32:15Z pool=primary acquired=40 idle=0 pending=58 wait_ms=2600\ndb-pool.log:3: 2026-05-09T14:33:40Z evt=cache_evict node=cache-2 reason=memory_pressure freed_mb=512\ndb-pool.log:4: 2026-05-09T14:34:05Z pool=primary acquired=40 idle=0 pending=61 wait_ms=3100\ndb-pool.log:5: 2026-05-09T14:40:30Z action=pool_resize max_connections=40->80 by=oncall\ndb-pool.log:6: 2026-05-09T14:41:00Z pool=primary acquired=52 idle=12 pending=0 wait_ms=40\n</evidence>",
+          "is_error": false
+        },
+        {
+          "text": "The arguments are not a JSON object: '{\"pattern\": \"pool\", \"source\": \"db-po'\nValid input: {\"pattern\": \"(?i)error\", \"source\": \"api-gateway.log\", \"start\": null, \"end\": null, \"cursor\": null}",
+          "is_error": true
+        }
+      ],
+      "times_s": [
+        0.315,
+        0.32,
+        0.32
+      ]
+    },
+    {
+      "turn": {
+        "text": "",
+        "tool_calls": [],
+        "model_calls": [
+          {
+            "model": "gpt-6-luna",
+            "attempt": 1,
+            "latency_s": 0.076,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "stop_reason": null,
+            "cost_usd": "0",
+            "error_code": "rate_limited",
+            "error_message": "Error code: 429 - Rate limit reached for gpt-6-luna. Please try again in 20s."
+          },
+          {
+            "model": "gpt-6-luna",
+            "attempt": 2,
+            "latency_s": 0.072,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "stop_reason": null,
+            "cost_usd": "0",
+            "error_code": "rate_limited",
+            "error_message": "Error code: 429 - Rate limit reached for gpt-6-luna. Please try again in 20s."
+          },
+          {
+            "model": "gpt-6-luna",
+            "attempt": 3,
+            "latency_s": 0.054,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "stop_reason": null,
+            "cost_usd": "0",
+            "error_code": "provider_error",
+            "error_message": "Error code: 503 - The server is overloaded."
+          },
+          {
+            "model": "gpt-6-luna",
+            "attempt": 4,
+            "latency_s": 0.07,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "stop_reason": null,
+            "cost_usd": "0",
+            "error_code": "rate_limited",
+            "error_message": "Error code: 429 - Rate limit reached for gpt-6-luna. Please try again in 20s."
+          },
+          {
+            "model": "gpt-6-luna",
+            "attempt": 5,
+            "latency_s": 0.065,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "stop_reason": null,
+            "cost_usd": "0",
+            "error_code": "rate_limited",
+            "error_message": "Error code: 429 - Rate limit reached for gpt-6-luna. Please try again in 20s."
+          }
+        ]
+      },
+      "results": [],
+      "times_s": [
+        0.656
+      ]
+    }
+  ],
+  "result": {
+    "code": "rate_limited",
+    "reason": "The model call failed after 5 attempts: Error code: 429 - Rate limit reached for gpt-6-luna. Please try again in 20s."
+  }
+}

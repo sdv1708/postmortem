@@ -552,10 +552,16 @@ export type InvestigationSummary = {
 } & (
   | { status: "concluded"; result: RecordedHypothesis }
   | { status: "inconclusive"; result: { reason: string } }
+  | { status: "failed"; result: { code: string; reason: string } }
 );
 
 export interface InvestigationStep {
-  turn: { text: string; tool_calls: Array<{ name: string; input: Record<string, unknown> }> };
+  turn: {
+    text: string;
+    // A malformed input stays as the text that the model wrote.
+    tool_calls: Array<{ name: string; input: Record<string, unknown> | string }>;
+    model_calls: Array<{ attempt: number; error_code: string | null; error_message: string }>;
+  };
   // A call that a limit stopped has no result.
   results: Array<{ text: string; is_error: boolean }>;
   // Seconds from the start: when the turn arrived, then when each call ended.
