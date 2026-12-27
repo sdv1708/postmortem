@@ -3,17 +3,16 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
 
-from postmortem.benchmark import Provenance, Scenario, Tier
 from postmortem.benchmark.__main__ import main
 from postmortem.investigation import Hypothesis, Trajectory
 from postmortem.investigation.__main__ import main as investigation_main
 
 from ._fake_provider import Http, error, reply
+from ._scenarios import make_scenario
 
 ID = "re3-0123456789"
 SEARCH = {"pattern": "ERROR", "source": None, "start": None, "end": None, "cursor": None}
@@ -34,23 +33,7 @@ def investigate(tmp_path, monkeypatch, capsys, provider):
     monkeypatch.setenv("POSTMORTEM_LLM_BASE_URL", provider.base_url)
     monkeypatch.setenv("POSTMORTEM_LLM_API_KEY", "test-key")
     monkeypatch.setenv("POSTMORTEM_LLM_MODEL", "gpt-6-luna")
-    Scenario(
-        id=ID,
-        tier=Tier.REAL_TELEMETRY,
-        components=("cartservice", "frontend"),
-        root_cause_component="cartservice",
-        fault_category="code_defect",
-        onset_time=datetime(2024, 1, 15, 21, 24, tzinfo=timezone.utc),
-        onset_tolerance_s=60,
-        provenance=Provenance(
-            dataset="RCAEval RE3",
-            url="https://zenodo.org/records/14590730",
-            license="CC BY 4.0",
-            archive="RE3-OB.zip",
-            case="RE3-OB/cartservice_f1/1",
-            fault_type="f1",
-        ),
-    ).save(tmp_path / "scenarios/ground_truth" / f"{ID}.json")
+    make_scenario(ID, ("cartservice", "frontend")).save(tmp_path / "scenarios/ground_truth" / f"{ID}.json")
     evidence = tmp_path / "scenarios/evidence" / ID
     evidence.mkdir(parents=True)
     (evidence / "cartservice.log").write_text(

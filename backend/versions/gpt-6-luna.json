@@ -1,0 +1,4 @@
+{
+  "name": "gpt-6-luna",
+  "models": { "investigator": "gpt-6-luna" }
+}

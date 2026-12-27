@@ -1,0 +1,4 @@
+{
+  "name": "restart-rule",
+  "models": { "investigator": "restart-rule" }
+}

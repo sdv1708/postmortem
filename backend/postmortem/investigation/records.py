@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from pydantic import (
     AwareDatetime,
@@ -20,6 +20,21 @@ from pydantic_core import from_json, to_json
 
 class Record(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+class FileRecord(Record):
+    """A record that one JSON file holds."""
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Another program can read the folder at any time, so it must not see half a file.
+        partial = path.with_name(f"{path.name}.partial")
+        partial.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
+        partial.replace(path)
+
+    @classmethod
+    def load(cls, path: Path) -> Self:
+        return cls.model_validate_json(path.read_bytes())
 
 
 def validation_problems(error: ValidationError) -> str:
@@ -150,7 +165,7 @@ class Failed(Record):
     reason: str
 
 
-class Trajectory(Record):
+class Trajectory(FileRecord):
     limits: Limits
     steps: tuple[Step, ...] = Field(min_length=1)
     result: Hypothesis | Inconclusive | Failed
@@ -171,14 +186,3 @@ class Trajectory(Record):
     @property
     def cost_usd(self) -> Decimal:
         return sum((call.cost_usd for call in self.model_calls), Decimal(0))
-
-    def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # The trace page can read the folder at any time, so it must not see half a file.
-        partial = path.with_name(f"{path.name}.partial")
-        partial.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        partial.replace(path)
-
-    @classmethod
-    def load(cls, path: Path) -> Trajectory:
-        return cls.model_validate_json(path.read_bytes())

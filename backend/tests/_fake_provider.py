@@ -75,18 +75,26 @@ class FakeProvider:
         self.replies: list[dict | Http] = []
         self.requests: list[dict] = []
         self.delay_s = 0.0
+        self.most_at_one_time = 0
 
 
 @contextmanager
 def fake_provider():
+    lock, active = threading.Lock(), []
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             headers = {name.lower(): value for name, value in self.headers.items()}
             provider.requests.append({"path": self.path, "headers": headers, **body})
+            with lock:
+                active.append(self)
+                provider.most_at_one_time = max(provider.most_at_one_time, len(active))
             answer = provider.replies.pop(0)
             answer = answer if isinstance(answer, Http) else Http(200, answer)
             time.sleep(provider.delay_s + answer.delay_s)
+            with lock:
+                active.remove(self)
             if not answer.status:
                 return
             is_text = isinstance(answer.body, str)

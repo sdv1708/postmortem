@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import codecs
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -12,7 +12,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from pydantic_core import from_json
 
-from ..investigation import Hypothesis, Inconclusive, Record, validation_problems
+from ..investigation import FileRecord, Hypothesis, Inconclusive, Record, validation_problems
 from . import rcaeval
 from .scenario import Scenario
 
@@ -36,6 +36,8 @@ class Outcome(StrEnum):
     EMPTY = "empty"
     INCONCLUSIVE = "inconclusive"
     INVALID = "invalid"
+    # A Failed Investigation has no Answer, so only a Sweep gives this outcome.
+    FAILED = "failed"
 
 
 class Score(Record):
@@ -89,17 +91,13 @@ class ScoredFile(Score):
     answer_file: str
 
 
-class ScoreReport(Record):
+class ScoreReport(FileRecord):
     """The scores of the answers to one Scenario, saved as JSON."""
 
     scenario_id: str
     notes: tuple[str, ...]
     totals: dict[str, int]
     scores: tuple[ScoredFile, ...]
-
-    def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def score_files(paths: Sequence[Path], scenario: Scenario) -> ScoreReport:
@@ -114,10 +112,16 @@ def total_scores(named: Mapping[str, Score], scenario: Scenario) -> ScoreReport:
         totals.update(each.counts)
     return ScoreReport(
         scenario_id=scenario.id,
-        notes=(rcaeval.CATEGORY_NOTE,) if scenario.provenance.dataset == rcaeval.DATASET else (),
+        notes=score_notes([scenario]),
         totals=totals,
         scores=tuple(scores),
     )
+
+
+def score_notes(scenarios: Iterable[Scenario]) -> tuple[str, ...]:
+    """Return the known limits of a score on these Scenarios."""
+    is_rcaeval = any(each.provenance.dataset == rcaeval.DATASET for each in scenarios)
+    return (rcaeval.CATEGORY_NOTE,) if is_rcaeval else ()
 
 
 def _score_file(path: Path, scenario: Scenario) -> Score:
