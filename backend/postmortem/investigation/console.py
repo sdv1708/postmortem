@@ -19,7 +19,8 @@ _SHORT_CHARS = 160
 @contextmanager
 def open_tools(logs: Sequence[Path]) -> Iterator[InvestigationTools]:
     with (
-        TemporaryDirectory(prefix="investigation-") as folder,
+        # A virus scanner can hold a file open. That must not lose an Investigation that is paid.
+        TemporaryDirectory(prefix="investigation-", ignore_cleanup_errors=True) as folder,
         EvidenceStore(folder) as store,
     ):
         for log in logs:

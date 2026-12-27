@@ -19,6 +19,9 @@ python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
 python -m postmortem.benchmark investigate ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/ID.json \
     answer-1.json answer-2.json --out D:/postmortem-data/score.json
+python -m postmortem.benchmark sweep versions/restart-rule.json --set scenario_sets/re3-ob-dev.json \
+    --repeats 2 --scenarios D:/postmortem-data/scenarios --out D:/postmortem-data/sweeps/rule
+python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule D:/postmortem-data/sweeps/luna
 ```
 
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
@@ -26,6 +29,8 @@ python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/I
 - `convert` takes `--set FILE`, or `--id ID` one or more times. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
 - `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
+- `sweep` runs one version on a set of scenarios and prints its scores with intervals. A version with a live model costs money. See [Run a Sweep](#run-a-sweep).
+- `compare` compares 2 Sweeps. It calls no model. See [Compare 2 Sweeps](#compare-2-sweeps).
 
 ## Files of a scenario
 
@@ -117,12 +122,76 @@ The exit code is 2 in these cases, and the command writes no score file:
 - An answer is for another scenario.
 - The command names a file more than one time, or `--out` names an input.
 
+## Run a Sweep
+
+A version file names a configuration: the model of each role, and the feature switches.
+
+```json
+{ "name": "gpt-6-luna", "models": { "investigator": "gpt-6-luna" } }
+```
+
+- `versions/` holds the version files. Each model needs an entry in `backend/models.json`. The endpoint and the key come from the [settings](investigation.md#live-model).
+- `features` holds the switches. No part of the Investigator is optional yet, so the command rejects each switch.
+- `versions/restart-rule.json` is a baseline with no model. See [the restart shortcut](#known-limit-the-restart-shortcut).
+- The scenarios come from `--set FILE`, or from `--id ID` one or more times. `--repeats` is the number of Investigations for each scenario (default 1).
+- `--parallel` limits the number of Investigations that run at one time (default 4).
+- Each Investigation gets a new evidence store and an empty conversation. The provider cache is outside our control: a repeat can cost less because an earlier one filled it.
+- A wrong version, a missing log, or a missing key stops the command before the first call.
+
+### Files of a Sweep
+
+| Path below `--out` | Content |
+| --- | --- |
+| `sweep.json` | The plan: the version, the repeats, and the scenarios with their ground truth |
+| `results/ID-REPEAT.json` | One result: the version, the scenario id, the repeat, the score fields, the outcome, the cost, the latency, the Step count, the git commit, and `uncommitted_changes` |
+| `trajectories/ID-REPEAT.json` | The Trajectory. To open them on the trace page, set `POSTMORTEM_TRAJECTORY_DIR` to this folder. |
+
+- `uncommitted_changes` is true if a file in `backend/` differs from the commit. A new file also counts, but not a file that Git ignores.
+- The outcome is `answered`, `empty`, `inconclusive`, `invalid`, or `failed`. A Failed Investigation stays in the total as not correct.
+
+### Resume a Sweep
+
+Run the same command again. It keeps each stored result and runs only the Investigations that have none. If all results exist, it prints the table with no call and no key.
+
+- The command refuses a folder that holds another plan, and a folder that another process uses.
+- After an error or Ctrl+C, no other Investigation starts. The command waits for those in progress, stores them, and then ends.
+- An Investigation in progress at a hard stop has no result, so it runs again. The total cost does not include its first calls.
+- An account with no credit stops the Sweep. So does a provider that never answers an Investigation, for example because of a wrong key. That Investigation gets no result, because the error says nothing about the version.
+- Each other Failed Investigation is a result, so it does not run again. To run it again, delete its file in `results/`.
+- If a Sweep has results from more than one commit, the report says so. It does not find a change of the endpoint or of the evidence, so do not change them during a Sweep.
+
+### Read the table
+
+| Row | Meaning |
+| --- | --- |
+| `strict match` | The share of Investigations with a strict match. This is the headline. |
+| `component@1` | The share with the correct component in the first hypothesis |
+| `consistency` | The share of scenarios where all repeats are a strict match |
+| `inconclusive`, `failed` | The share of Inconclusive and of Failed Investigations |
+| `cost` | The mean cost of one Investigation. The line below the table has the total. |
+| `latency` | The mean time of one Investigation. It includes the waits before retries, so a high `--parallel` can increase it. |
+
+**How the interval works.** Cases of one service with one fault type repeat the same fault, so they are not independent. A cluster is all cases with the same component and the same fault type. The command draws clusters with replacement 10,000 times, calculates the mean each time, and takes the limits of the middle 95%. The random seed is fixed, so the same results give the same interval.
+
+- If a share is equal in all clusters, for example 100%, the draws have no spread. The command then uses the Wilson interval, with each cluster as 1 trial. So 3 correct clusters of 3 give 43.9% to 100.0%, not a false certainty.
+- Cost and latency have no interval if there is only 1 cluster.
+- With fewer than 20 clusters, a bootstrap interval is usually too narrow. The report says so. RE3-OB has 10 clusters.
+- Known limit: 2 fault types of one service are 2 clusters, although they share a service.
+
+## Compare 2 Sweeps
+
+`compare BEFORE AFTER` needs 2 complete Sweeps with the same scenarios and the same repeats. It calculates the difference for each scenario, then the mean of the differences. So a difficult scenario has no effect on the difference between the versions. The interval uses the same clusters. If it contains 0, the data does not show a difference.
+
+A difference with no spread has an interval of zero width, for example when both versions are always correct. That does not prove that the versions are equal.
+
 ## Development Scenario Set
 
 `scenario_sets/re3-ob-dev.json` names 5 cases. We selected them before any score existed. They are the first repetition of `cartservice_f1`, `currencyservice_f1`, `emailservice_f2`, `adservice_f4`, and `emailservice_f5`. This set has all 4 faulty services of RE3-OB. It has 4 of the 5 fault types: `f3` is absent. The held-out split (#87) must not contain these cases.
 
 ## Known limit: the restart shortcut
 
-In all 30 RE3-OB cases, the faulty service is the only one that logs a start or a shutdown, and only after the injection. The probable reason is that RCAEval injects a fault with a new deployment of that service. An answer that names the restarted service gets the component right with no diagnosis. A Sweep on RE3-OB needs this rule as a baseline row, or component match says too little.
+In all 30 RE3-OB cases, the faulty service is the only one that logs a start or a shutdown, and only after the injection. The probable reason is that RCAEval injects a fault with a new deployment of that service. An answer that names the restarted service gets the component right with no diagnosis.
+
+The version `versions/restart-rule.json` is this rule. It searches for start and shutdown messages, and proposes the component and the time of the earliest one. Measured on 2026-12-26: **a strict match on all 30 RE3-OB cases** (interval 72.2% to 100.0%, 10 clusters), with no model and no cost. The Fault Category is always `code_defect`, and the restart comes 8 to 20 s after the injection, so the rule also gets the category and the time right. A score on RE3-OB alone thus does not show a diagnosis. Compare each Sweep on RE3-OB with this version. We wrote the search pattern from the messages of these same 30 cases.
 
 We measured this limit and the error delays on the Hugging Face copy, which has the same messages with times rounded to the second.

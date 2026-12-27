@@ -389,8 +389,16 @@ The first RCA Hypothesis of an **Answer** has the correct **Root-Cause Component
 An RCA Hypothesis of an **Answer** has the correct **Root-Cause Component**, at rank 1 or in the first 3 ranks.
 
 ### Sweep
-One evaluation of one system version over a set of scenarios, with a fixed number of repeats for each scenario.
+One evaluation of one system version over a set of scenarios, with a fixed number of repeats for each scenario. A stopped Sweep can resume.
 _Avoid_: eval run, benchmark run
+
+### Version
+One configuration of the system that a **Sweep** measures: the model of each Reasoning Role and the feature switches.
+_Avoid_: experiment, variant
+
+### Consistency
+The share of the Scenarios of a **Sweep** where all repeats are a **Strict Match**.
+_Avoid_: stability, reliability
 
 ### Baseline Chain
 The fixed six-stage prompt chain that the **Investigator** design replaces, kept runnable only as the comparison point for **Sweeps**.

@@ -9,12 +9,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import Settings
-from ..investigation import Failed, investigate
+from ..investigation import Failed, ModelClient, Trajectory, investigate
 from ..investigation.console import open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
+from . import restart_rule
 from .rcaeval import open_archive
 from .scenario import Scenario, ScenarioSet
 from .scorer import Answer, Outcome, ScoreReport, score, score_files, total_scores
+from .sweep import Sweep, SweepPlan, SweepStoppedError, Version, code_state
+from .sweep_report import comparison_report, sweep_report
 
 _HEADERS = {
     "strict_match": "strict",
@@ -44,9 +47,8 @@ def _cases(options: argparse.Namespace) -> int:
 
 
 def _convert(options: argparse.Namespace) -> int:
-    ids = options.ids or ScenarioSet.load(options.set).scenario_ids
     with open_archive(options.archive) as archive:
-        for scenario_id in ids:
+        for scenario_id in _scenario_ids(options):
             scenario = archive.convert(scenario_id, options.out)
             print(f"{scenario_id}  {len(scenario.components)} logs")
     print(f"Evidence      {options.out / 'evidence'}")
@@ -58,10 +60,7 @@ def _investigate(options: argparse.Namespace) -> int:
     settings = Settings.from_env()
     model = OpenAIModel(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
     # Each mistake must show before the first paid call. The ground truth goes to the scorer only.
-    scenario = Scenario.load(options.scenarios / "ground_truth" / f"{options.id}.json")
-    logs = sorted((options.scenarios / "evidence" / options.id).glob("*.log"))
-    if {log.stem for log in logs} != set(scenario.components):
-        raise ValueError(f"The evidence logs of {scenario.id} are not the logs of its components.")
+    scenario, logs = _load_case(options.scenarios, options.id)
     settings.trajectory_dir.mkdir(parents=True, exist_ok=True)
     time = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
     path = settings.trajectory_dir / f"{scenario.id}-{time}.json"
@@ -76,6 +75,65 @@ def _investigate(options: argparse.Namespace) -> int:
     answer = Answer.from_result(scenario.id, trajectory.result)
     _print(total_scores({path.name: score(answer, scenario)}, scenario))
     return 0
+
+
+def _sweep(options: argparse.Namespace) -> int:
+    # Each mistake must show before the first paid call.
+    version = Version.load(options.version)
+    cases = {name: _load_case(options.scenarios, name) for name in sorted(_scenario_ids(options))}
+    # The score does not read the gold lines, so a later selection must not make a new plan.
+    scenarios = tuple(case.model_copy(update={"gold_lines": None}) for case, _ in cases.values())
+    plan = SweepPlan(version=version, repeats=options.repeats, scenarios=scenarios)
+    sweep = Sweep.start(options.out, plan)
+    if sweep.results:
+        print(f"Stored results: {len(sweep.results)} of {len(plan.keys)}. They do not run again.")
+    if sweep.pending:
+        model = _model(version.models.investigator, Settings.from_env())
+
+        def investigate_case(scenario_id: str) -> Trajectory:
+            # A new evidence store for each Investigation, so none can see the state of another.
+            with open_tools(cases[scenario_id][1]) as tools:
+                return investigate(model, tools)
+
+        try:
+            for result in sweep.run(investigate_case, code_state(), options.parallel):
+                print(
+                    f"{result.scenario_id}  repeat {result.repeat}  {result.outcome}"
+                    f"{', strict match' if result.strict_match else ''}  Steps {result.steps}"
+                    f"  USD {result.cost_usd:f}  {result.latency_s:.1f} s",
+                    flush=True,
+                )
+        except KeyboardInterrupt:
+            raise SweepStoppedError("Stopped. Run the same command again to resume.") from None
+    print(f"\n{sweep_report(sweep)}")
+    return 0
+
+
+def _compare(options: argparse.Namespace) -> int:
+    print(comparison_report(Sweep.load(options.before), Sweep.load(options.after)))
+    return 0
+
+
+def _scenario_ids(options: argparse.Namespace) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(options.ids or ScenarioSet.load(options.set).scenario_ids))
+
+
+def _load_case(folder: Path, scenario_id: str) -> tuple[Scenario, list[Path]]:
+    """Return a Scenario and its evidence logs."""
+    path = folder / "ground_truth" / f"{scenario_id}.json"
+    scenario = Scenario.load(path)
+    if scenario.id != scenario_id:
+        raise ValueError(f"{path} holds the scenario {scenario.id}.")
+    logs = sorted((folder / "evidence" / scenario_id).glob("*.log"))
+    if {log.stem for log in logs} != set(scenario.components):
+        raise ValueError(f"The evidence logs of {scenario.id} are not the logs of its components.")
+    return scenario, logs
+
+
+def _model(name: str, settings: Settings) -> ModelClient:
+    if name == restart_rule.NAME:
+        return restart_rule.RestartRule()
+    return OpenAIModel(settings.llm_base_url, settings.llm_api_key, name)
 
 
 def _score(options: argparse.Namespace) -> int:
@@ -107,39 +165,77 @@ def _print(report: ScoreReport) -> None:
         print(note)
 
 
+def _positive(text: str) -> int:
+    number = int(text)
+    if number < 1:
+        raise ValueError(text)
+    return number
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m postmortem.benchmark")
     commands = parser.add_subparsers(required=True)
     archive = argparse.ArgumentParser(add_help=False)
     archive.add_argument("archive", type=Path, help="RCAEval RE3 archive, such as RE3-OB.zip")
 
+    selection = argparse.ArgumentParser(add_help=False)
+    choice = selection.add_mutually_exclusive_group(required=True)
+    choice.add_argument(
+        "--id", dest="ids", action="append", metavar="ID", help="scenario id; repeat for more"
+    )
+    choice.add_argument("--set", type=Path, help="scenario set file")
+    converted = argparse.ArgumentParser(add_help=False)
+    converted.add_argument(
+        "--scenarios",
+        type=Path,
+        default=Path(".benchmark"),
+        help="folder that convert wrote (.benchmark)",
+    )
+
     cases = commands.add_parser("cases", parents=[archive], help="list the cases of an archive")
     cases.set_defaults(command=_cases)
 
     convert = commands.add_parser(
-        "convert", parents=[archive], help="convert cases to scenarios with hidden ground truth"
+        "convert",
+        parents=[archive, selection],
+        help="convert cases to scenarios with hidden ground truth",
     )
-    selection = convert.add_mutually_exclusive_group(required=True)
-    selection.add_argument(
-        "--id", dest="ids", action="append", metavar="ID", help="scenario id; repeat for more"
-    )
-    selection.add_argument("--set", type=Path, help="scenario set file")
     convert.add_argument(
         "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
     )
     convert.set_defaults(command=_convert)
 
     live = commands.add_parser(
-        "investigate", help="investigate one scenario with the configured model. This costs money"
+        "investigate",
+        parents=[converted],
+        help="investigate one scenario with the configured model. This costs money",
     )
     live.add_argument("id", metavar="ID", help="scenario id")
-    live.add_argument(
-        "--scenarios",
-        type=Path,
-        default=Path(".benchmark"),
-        help="folder that convert wrote (.benchmark)",
-    )
     live.set_defaults(command=_investigate)
+
+    sweep = commands.add_parser(
+        "sweep",
+        parents=[selection, converted],
+        help="run or resume one version on a set of scenarios. A live model costs money",
+    )
+    sweep.add_argument("version", type=Path, help="version file, such as versions/gpt-6-luna.json")
+    sweep.add_argument(
+        "--repeats", type=_positive, default=1, help="Investigations of each scenario (1)"
+    )
+    sweep.add_argument(
+        "--parallel", type=_positive, default=4, help="Investigations at one time, at most (4)"
+    )
+    sweep.add_argument(
+        "--out", type=Path, required=True, help="folder of the Sweep. An existing one resumes"
+    )
+    sweep.set_defaults(command=_sweep)
+
+    compare = commands.add_parser(
+        "compare", help="compare 2 Sweeps with paired differences, with no model"
+    )
+    compare.add_argument("before", type=Path, help="folder of the first Sweep")
+    compare.add_argument("after", type=Path, help="folder of the second Sweep")
+    compare.set_defaults(command=_compare)
 
     scored = commands.add_parser("score", help="score answers against one scenario, with no model")
     scored.add_argument("ground_truth", type=Path, help="ground-truth file of the scenario")

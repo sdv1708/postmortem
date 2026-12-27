@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from pathlib import Path
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from ..investigation import CitedLine, FaultCategory, Record
+from ..investigation import CitedLine, FaultCategory, FileRecord, Record
 
 
 class Tier(StrEnum):
@@ -27,7 +26,7 @@ class Provenance(Record):
     fault_type: str
 
 
-class Scenario(Record):
+class Scenario(FileRecord):
     id: str
     tier: Tier
     components: tuple[str, ...]
@@ -47,16 +46,8 @@ class Scenario(Record):
             )
         return self
 
-    def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
 
-    @classmethod
-    def load(cls, path: Path) -> Scenario:
-        return cls.model_validate_json(path.read_bytes())
-
-
-class ScenarioSet(Record):
+class ScenarioSet(FileRecord):
     name: str
     description: str
     scenario_ids: tuple[str, ...] = Field(min_length=1)
@@ -66,7 +57,3 @@ class ScenarioSet(Record):
         if len(set(self.scenario_ids)) < len(self.scenario_ids):
             raise ValueError("The set names a scenario more than one time.")
         return self
-
-    @classmethod
-    def load(cls, path: Path) -> ScenarioSet:
-        return cls.model_validate_json(path.read_bytes())

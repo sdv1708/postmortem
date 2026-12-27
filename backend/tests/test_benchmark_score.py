@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
 import pytest
 
-from postmortem.benchmark import Answer, Provenance, Scenario, Tier, rcaeval
+from postmortem.benchmark import Answer, Scenario, rcaeval
 from postmortem.benchmark import score as score_answer
 from postmortem.benchmark.__main__ import main
+
+from ._scenarios import make_scenario
 
 ID = "re3-0123456789"
 CORRECT = {
@@ -23,23 +24,7 @@ CORRECT = {
 def score(tmp_path, monkeypatch, capsys):
     """Score each answer, given as the content of its file, through the command."""
     monkeypatch.chdir(tmp_path)
-    Scenario(
-        id=ID,
-        tier=Tier.REAL_TELEMETRY,
-        components=("cartservice", "emailservice", "frontend", "redis"),
-        root_cause_component="cartservice",
-        fault_category="code_defect",
-        onset_time=datetime(2024, 1, 15, 21, 24, tzinfo=timezone.utc),
-        onset_tolerance_s=60,
-        provenance=Provenance(
-            dataset="RCAEval RE3",
-            url="https://zenodo.org/records/14590730",
-            license="CC BY 4.0",
-            archive="RE3-OB.zip",
-            case="RE3-OB/cartservice_f1/1",
-            fault_type="f1",
-        ),
-    ).save(tmp_path / "truth.json")
+    make_scenario(ID, ("cartservice", "emailservice", "frontend", "redis")).save(tmp_path / "truth.json")
 
     def score(**answers: dict | str) -> tuple[int, str, str]:
         for name, content in answers.items():
