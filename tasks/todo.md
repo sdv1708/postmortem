@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #84 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #85 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,28 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Sweep (#86, branch `feature/86-sweep`)
+
+## Plan
+- [x] A version file, and the `sweep` command that stores one result for each Investigation and resumes.
+- [x] The table, with intervals clustered by component and fault type.
+- [x] The `compare` command, with paired differences.
+- [x] The restart rule as a version with no model (ADR 0051).
+- [ ] One paid run: 3 cases with 2 repeats on `gpt-6-luna`. It waits for the yes of the owner.
+
+## Measured
+- The restart rule gets a strict match on all 30 RE3-OB cases (interval 72.2% to 100.0%, 10 clusters). It calls no model. So a score on RE3-OB alone does not show a diagnosis.
+
+## Review
+- Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings. The most important: a wrong API key stored each Investigation as failed, and a resume could not repair it.
+- A cluster is the pair of component and fault type. Two fault types of one service are thus 2 clusters, although they share a service. Clusters of the service only would give wider intervals.
+- Accepted: the plan does not record the endpoint or a hash of the evidence. The cost of an Investigation that a hard stop interrupts is not in the total.
+- No feature switch exists yet. The version rejects each one until #94 or #95 adds the first.
+- For #87: the restart rule needs its search pattern checked on RE3-SS and RE3-TT. We wrote it from RE3-OB messages.
+- For #88: `compare` needs the same scenarios and the same number of repeats in both Sweeps.
 
 ---
 

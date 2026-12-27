@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing, contextmanager
 from decimal import Decimal
+from itertools import islice
 from pathlib import Path
 
 from pydantic import Field
@@ -15,6 +18,14 @@ from .scenario import Scenario
 from .scorer import Answer, Outcome, Score, score
 
 _BACKEND = Path(__file__).parents[2]
+_PLAN_FILE = "sweep.json"
+_PROVIDER_FAULTS = {
+    ErrorCode.RATE_LIMITED,
+    ErrorCode.TIMEOUT,
+    ErrorCode.CONNECTION_FAILED,
+    ErrorCode.PROVIDER_ERROR,
+    ErrorCode.REQUEST_REJECTED,
+}
 
 
 class Models(Record):
@@ -69,17 +80,20 @@ class Sweep:
     def __init__(self, folder: Path, plan: SweepPlan) -> None:
         self.folder = folder
         self.plan = plan
-        stored = {key: SweepResult.load(p) for key in plan.keys if (p := self._path(key)).is_file()}
-        self.results: dict[tuple[str, int], SweepResult] = stored
+        self.results = {
+            key: SweepResult.load(path)
+            for key in plan.keys
+            if (path := self._path("results", *key)).is_file()
+        }
 
     @classmethod
     def load(cls, folder: Path) -> Sweep:
-        return cls(folder, SweepPlan.load(folder / "sweep.json"))
+        return cls(folder, SweepPlan.load(folder / _PLAN_FILE))
 
     @classmethod
     def start(cls, folder: Path, plan: SweepPlan) -> Sweep:
         """Return a new Sweep, or the stored one if the folder already holds this plan."""
-        path = folder / "sweep.json"
+        path = folder / _PLAN_FILE
         if path.exists() and SweepPlan.load(path) != plan:
             raise ValueError(
                 f"{folder} holds a Sweep with another version, other scenarios, or other repeats."
@@ -103,13 +117,12 @@ class Sweep:
         self, investigate: Callable[[str], Trajectory], code: CodeState, parallel: int
     ) -> Iterator[SweepResult]:
         """Run each pending Investigation, and yield each result after a file holds it."""
-        self.plan.save(self.folder / "sweep.json")
+        self.plan.save(self.folder / _PLAN_FILE)
         scenarios = {scenario.id: scenario for scenario in self.plan.scenarios}
 
-        def run_one(key: tuple[str, int]) -> SweepResult:
-            scenario_id, repeat = key
+        def finish(scenario_id: str, repeat: int) -> SweepResult:
             trajectory = investigate(scenario_id)
-            trajectory.save(self._path(key, "trajectories"))
+            trajectory.save(self._path("trajectories", scenario_id, repeat))
             result = SweepResult(
                 **dict(_score(trajectory, scenarios[scenario_id])),
                 **dict(code),
@@ -120,32 +133,47 @@ class Sweep:
                 latency_s=trajectory.duration_s,
                 steps=len(trajectory.steps),
             )
-            result.save(self._path(key))
+            result.save(self._path("results", scenario_id, repeat))
             return result
 
-        with ThreadPoolExecutor(parallel) as pool:
-            runs = {pool.submit(run_one, key): key for key in self.pending}
-            try:
-                for run in as_completed(runs):
-                    self.results[runs[run]] = run.result()
-                    yield run.result()
-            except BaseException:
-                # Those in progress are paid for, so they continue to their end and store a result.
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise
+        waiting, active = iter(self.pending), set()
+        # After an error, no other Investigation starts, and those in progress store their result.
+        with _lock(self.folder), ThreadPoolExecutor(parallel) as pool:
+            while True:
+                free = parallel - len(active)
+                active |= {pool.submit(finish, *key) for key in islice(waiting, free)}
+                if not active:
+                    return
+                # Windows delays Ctrl+C until a wait ends, so each wait is short.
+                done, active = wait(active, timeout=0.5, return_when=FIRST_COMPLETED)
+                for each in done:
+                    result = each.result()
+                    self.results[result.scenario_id, result.repeat] = result
+                    yield result
 
-    def _path(self, key: tuple[str, int], kind: str = "results") -> Path:
-        scenario_id, repeat = key
+    def _path(self, kind: str, scenario_id: str, repeat: int) -> Path:
         return self.folder / kind / f"{scenario_id}-{repeat}.json"
+
+
+@contextmanager
+def _lock(folder: Path) -> Iterator[None]:
+    """Keep other processes out. SQLite gives a file lock that ends with the process."""
+    with closing(sqlite3.connect(folder / "sweep.lock", timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as error:
+            raise SweepStoppedError(f"Another process runs the Sweep in {folder}.") from error
+        yield
 
 
 def _score(trajectory: Trajectory, scenario: Scenario) -> Score:
     result = trajectory.result
     if not isinstance(result, Failed):
         return score(Answer.from_result(scenario.id, result), scenario)
-    if result.code is ErrorCode.QUOTA_SPENT:
-        # Each next Investigation would fail too, and that says nothing about the version.
-        raise SweepStoppedError(f"{result.reason} Add credit, then run the same command again.")
+    never_answered = len(trajectory.steps) == 1 and result.code in _PROVIDER_FAULTS
+    if never_answered or result.code is ErrorCode.QUOTA_SPENT:
+        # Such as a wrong key. Each next Investigation would fail too, whatever the version does.
+        raise SweepStoppedError(f"{result.reason} Fix this, then run the same command again.")
     return Score(outcome=Outcome.FAILED, problem=f"{result.code}: {result.reason}")
 
 

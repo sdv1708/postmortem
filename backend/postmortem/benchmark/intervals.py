@@ -5,9 +5,11 @@ from __future__ import annotations
 import random
 from collections import defaultdict
 from collections.abc import Hashable, Iterable
-from statistics import quantiles
+from math import sqrt
+from statistics import NormalDist, fmean, quantiles
 
 _RESAMPLES = 10_000
+_Z = NormalDist().inv_cdf(0.975)
 
 Interval = tuple[float, float]
 
@@ -32,13 +34,16 @@ def bootstrap_interval(values: Iterable[tuple[Hashable, float]]) -> Interval | N
 def share_interval(values: Iterable[tuple[Hashable, float]]) -> Interval | None:
     """Return the 95% interval of a share, where each value is from 0 to 1."""
     values = list(values)
-    distinct = {value for _, value in values}
-    if distinct not in ({0.0}, {1.0}):
+    means = [fmean(cluster) for cluster in _clusters(values)]
+    if max(means) - min(means) > 1e-9:
         return bootstrap_interval(values)
-    # All resamples are equal here, so a bootstrap would claim certainty. This is the exact
-    # binomial limit, with each cluster as 1 trial.
-    limit = 0.025 ** (1 / len(_clusters(values)))
-    return (limit, 1.0) if distinct == {1.0} else (0.0, 1 - limit)
+    # Each resample is equal here, so a bootstrap would claim certainty. This is the Wilson
+    # interval, with each cluster as 1 trial.
+    share, trials, z2 = means[0], len(means), _Z**2
+    center = share + z2 / (2 * trials)
+    margin = _Z * sqrt(share * (1 - share) / trials + z2 / (4 * trials**2))
+    scale = 1 + z2 / trials
+    return max(0.0, (center - margin) / scale), min(1.0, (center + margin) / scale)
 
 
 def _clusters(values: Iterable[tuple[Hashable, float]]) -> list[list[float]]:

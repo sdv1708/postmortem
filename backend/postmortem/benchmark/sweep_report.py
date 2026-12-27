@@ -9,7 +9,6 @@ from decimal import Decimal
 from statistics import fmean
 
 from .intervals import Interval, bootstrap_interval, share_interval
-from .scenario import Scenario
 from .scorer import Outcome, score_notes
 from .sweep import Sweep, SweepResult
 
@@ -48,9 +47,7 @@ _METRICS = (
     _Metric("consistency", lambda result: result.strict_match, combine=min),
     _Metric("inconclusive", lambda result: result.outcome is Outcome.INCONCLUSIVE),
     _Metric("failed", lambda result: result.outcome is Outcome.FAILED),
-    _Metric(
-        "cost", lambda result: float(result.cost_usd), text="USD {:{sign}.5f}", is_share=False
-    ),
+    _Metric("cost", lambda result: float(result.cost_usd), text="USD {:{sign}.5f}", is_share=False),
     _Metric("latency", lambda result: result.latency_s, text="{:{sign}.1f} s", is_share=False),
 )
 # "z" prints a negative zero as +0.0.
@@ -62,7 +59,7 @@ def sweep_report(sweep: Sweep) -> str:
     for metric in _METRICS:
         values = metric.values(sweep)
         interval = (share_interval if metric.is_share else bootstrap_interval)(
-            zip(_clusters(sweep), values)
+            zip(_cluster_labels(sweep), values)
         )
         rows.append((metric.name, metric.show(fmean(values)), metric.show_interval(interval)))
     results = sweep.results.values()
@@ -95,7 +92,7 @@ def comparison_report(before: Sweep, after: Sweep) -> str:
     for metric in _METRICS:
         old, new = metric.values(before), metric.values(after)
         differences = [b - a for a, b in zip(old, new)]
-        interval = bootstrap_interval(zip(_clusters(before), differences))
+        interval = bootstrap_interval(zip(_cluster_labels(before), differences))
         rows.append(
             (
                 metric.name,
@@ -119,13 +116,12 @@ def comparison_report(before: Sweep, after: Sweep) -> str:
     )
 
 
-def _cluster(scenario: Scenario) -> tuple[str, str]:
-    """Cases with the same component and fault type repeat one fault, so they are not independent."""
-    return scenario.root_cause_component, scenario.provenance.fault_type
-
-
-def _clusters(sweep: Sweep) -> list[tuple[str, str]]:
-    return [_cluster(scenario) for scenario in sweep.plan.scenarios]
+def _cluster_labels(sweep: Sweep) -> list[tuple[str, str]]:
+    """Cases with the same component and fault type repeat one fault, so they are 1 cluster."""
+    return [
+        (scenario.root_cause_component, scenario.provenance.fault_type)
+        for scenario in sweep.plan.scenarios
+    ]
 
 
 def _describe(sweep: Sweep) -> str:
@@ -138,16 +134,14 @@ def _describe(sweep: Sweep) -> str:
 
 
 def _size(sweep: Sweep) -> str:
-    counts = len(sweep.plan.scenarios), sweep.plan.repeats, len(set(_clusters(sweep)))
+    counts = len(sweep.plan.scenarios), sweep.plan.repeats, len(set(_cluster_labels(sweep)))
     return "Scenarios: {}. Repeats: {}. Clusters: {}.".format(*counts)
 
 
 def _notes(sweep: Sweep) -> list[str]:
     notes = list(score_notes(sweep.plan.scenarios))
-    if len(set(_clusters(sweep))) < _FEW_CLUSTERS:
-        notes.append(
-            f"Fewer than {_FEW_CLUSTERS} clusters: the real intervals are probably wider."
-        )
+    if len(set(_cluster_labels(sweep))) < _FEW_CLUSTERS:
+        notes.append(f"Fewer than {_FEW_CLUSTERS} clusters: the real intervals are probably wider.")
     return notes
 
 

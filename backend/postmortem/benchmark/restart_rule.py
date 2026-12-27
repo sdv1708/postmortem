@@ -12,17 +12,18 @@ NAME = "restart-rule"
 
 # The start and shutdown messages of the RE3-OB services. The last one is from .NET.
 _RESTART = r"(?i)^\S+Z (\*\*\* shutting down|starting |info: microsoft\.hosting\.lifetime)"
-_FIRST_ROW = re.compile(r"^(?P<source>.+?):(?P<line>\d+): (?P<time>\S+)", re.MULTILINE)
+_ROW = re.compile(r"^(?P<source>.+?):(?P<line>\d+): (?P<time>\S+)", re.MULTILINE)
 
 
 class RestartRule:
-    """A model client that searches for a restart, then proposes the first match."""
+    """A model client that searches for a restart, then proposes the earliest match."""
 
     def next_turn(self, prefix: StaticPrefix, steps: Sequence[Step]) -> ModelTurn:
         if not steps:
             search = dict.fromkeys(("source", "start", "end", "cursor")) | {"pattern": _RESTART}
             return ModelTurn(tool_calls=(ToolCall(name="lines_search", input=search),))
-        row = _FIRST_ROW.search(steps[0].results[0].text)
+        rows = _ROW.finditer(steps[0].results[0].text)
+        row = min(rows, key=lambda row: row["time"], default=None)
         if row is None:
             return ModelTurn(text="No component restarts.")
         hypothesis = {

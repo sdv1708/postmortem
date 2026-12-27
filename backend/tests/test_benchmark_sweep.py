@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,8 +20,15 @@ from ._fake_provider import Http, error, reply
 from ._scenarios import make_scenario
 
 REPO = Path(__file__).parent
-A, B, C = "re3-0000000001", "re3-0000000002", "re3-0000000003"
-FAULTS = {A: ("cartservice", "f1"), B: ("emailservice", "f2"), C: ("emailservice", "f5")}
+A, B, C, D = (f"re3-000000000{number}" for number in range(1, 5))
+FAULTS = {
+    A: ("cartservice", "f1"),
+    B: ("emailservice", "f2"),
+    C: ("emailservice", "f5"),
+    D: ("emailservice", "f2"),
+}
+SEARCH = {"pattern": "request", "source": None, "start": None, "end": None, "cursor": None}
+NO_CREDIT = Http(429, error("No credit.", code="insufficient_quota"))
 LOG = "2024-01-15T21:23:00Z request\n2024-01-15T21:24:10Z starting the service\n"
 
 
@@ -32,6 +41,11 @@ def propose(component="cartservice", **usage) -> dict:
         "cited_lines": [{"source": f"{component}.log", "line": 2}],
     }
     return reply(("hypothesis_propose", hypothesis), **usage)
+
+
+def write_version(folder, name, models, **fields):
+    text = json.dumps({"name": name, "models": models, **fields})
+    (folder / f"{name}.json").write_text(text)
 
 
 @pytest.fixture
@@ -49,9 +63,8 @@ def folder(tmp_path, monkeypatch, provider):
         for name in scenario.components:
             text = LOG if name == component else LOG.replace("starting the service", "request")
             (evidence / f"{name}.log").write_text(text)
-    for name, model in (("luna", "gpt-6-luna"), ("rule", "restart-rule")):
-        version = {"name": name, "models": {"investigator": model}}
-        (tmp_path / f"{name}.json").write_text(json.dumps(version))
+    write_version(tmp_path, "luna", {"investigator": "gpt-6-luna"})
+    write_version(tmp_path, "rule", {"investigator": "restart-rule"})
     return tmp_path
 
 
@@ -59,8 +72,10 @@ def folder(tmp_path, monkeypatch, provider):
 def sweep(folder, provider, capsys):
     """Run the sweep command with one Investigation at a time, unless the options say other."""
 
-    def sweep(*replies, ids=(A,), repeats=1, out="sweep", version="luna", options=()):
-        provider.replies = list(replies)
+    def sweep(
+        *prepared, ids=(A,), repeats=1, out="sweep", version="luna", options=(), replies=None
+    ):
+        provider.replies = list(prepared) if replies is None else replies
         selection = [part for scenario_id in ids for part in ("--id", scenario_id)]
         code = main(
             ["sweep", f"{version}.json", *selection, "--scenarios", "scenarios"]
@@ -117,9 +132,9 @@ def test_a_sweep_stores_each_result_and_prints_the_table(sweep, folder):
 
 
 def test_a_failed_investigation_stays_in_the_total(sweep, folder):
-    rejected = Http(400, error("The input is too long."))
+    rejected = (reply(("lines_search", SEARCH)), Http(400, error("The input is too long.")))
 
-    code, out, _ = sweep(propose(), rejected, reply(text="I cannot tell."), propose(), repeats=4)
+    code, out, _ = sweep(propose(), *rejected, reply(text="I cannot tell."), propose(), repeats=4)
 
     assert code == 0
     table = rows(out)
@@ -131,10 +146,20 @@ def test_a_failed_investigation_stays_in_the_total(sweep, folder):
     assert "The input is too long." in failed["problem"]
 
 
+def test_the_interval_has_one_cluster_for_each_component_and_fault_type(sweep):
+    _, out, _ = sweep(ids=(A, B, D), version="rule")
+
+    assert "Scenarios: 3. Repeats: 1. Clusters: 2." in out
+    # The Wilson limit for 2 of 2, because B and D have the same fault.
+    assert rows(out)["strict match"] == ["100.0%", "34.2% to 100.0%"]
+
+
 def test_consistency_is_the_share_of_scenarios_with_all_repeats_correct(sweep):
     wrong_for_b = propose("cartservice")
     # The order of work is A, B, then A, B again.
-    _, out, _ = sweep(propose(), propose("emailservice"), propose(), wrong_for_b, ids=(A, B), repeats=2)
+    _, out, _ = sweep(
+        propose(), propose("emailservice"), propose(), wrong_for_b, ids=(A, B), repeats=2
+    )
 
     table = rows(out)
     assert table["strict match"][0] == "75.0%"
@@ -142,10 +167,10 @@ def test_consistency_is_the_share_of_scenarios_with_all_repeats_correct(sweep):
 
 
 def test_a_stopped_sweep_resumes_and_repeats_no_finished_investigation(sweep, folder, provider):
-    no_credit = Http(429, error("No credit.", code="insufficient_quota"))
-    code, _, err = sweep(propose(), no_credit, no_credit, no_credit, repeats=3)
+    code, _, err = sweep(propose(), NO_CREDIT, repeats=3)
 
-    assert code == 2
+    # The error starts no other Investigation.
+    assert (code, len(provider.requests)) == (2, 2)
     assert "run the same command again" in err
     stored = {path.name: path.read_bytes() for path in (folder / "sweep/results").iterdir()}
     assert list(stored) == [f"{A}-1.json"]
@@ -156,6 +181,38 @@ def test_a_stopped_sweep_resumes_and_repeats_no_finished_investigation(sweep, fo
     assert (code, len(provider.requests)) == (0, 2)
     assert "Stored results: 1 of 3." in out
     assert (folder / f"sweep/results/{A}-1.json").read_bytes() == stored[f"{A}-1.json"]
+
+
+def test_a_rejected_key_gives_no_result(sweep, provider):
+    code, _, err = sweep(Http(401, error("Incorrect API key.")), repeats=3)
+    assert (code, len(provider.requests)) == (2, 1)
+    assert "Incorrect API key." in err
+
+    _, out, _ = sweep(propose(), propose(), propose(), repeats=3)
+    assert rows(out)["strict match"][0] == "100.0%"
+
+
+def test_two_processes_cannot_run_one_sweep(sweep, provider):
+    second = []
+
+    class Replies(list):
+        def pop(self, _):
+            # The first Sweep waits for its reply while the second one starts.
+            if len(provider.requests) == 1:
+                second.append(start_sweep())
+            return propose()
+
+    def start_sweep():
+        command = [sys.executable, "-m", "postmortem.benchmark", "sweep", "luna.json", "--id", A]
+        options = ["--scenarios", "scenarios", "--out", "sweep"]
+        environment = os.environ | {"PYTHONPATH": str(REPO.parent)}
+        return subprocess.run(command + options, env=environment, capture_output=True, text=True)
+
+    code, _, _ = sweep(replies=Replies())
+
+    assert (code, len(provider.requests), len(second)) == (0, 1, 1)
+    assert second[0].returncode == 2
+    assert "Another process runs" in second[0].stderr
 
 
 def test_a_finished_sweep_prints_its_table_with_no_key_and_no_call(sweep, provider, monkeypatch):
@@ -201,8 +258,7 @@ def test_the_number_of_investigations_at_one_time_has_a_limit(sweep, provider, p
 
 
 def test_each_investigation_starts_from_a_clean_state(sweep, provider):
-    search = {"pattern": "request", "source": None, "start": None, "end": None, "cursor": None}
-    turns = (reply(("lines_search", search)), propose())
+    turns = (reply(("lines_search", SEARCH)), propose())
 
     sweep(*turns, *turns, repeats=2)
 
@@ -214,9 +270,9 @@ def test_each_investigation_starts_from_a_clean_state(sweep, provider):
 
 def test_an_investigation_does_not_see_the_evidence_of_another_scenario(sweep, provider, folder):
     (folder / f"scenarios/evidence/{A}/cartservice.log").write_text("only in A\nonly in A\n")
-    search = {"pattern": "only in A", "source": None, "start": None, "end": None, "cursor": None}
+    search = reply(("lines_search", SEARCH | {"pattern": "only in A"}))
 
-    sweep(propose(), reply(("lines_search", search)), propose("emailservice"), ids=(A, B))
+    sweep(propose(), search, propose("emailservice"), ids=(A, B))
 
     (output,) = [m["content"] for m in provider.requests[-1]["messages"] if m["role"] == "tool"]
     assert output.startswith("0 of 0 matches.")
@@ -226,18 +282,19 @@ def test_an_investigation_does_not_see_the_evidence_of_another_scenario(sweep, p
     ("break_it", "message"),
     [
         (lambda f: (f / f"scenarios/evidence/{B}/cartservice.log").unlink(), "are not the logs"),
-        (lambda f: (f / "luna.json").write_text('{"name": "x", "models": {}}'), "investigator"),
+        (lambda f: write_version(f, "luna", {}), "investigator"),
+        (lambda f: write_version(f, "luna", {"investigator": "no-model"}), "no-model"),
         (
-            lambda f: (f / "luna.json").write_text(
-                '{"name": "x", "models": {"investigator": "gpt-6-luna"}, "features": {"no": true}}'
+            lambda f: write_version(
+                f, "luna", {"investigator": "gpt-6-luna"}, features={"x": True}
             ),
-            "features.no",
+            "features.x",
         ),
         (
-            lambda f: (f / "luna.json").write_text(
-                '{"name": "x", "models": {"investigator": "unknown-model"}}'
+            lambda f: (f / f"scenarios/ground_truth/{A}.json").replace(
+                f / f"scenarios/ground_truth/{B}.json"
             ),
-            "unknown-model",
+            A,
         ),
     ],
 )
@@ -271,7 +328,9 @@ def compare(capsys):
 
 
 def test_a_sweep_compared_with_itself_shows_no_difference(sweep, compare):
-    sweep(propose(), propose(), propose("emailservice"), propose(prompt=9999), ids=(A, B), repeats=2)
+    sweep(
+        propose(), propose(), propose("emailservice"), propose(prompt=9999), ids=(A, B), repeats=2
+    )
 
     code, out, _ = compare("sweep", "sweep")
 
@@ -297,7 +356,7 @@ def test_a_comparison_pairs_the_scenarios(sweep, compare):
 def test_a_comparison_needs_two_complete_sweeps_of_the_same_scenarios(sweep, compare):
     sweep(propose(), out="one")
     sweep(propose("emailservice"), ids=(B,), out="other")
-    sweep(propose(), Http(429, error("No credit.", code="insufficient_quota")), repeats=2, out="half")
+    sweep(propose(), NO_CREDIT, repeats=2, out="half")
 
     code, _, err = compare("one", "other")
     assert (code, "the same scenarios" in err) == (2, True)
@@ -312,13 +371,24 @@ def test_the_restart_rule_is_a_version_with_no_model(sweep, provider, monkeypatc
 
     assert (code, provider.requests) == (0, [])
     table = rows(out)
-    # 3 correct clusters of 3. The exact binomial limit for 3 of 3 is 29.2%.
-    assert table["strict match"] == ["100.0%", "29.2% to 100.0%"]
+    # 3 correct clusters of 3. The Wilson limit for 3 of 3 is 43.8%.
+    assert table["strict match"] == ["100.0%", "43.9% to 100.0%"]
     assert table["cost"][0] == "USD 0.00000"
 
 
+def test_the_restart_rule_selects_the_earliest_restart(sweep, folder):
+    late = "2024-01-15T21:30:00Z starting the service\n"
+    (folder / f"scenarios/evidence/{B}/cartservice.log").write_text(late)
+
+    _, out, _ = sweep(ids=(B,), version="rule")
+
+    assert rows(out)["strict match"][0] == "100.0%"
+
+
 def test_the_restart_rule_names_no_cause_without_a_restart(sweep, folder):
-    (folder / f"scenarios/evidence/{A}/cartservice.log").write_text("2024-01-15T21:23:00Z request\n")
+    (folder / f"scenarios/evidence/{A}/cartservice.log").write_text(
+        "2024-01-15T21:23:00Z request\n"
+    )
 
     _, out, _ = sweep(version="rule")
 
@@ -328,7 +398,9 @@ def test_the_restart_rule_names_no_cause_without_a_restart(sweep, folder):
 def test_the_code_state_shows_uncommitted_changes(tmp_path):
     def git(*arguments):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
-        subprocess.run(["git", *identity, *arguments], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run(
+            ["git", *identity, *arguments], cwd=tmp_path, check=True, capture_output=True
+        )
 
     git("init")
     (tmp_path / "code.py").write_text("1")

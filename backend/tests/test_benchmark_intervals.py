@@ -35,14 +35,12 @@ def test_one_cluster_has_no_interval():
 
 
 @pytest.mark.parametrize(
-    ("clusters", "limit"),
-    # Published Clopper-Pearson limits for 3 of 3 and 10 of 10.
-    [(3, 0.2924), (10, 0.6915)],
+    ("value", "clusters", "interval"),
+    # Published Wilson limits for 3 of 3, 0 of 10, and 5 of 10.
+    [(1.0, 3, (0.4385, 1.0)), (0.0, 10, (0.0, 0.2775)), (0.5, 10, (0.2366, 0.7634))],
 )
-def test_a_share_with_no_spread_does_not_claim_certainty(clusters, limit):
+def test_a_share_with_no_spread_does_not_claim_certainty(value, clusters, interval):
     # Each cluster has 3 cases, and only the number of clusters counts.
-    ones = [(number, 1.0) for number in range(clusters)] * 3
-    zeros = [(number, 0.0) for number in range(clusters)] * 3
+    values = [(number, value) for number in range(clusters)] * 3
 
-    assert share_interval(ones) == pytest.approx((limit, 1.0), abs=1e-4)
-    assert share_interval(zeros) == pytest.approx((0.0, 1 - limit), abs=1e-4)
+    assert share_interval(values) == pytest.approx(interval, abs=1e-4)

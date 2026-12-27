@@ -153,10 +153,12 @@ A version file names a configuration: the model of each role, and the feature sw
 
 Run the same command again. It keeps each stored result and runs only the Investigations that have none. If all results exist, it prints the table with no call and no key.
 
-- The command refuses a folder that holds another plan.
-- An Investigation in progress at a hard stop has no result, so it runs again. After an error, the command first waits for the Investigations in progress and stores them.
-- An account with no credit stops the Sweep, and that Investigation gets no result. Each other Failed Investigation is a result, so it does not run again.
-- If a Sweep has results from more than one commit, the report says so.
+- The command refuses a folder that holds another plan, and a folder that another process uses.
+- After an error or Ctrl+C, no other Investigation starts. The command waits for those in progress, stores them, and then ends.
+- An Investigation in progress at a hard stop has no result, so it runs again. The total cost does not include its first calls.
+- An account with no credit stops the Sweep. So does a provider that never answers an Investigation, for example because of a wrong key. That Investigation gets no result, because the error says nothing about the version.
+- Each other Failed Investigation is a result, so it does not run again. To run it again, delete its file in `results/`.
+- If a Sweep has results from more than one commit, the report says so. It does not find a change of the endpoint or of the evidence, so do not change them during a Sweep.
 
 ### Read the table
 
@@ -171,8 +173,8 @@ Run the same command again. It keeps each stored result and runs only the Invest
 
 **How the interval works.** Cases of one service with one fault type repeat the same fault, so they are not independent. A cluster is all cases with the same component and the same fault type. The command draws clusters with replacement 10,000 times, calculates the mean each time, and takes the limits of the middle 95%. The random seed is fixed, so the same results give the same interval.
 
-- If all values of a share are 0% or 100%, the draws have no spread. The command then uses the exact binomial limit, with each cluster as 1 trial. So 3 correct clusters of 3 give 29.2% to 100.0%, not a false certainty.
-- 1 cluster gives no interval, except in that last case.
+- If a share is equal in all clusters, for example 100%, the draws have no spread. The command then uses the Wilson interval, with each cluster as 1 trial. So 3 correct clusters of 3 give 43.9% to 100.0%, not a false certainty.
+- Cost and latency have no interval if there is only 1 cluster.
 - With fewer than 20 clusters, a bootstrap interval is usually too narrow. The report says so. RE3-OB has 10 clusters.
 - Known limit: 2 fault types of one service are 2 clusters, although they share a service.
 
@@ -190,6 +192,6 @@ A difference with no spread has an interval of zero width, for example when both
 
 In all 30 RE3-OB cases, the faulty service is the only one that logs a start or a shutdown, and only after the injection. The probable reason is that RCAEval injects a fault with a new deployment of that service. An answer that names the restarted service gets the component right with no diagnosis.
 
-The version `versions/restart-rule.json` is this rule. It searches for the first start or shutdown message, and proposes its component and its time. Measured on 2026-12-26: **a strict match on all 30 RE3-OB cases** (interval 69.2% to 100.0%, 10 clusters), with no model and no cost. The Fault Category is always `code_defect`, and the restart comes 8 to 20 s after the injection, so the rule also gets the category and the time right. A score on RE3-OB alone thus does not show a diagnosis. Compare each Sweep on RE3-OB with this version. We wrote the search pattern from the messages of these same 30 cases.
+The version `versions/restart-rule.json` is this rule. It searches for start and shutdown messages, and proposes the component and the time of the earliest one. Measured on 2026-12-26: **a strict match on all 30 RE3-OB cases** (interval 72.2% to 100.0%, 10 clusters), with no model and no cost. The Fault Category is always `code_defect`, and the restart comes 8 to 20 s after the injection, so the rule also gets the category and the time right. A score on RE3-OB alone thus does not show a diagnosis. Compare each Sweep on RE3-OB with this version. We wrote the search pattern from the messages of these same 30 cases.
 
 We measured this limit and the error delays on the Hugging Face copy, which has the same messages with times rounded to the second.

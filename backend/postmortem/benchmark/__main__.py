@@ -16,7 +16,7 @@ from . import restart_rule
 from .rcaeval import open_archive
 from .scenario import Scenario, ScenarioSet
 from .scorer import Answer, Outcome, ScoreReport, score, score_files, total_scores
-from .sweep import Sweep, SweepPlan, Version, code_state
+from .sweep import Sweep, SweepPlan, SweepStoppedError, Version, code_state
 from .sweep_report import comparison_report, sweep_report
 
 _HEADERS = {
@@ -58,7 +58,7 @@ def _convert(options: argparse.Namespace) -> int:
 
 def _investigate(options: argparse.Namespace) -> int:
     settings = Settings.from_env()
-    model = _model(settings.llm_model, settings)
+    model = OpenAIModel(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
     # Each mistake must show before the first paid call. The ground truth goes to the scorer only.
     scenario, logs = _load_case(options.scenarios, options.id)
     settings.trajectory_dir.mkdir(parents=True, exist_ok=True)
@@ -90,18 +90,21 @@ def _sweep(options: argparse.Namespace) -> int:
     if sweep.pending:
         model = _model(version.models.investigator, Settings.from_env())
 
-        def run(scenario_id: str) -> Trajectory:
+        def investigate_case(scenario_id: str) -> Trajectory:
             # A new evidence store for each Investigation, so none can see the state of another.
             with open_tools(cases[scenario_id][1]) as tools:
                 return investigate(model, tools)
 
-        for result in sweep.run(run, code_state(), options.parallel):
-            print(
-                f"{result.scenario_id}  repeat {result.repeat}  {result.outcome}"
-                f"{', strict match' if result.strict_match else ''}  Steps {result.steps}"
-                f"  USD {result.cost_usd:f}  {result.latency_s:.1f} s",
-                flush=True,
-            )
+        try:
+            for result in sweep.run(investigate_case, code_state(), options.parallel):
+                print(
+                    f"{result.scenario_id}  repeat {result.repeat}  {result.outcome}"
+                    f"{', strict match' if result.strict_match else ''}  Steps {result.steps}"
+                    f"  USD {result.cost_usd:f}  {result.latency_s:.1f} s",
+                    flush=True,
+                )
+        except KeyboardInterrupt:
+            raise SweepStoppedError("Stopped. Run the same command again to resume.") from None
     print(f"\n{sweep_report(sweep)}")
     return 0
 
@@ -117,7 +120,10 @@ def _scenario_ids(options: argparse.Namespace) -> tuple[str, ...]:
 
 def _load_case(folder: Path, scenario_id: str) -> tuple[Scenario, list[Path]]:
     """Return a Scenario and its evidence logs."""
-    scenario = Scenario.load(folder / "ground_truth" / f"{scenario_id}.json")
+    path = folder / "ground_truth" / f"{scenario_id}.json"
+    scenario = Scenario.load(path)
+    if scenario.id != scenario_id:
+        raise ValueError(f"{path} holds the scenario {scenario.id}.")
     logs = sorted((folder / "evidence" / scenario_id).glob("*.log"))
     if {log.stem for log in logs} != set(scenario.components):
         raise ValueError(f"The evidence logs of {scenario.id} are not the logs of its components.")
