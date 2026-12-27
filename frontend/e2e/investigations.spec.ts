@@ -73,6 +73,29 @@ test("folds a long output and shows an inconclusive reason", async ({ page }) =>
   await expect(step(page, 2)).toContainText("This Step has no tool call");
 });
 
+test("shows a failed investigation and its attempts", async ({ page }) => {
+  await page.goto("/investigations");
+  const failed = row(page, "rate-limited");
+  await expect(failed).toContainText("Failed");
+  await expect(failed).toContainText("The model call failed. Attempts: 5.");
+
+  await failed.getByRole("link").click();
+  const result = page.getByRole("region", { name: "Result" });
+  await expect(result).toContainText("Failed Investigation");
+  await expect(result.getByText("rate_limited", { exact: true })).toBeVisible();
+
+  const second = step(page, 2);
+  await expect(second).toContainText("1 failed attempt");
+  await second.getByRole("heading").click();
+  await expect(second).toContainText("1. rate_limited: Error code: 429");
+  await expect(second).toContainText("The arguments are not a JSON object");
+
+  const last = step(page, 3);
+  await last.getByRole("heading").click();
+  await expect(last).toContainText("3. provider_error: Error code: 503");
+  await expect(last).toContainText("The model gave no turn");
+});
+
 test("marks a call that did not run", async ({ page }) => {
   await page.route(DETAIL, async (route) => {
     const response = await route.fetch();

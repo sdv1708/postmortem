@@ -54,7 +54,8 @@ class Hypothesis(Record):
 
 class ToolCall(Record):
     name: str
-    input: dict[str, Any]
+    # Malformed arguments, which are not a JSON object, stay as the text that the model wrote.
+    input: dict[str, Any] | str
 
 
 class ToolResult(Record):
@@ -62,23 +63,45 @@ class ToolResult(Record):
     is_error: bool = False
 
 
+class ErrorCode(StrEnum):
+    """Why an attempt of a model call gave no turn, or why an Investigation failed."""
+
+    RATE_LIMITED = "rate_limited"
+    QUOTA_SPENT = "quota_spent"
+    TIMEOUT = "timeout"
+    CONNECTION_FAILED = "connection_failed"
+    PROVIDER_ERROR = "provider_error"
+    REQUEST_REJECTED = "request_rejected"
+    OUTPUT_TRUNCATED = "output_truncated"
+    REPLY_UNUSABLE = "reply_unusable"
+    MALFORMED_TOOL_CALLS = "malformed_tool_calls"
+
+
 class ModelCall(Record):
-    """One request to a provider. The input tokens include the cached and the cache-write tokens."""
+    """One attempt at a provider. The input tokens include the cached and the cache-write tokens.
+
+    The tokens and the cost are 0 when the provider reported no usage.
+    """
 
     model: str
-    attempt: int = Field(ge=1)
+    attempt: int = Field(default=1, ge=1)
     latency_s: float
-    input_tokens: int
-    cached_tokens: int
-    cache_write_tokens: int
-    output_tokens: int
-    stop_reason: str
+    input_tokens: int = 0
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    output_tokens: int = 0
+    stop_reason: str | None = None
     # A Decimal, so that the total is exactly the sum of the records.
-    cost_usd: Decimal
+    cost_usd: Decimal = Decimal(0)
+    error_code: ErrorCode | None = None
+    error_message: str = ""
 
 
 class ModelTurn(Record):
-    """What the model returned: free text, tool calls, or both."""
+    """What the model returned: free text, tool calls, or both.
+
+    If each attempt failed, the turn has only the records of the attempts.
+    """
 
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
@@ -110,6 +133,7 @@ class Step(Record):
 class Limits(Record):
     tool_calls: int = Field(default=40, ge=1)
     seconds: float = Field(default=600, gt=0)
+    malformed_calls: int = Field(default=5, ge=1)
 
     def __str__(self) -> str:
         return f"{self.tool_calls} tool calls and {self.seconds / 60:g} minutes"
@@ -119,10 +143,17 @@ class Inconclusive(Record):
     reason: str
 
 
+class Failed(Record):
+    """The Investigation stopped on an error, so it says nothing about the evidence."""
+
+    code: ErrorCode
+    reason: str
+
+
 class Trajectory(Record):
     limits: Limits
     steps: tuple[Step, ...] = Field(min_length=1)
-    result: Hypothesis | Inconclusive
+    result: Hypothesis | Inconclusive | Failed
 
     @property
     def tool_call_count(self) -> int:

@@ -3,22 +3,35 @@
 from __future__ import annotations
 
 import json
+import math
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from openai import OpenAI, OpenAIError, omit
+import httpx2
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    OpenAI,
+    OpenAIError,
+    omit,
+)
+from openai.types.chat import ChatCompletion
+from pydantic_core import from_json
 
 from .model_client import ModelCallError, StaticPrefix
 from .model_table import load_model_entry
-from .records import ModelCall, ModelTurn, Step, ToolCall
+from .records import ErrorCode, ModelCall, ModelTurn, Step, ToolCall
 
-# The loop cannot stop a call that is in progress. This is the longest wait for data.
+# The longest wait for data, and the time after which an attempt accepts no more data.
 _TIMEOUT_S = 60
 _MAX_OUTPUT_TOKENS = 8_000
 # Some endpoints reject a request with no user message.
 _START = "Start the Investigation."
+_ERROR_CHARS = 500
 
 
 class OpenAIModel:
@@ -26,47 +39,107 @@ class OpenAIModel:
         # The key goes into a header, so an unsupported scheme must fail before a request.
         if urlsplit(base_url).scheme not in {"http", "https"}:
             raise ValueError(f"The base URL {base_url!r} does not start with http:// or https://.")
-        if not api_key:
+        self._api_key = (api_key or "").strip()
+        if not self._api_key:
             raise ValueError("No API key is set. Set POSTMORTEM_LLM_API_KEY.")
+        if not (self._api_key.isascii() and self._api_key.isprintable()):
+            raise ValueError("POSTMORTEM_LLM_API_KEY has a character that a header cannot hold.")
         self._model = model
         self._entry = load_model_entry(model)
         # A retry inside the package would have no record.
         self._client = OpenAI(
-            base_url=base_url, api_key=api_key, max_retries=0, timeout=_TIMEOUT_S
+            base_url=base_url, api_key=self._api_key, max_retries=0, timeout=_TIMEOUT_S
         )
 
     def next_turn(self, prefix: StaticPrefix, steps: Sequence[Step]) -> ModelTurn:
         started = time.monotonic()
         try:
-            completion = self._client.chat.completions.create(
-                model=self._model,
-                messages=list(_messages(prefix, steps)),
-                tools=[
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": tool.name,
-                            "description": tool.description,
-                            "strict": True,
-                            "parameters": tool.input_schema,
-                        },
-                    }
-                    for tool in prefix.tools
-                ],
-                tool_choice="auto",
-                max_completion_tokens=_MAX_OUTPUT_TOKENS,
-                reasoning_effort=self._entry.reasoning_effort or omit,
-            )
-        except (OpenAIError, ValueError) as error:
-            raise ModelCallError(f"The model call failed: {error}") from error
-        latency_s = round(time.monotonic() - started, 3)
-        try:
-            return self._turn(completion, latency_s)
-        except (AttributeError, LookupError, RecursionError, TypeError, ValueError) as error:
-            raise ModelCallError(f"The model reply is not usable: {error}") from error
+            body = self._send(prefix, steps, started)
+        except (OpenAIError, httpx2.HTTPError, ValueError) as error:
+            call = ModelCall(model=self._model, latency_s=_since(started))
+            if isinstance(error, APIStatusError):
+                message, retry_after_s = error, _retry_after_s(error.response.headers)
+            else:
+                message, retry_after_s = error.__cause__ or error, None
+            raise self._error(call, _error_code(error), message, retry_after_s) from error
+        return self._read(body, _since(started))
 
-    def _turn(self, completion: Any, latency_s: float) -> ModelTurn:
-        choice, usage = completion.choices[0], completion.usage
+    def _send(self, prefix: StaticPrefix, steps: Sequence[Step], started: float) -> bytes:
+        with self._client.chat.completions.with_streaming_response.create(
+            model=self._model,
+            messages=list(_messages(prefix, steps)),
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "strict": True,
+                        "parameters": tool.input_schema,
+                    },
+                }
+                for tool in prefix.tools
+            ],
+            tool_choice="auto",
+            max_completion_tokens=_MAX_OUTPUT_TOKENS,
+            reasoning_effort=self._entry.reasoning_effort or omit,
+        ) as response:
+            body = bytearray()
+            # Some providers send blank characters until the reply is ready. The timeout of the
+            # package starts again at each one.
+            for data in response.iter_bytes():
+                body += data
+                if time.monotonic() - started > _TIMEOUT_S:
+                    raise httpx2.ReadTimeout(f"The reply took more than {_TIMEOUT_S} s.")
+        return bytes(body)
+
+    def _read(self, body: bytes, latency_s: float) -> ModelTurn:
+        """Return the turn of a reply. The record keeps the usage also if the reply has no turn."""
+        call = ModelCall(model=self._model, latency_s=latency_s)
+        try:
+            completion = ChatCompletion.construct(**from_json(body))
+            if completion.usage is None:
+                # Some endpoints send an error with the status 200.
+                problem = getattr(completion, "error", None)
+                raise ValueError(problem or "The reply has no usage, so its cost is not known.")
+            choice = completion.choices[0] if completion.choices else None
+            call = ModelCall(
+                model=completion.model or self._model,
+                latency_s=latency_s,
+                stop_reason=(choice.finish_reason or "unknown") if choice else None,
+                **self._usage(completion.usage),
+            )
+            if call.stop_reason == "length":
+                message = f"The output stopped at a token limit: {call.output_tokens:,} tokens."
+                raise self._error(call, ErrorCode.OUTPUT_TRUNCATED, message)
+            return ModelTurn(
+                text=choice.message.content or choice.message.refusal or "",
+                tool_calls=tuple(
+                    ToolCall(name=each.function.name, input=_arguments(each.function.arguments))
+                    for each in choice.message.tool_calls or ()
+                ),
+                model_calls=(call,),
+            )
+        except (AttributeError, LookupError, TypeError, ValueError) as error:
+            raise self._error(call, ErrorCode.REPLY_UNUSABLE, error) from error
+
+    def _error(
+        self,
+        call: ModelCall,
+        code: ErrorCode,
+        message: BaseException | str,
+        retry_after_s: float | None = None,
+    ) -> ModelCallError:
+        # A provider can repeat the key, and it can send half of a UTF-16 pair, which a file
+        # cannot hold.
+        text = (str(message) or repr(message)).replace(self._api_key, "[API key]")
+        text = text.encode("utf-8", "replace").decode()
+        if len(text) > _ERROR_CHARS:
+            text = f"{text[:_ERROR_CHARS]}..."
+        failed = call.model_copy(update={"error_code": code, "error_message": text})
+        return ModelCallError(failed, retry_after_s)
+
+    def _usage(self, usage: Any) -> dict[str, Any]:
         details = usage.prompt_tokens_details
         tokens = {
             "input_tokens": usage.prompt_tokens,
@@ -74,22 +147,52 @@ class OpenAIModel:
             "cache_write_tokens": (details and details.cache_write_tokens) or 0,
             "output_tokens": usage.completion_tokens,
         }
-        call = ModelCall(
-            model=completion.model or self._model,
-            attempt=1,
-            latency_s=latency_s,
-            **tokens,
-            stop_reason=choice.finish_reason or "unknown",
-            cost_usd=self._entry.usd_per_million_tokens.cost_usd(**tokens),
-        )
-        return ModelTurn(
-            text=choice.message.content or choice.message.refusal or "",
-            tool_calls=tuple(
-                ToolCall(name=each.function.name, input=json.loads(each.function.arguments))
-                for each in choice.message.tool_calls or ()
-            ),
-            model_calls=(call,),
-        )
+        return tokens | {"cost_usd": self._entry.usd_per_million_tokens.cost_usd(**tokens)}
+
+
+def _since(started: float) -> float:
+    return round(time.monotonic() - started, 3)
+
+
+def _arguments(text: str) -> dict[str, Any] | str:
+    """Return the input of a tool call, or the text itself if it is not a JSON object."""
+    try:
+        value = from_json(text or "", allow_inf_nan=False)
+    except ValueError:
+        return text or ""
+    return value if isinstance(value, dict) else text
+
+
+def _error_code(error: Exception) -> ErrorCode:
+    match error:
+        case APITimeoutError() | httpx2.TimeoutException() | APIStatusError(status_code=408):
+            return ErrorCode.TIMEOUT
+        case APIConnectionError() | httpx2.HTTPError():
+            return ErrorCode.CONNECTION_FAILED
+        case APIStatusError(code="insufficient_quota"):
+            return ErrorCode.QUOTA_SPENT
+        case APIStatusError(status_code=429):
+            return ErrorCode.RATE_LIMITED
+        case APIStatusError(status_code=status) if status >= 500:
+            return ErrorCode.PROVIDER_ERROR
+    return ErrorCode.REQUEST_REJECTED
+
+
+def _retry_after_s(headers: Mapping[str, str]) -> float | None:
+    """Return the wait that the provider asks for, sent as milliseconds, seconds, or a date."""
+    after = headers.get("retry-after", "")
+    for read in (
+        lambda: float(headers.get("retry-after-ms", "")) / 1000,
+        lambda: float(after),
+        lambda: parsedate_to_datetime(after).timestamp() - time.time(),
+    ):
+        try:
+            wait_s = read()
+        except (ValueError, OSError, OverflowError):
+            continue
+        if 0 < wait_s < math.inf:
+            return wait_s
+    return None
 
 
 def _messages(prefix: StaticPrefix, steps: Sequence[Step]) -> Iterator[dict[str, Any]]:
@@ -108,7 +211,11 @@ def _messages(prefix: StaticPrefix, steps: Sequence[Step]) -> Iterator[dict[str,
                     "type": "function",
                     "function": {
                         "name": call.name,
-                        "arguments": json.dumps(call.input, ensure_ascii=False),
+                        # Some endpoints reject a history with malformed arguments. The tool
+                        # error quotes them.
+                        "arguments": "{}"
+                        if isinstance(call.input, str)
+                        else json.dumps(call.input, ensure_ascii=False),
                     },
                 }
                 for call_id, call in zip(ids, step.turn.tool_calls)

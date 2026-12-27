@@ -90,12 +90,24 @@ function Result({ investigation }: { investigation: Investigation }) {
         Result
       </h2>
       <div className="card-padded space-y-5">
-        {investigation.status === "inconclusive" ? (
+        {investigation.status === "inconclusive" && (
           <div>
             <p className="label">Inconclusive Investigation: it names no cause</p>
             <p className="mt-1 text-stone-900">{investigation.result.reason}</p>
           </div>
-        ) : (
+        )}
+        {investigation.status === "failed" && (
+          <div>
+            <p className="label">
+              Failed Investigation: an error stopped it, so it says nothing about the cause
+            </p>
+            <p className="mt-1 text-stone-900 [overflow-wrap:anywhere]">
+              {investigation.result.reason}
+            </p>
+            <p className="mt-2 font-mono text-xs text-red-700">{investigation.result.code}</p>
+          </div>
+        )}
+        {investigation.status === "concluded" && (
           <>
             <div>
               <p className="label">RCA Hypothesis: a possible cause for a person to review</p>
@@ -172,6 +184,8 @@ function StepItem({
   step: InvestigationStep;
   startedS: number;
 }) {
+  const failedAttempts = turn.model_calls.filter((call) => call.error_code);
+  const noTurn = failedAttempts.length > 0 && failedAttempts.length === turn.model_calls.length;
   return (
     <li>
       <details className="group">
@@ -191,13 +205,32 @@ function StepItem({
                   {results[index]?.is_error && <span className="text-red-700"> rejected</span>}
                 </span>
               ))}
+              {failedAttempts.length > 0 && (
+                <span className="text-red-700">
+                  {failedAttempts.length} failed attempt{failedAttempts.length === 1 ? "" : "s"}
+                </span>
+              )}
             </p>
           </div>
           <span className="meta">{formatDuration(times_s.at(-1)! - startedS)}</span>
         </summary>
         <div className="space-y-6 px-5 pb-5 pl-12">
+          {failedAttempts.length > 0 && (
+            <div>
+              <p className="label text-red-700">Failed attempts to call the model</p>
+              <ul className="mt-1 space-y-1 font-mono text-xs text-stone-900">
+                {failedAttempts.map((call) => (
+                  <li key={call.attempt} className="[overflow-wrap:anywhere]">
+                    {call.attempt}. {call.error_code}: {call.error_message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {turn.tool_calls.length === 0 && (
-            <p className="text-sm text-stone-500">This Step has no tool call</p>
+            <p className="text-sm text-stone-500">
+              {noTurn ? "The model gave no turn" : "This Step has no tool call"}
+            </p>
           )}
           {turn.tool_calls.map((call, index) => {
             const result = results[index];
@@ -251,7 +284,8 @@ function FoldedText({ label, text, isError }: { label: string; text: string; isE
   );
 }
 
-function inputText(input: Record<string, unknown>): string {
+function inputText(input: Record<string, unknown> | string): string {
+  if (typeof input === "string") return input;
   return Object.entries(input)
     .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)
     .join("\n");

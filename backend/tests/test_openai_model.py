@@ -2,15 +2,25 @@ from __future__ import annotations
 
 import io
 import json
+import time
+from email.utils import formatdate
 
 import pytest
 
 from postmortem.evidence import EvidenceStore
-from postmortem.investigation import InvestigationTools, ModelCallError, Trajectory, investigate
+from postmortem.investigation import (
+    ErrorCode,
+    Failed,
+    Hypothesis,
+    InvestigationTools,
+    Limits,
+    Trajectory,
+    investigate,
+)
 from postmortem.investigation import openai_model
 from postmortem.investigation.openai_model import OpenAIModel
 
-from ._fake_provider import reply
+from ._fake_provider import Http, error, reply
 
 LOG = b"""\
 2026-05-09T14:00:00Z INFO  checkout started
@@ -35,15 +45,24 @@ PROPOSE = (
 
 
 @pytest.fixture
-def run(tmp_path, provider):
+def waits() -> list[float]:
+    """The seconds of each wait before a retry. No test really waits."""
+    return []
+
+
+@pytest.fixture
+def run(tmp_path, provider, waits):
     """Run an Investigation on the prepared replies of the fake provider."""
     with EvidenceStore(tmp_path / "store") as store:
         store.ingest("api.log", io.BytesIO(LOG))
         tools = InvestigationTools(store, components=["api", "db"])
 
-        def run(*replies, model: str = "gpt-6-luna") -> Trajectory:
+        def run(
+            *replies, model="gpt-6-luna", api_key="test-key", limits=Limits()
+        ) -> Trajectory:
             provider.replies = list(replies)
-            return investigate(OpenAIModel(provider.base_url, "test-key", model), tools)
+            client = OpenAIModel(provider.base_url, api_key, model)
+            return investigate(client, tools, limits, sleep=waits.append)
 
         yield run
 
@@ -137,6 +156,8 @@ def test_each_model_call_has_one_record(run, provider):
         "output_tokens": 100,
         "stop_reason": "tool_calls",
         "cost_usd": "0.000194",
+        "error_code": None,
+        "error_message": "",
     }
 
 
@@ -163,21 +184,82 @@ def test_a_refusal_is_the_text_of_the_turn(run):
     assert run(answer).steps[0].turn.text == "I cannot help."
 
 
-def test_a_provider_error_is_not_retried_without_a_record(run, provider):
-    error = {"error": {"message": "Slow down.", "type": "rate_limit_error"}}
-
-    with pytest.raises(ModelCallError, match="Slow down."):
-        run((429, error), reply(PROPOSE))
-
-    assert len(provider.requests) == 1
+def errors(trajectory: Trajectory) -> list[tuple[int, str | None]]:
+    """The attempt number and the error code of each model call."""
+    return [(call.attempt, call.error_code) for call in trajectory.model_calls]
 
 
-def test_a_provider_that_sends_no_data_times_out(run, provider, monkeypatch):
-    monkeypatch.setattr(openai_model, "_TIMEOUT_S", 0.1)
-    provider.delay_s = 0.5
+def test_a_rate_limit_is_retried_after_the_time_that_the_provider_sends(run, provider, waits):
+    trajectory = run(
+        reply(SEARCH), Http(429, error("Slow down."), {"Retry-After": "7"}), reply(PROPOSE)
+    )
 
-    with pytest.raises(ModelCallError, match="timed out"):
-        run(reply(PROPOSE))
+    assert waits == [7]
+    assert isinstance(trajectory.result, Hypothesis)
+    assert [len(step.turn.model_calls) for step in trajectory.steps] == [1, 2]
+    assert errors(trajectory) == [(1, None), (1, ErrorCode.RATE_LIMITED), (2, None)]
+    failed = trajectory.model_calls[1]
+    assert (failed.error_message, failed.input_tokens, failed.cost_usd) == (
+        "Error code: 429 - Slow down.", 0, 0
+    )
+    _, second, third = provider.requests
+    # The model must not see the error: the retry is the same request.
+    assert third["messages"] == second["messages"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "wait_s"),
+    [
+        ({"Retry-After-Ms": "1500", "Retry-After": "9"}, 1.5),
+        ({"Retry-After": "0.25"}, 0.25),
+        # With no usable time, the first wait is between 1 s and 2 s.
+        ({}, pytest.approx(1.5, abs=0.5)),
+        ({"Retry-After": "0"}, pytest.approx(1.5, abs=0.5)),
+        ({"Retry-After": "nan"}, pytest.approx(1.5, abs=0.5)),
+        ({"Retry-After": "soon"}, pytest.approx(1.5, abs=0.5)),
+        ({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, pytest.approx(1.5, abs=0.5)),
+        # Windows cannot convert a local time before 1970.
+        ({"Retry-After": "Thu, 01 Jan 1960 00:00:00"}, pytest.approx(1.5, abs=0.5)),
+    ],
+    ids=["ms", "seconds", "absent", "zero", "nan", "text", "past", "before 1970"],
+)
+def test_the_wait_follows_the_retry_time_of_the_provider(run, waits, headers, wait_s):
+    run(Http(429, error("Slow down."), headers), reply(PROPOSE))
+
+    assert waits == [wait_s]
+
+
+def test_the_retry_time_can_be_a_date(run, waits):
+    date = formatdate(time.time() + 100, usegmt=True)
+
+    run(Http(429, error("Slow down."), {"Retry-After": date}), reply(PROPOSE))
+
+    assert waits == [pytest.approx(100, abs=20)]
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (Http(200, reply(PROPOSE), delay_s=0.6), ErrorCode.TIMEOUT),
+        (Http(200, reply(PROPOSE), blanks=20), ErrorCode.TIMEOUT),
+        (Http(408, error("Too slow.")), ErrorCode.TIMEOUT),
+        (Http(0, ""), ErrorCode.CONNECTION_FAILED),
+        (Http(200, reply(PROPOSE), missing=10), ErrorCode.CONNECTION_FAILED),
+        (Http(500, error("Internal error.")), ErrorCode.PROVIDER_ERROR),
+        (Http(503, "<html>Unavailable</html>"), ErrorCode.PROVIDER_ERROR),
+    ],
+    ids=["no data", "slow data", "408", "no response", "cut response", "500", "503"],
+)
+def test_a_temporary_failure_is_retried_with_backoff(run, waits, monkeypatch, failure, code):
+    monkeypatch.setattr(openai_model, "_TIMEOUT_S", 0.3)
+
+    trajectory = run(failure, failure, failure, reply(PROPOSE))
+
+    assert isinstance(trajectory.result, Hypothesis)
+    assert errors(trajectory) == [(1, code), (2, code), (3, code), (4, None)]
+    assert all(call.error_message for call in trajectory.model_calls[:3])
+    first, second, third = waits
+    assert 1 <= first <= 2 <= second <= 4 <= third <= 8
 
 
 def without(key: str) -> dict:
@@ -187,15 +269,132 @@ def without(key: str) -> dict:
 @pytest.mark.parametrize(
     "answer",
     [
-        (200, "<html>Not an API</html>"),
-        reply(("lines_search", '{"pattern": "ERR'), finish_reason="length"),
-        reply(("lines_search", "[]")),
+        Http(200, "<html>Not an API</html>"),
+        Http(200, "[]"),
         without("choices"),
         without("usage"),
         reply(PROPOSE, prompt=10, cached=5000),
+        reply(("lines_search", {}), text="\ud83d"),
     ],
-    ids=["web page", "cut arguments", "list", "no choices", "no usage", "impossible count"],
+    ids=["web page", "list", "no choices", "no usage", "impossible count", "half character"],
 )
-def test_a_reply_that_is_not_usable_raises_a_model_call_error(run, answer):
-    with pytest.raises(ModelCallError, match="not usable"):
-        run(answer)
+def test_a_reply_that_is_not_usable_is_retried(run, answer):
+    trajectory = run(answer, reply(PROPOSE))
+
+    assert isinstance(trajectory.result, Hypothesis)
+    assert errors(trajectory) == [(1, ErrorCode.REPLY_UNUSABLE), (2, None)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ({"error": {"message": "Insufficient credits", "code": 402}}, "Insufficient credits"),
+        (without("usage"), "no usage"),
+    ],
+)
+def test_a_reply_that_is_not_usable_records_a_clear_reason(run, answer, message):
+    assert message in run(answer, reply(PROPOSE)).model_calls[0].error_message
+
+
+def test_the_api_key_never_reaches_the_trajectory(run, provider):
+    trajectory = run(Http(401, error("Wrong key: test-key")))
+
+    assert trajectory.result.code is ErrorCode.REQUEST_REJECTED
+    assert "test-key" not in trajectory.model_dump_json()
+
+
+def test_space_around_the_api_key_is_removed(run, provider):
+    run(reply(PROPOSE), api_key=" test-key\r\n")
+
+    assert provider.requests[0]["headers"]["authorization"] == "Bearer test-key"
+
+
+def test_an_api_key_that_a_header_cannot_hold_is_rejected_and_not_shown():
+    with pytest.raises(ValueError, match="POSTMORTEM_LLM_API_KEY") as raised:
+        OpenAIModel("http://127.0.0.1/v1", "sk-one\nsk-two", "gpt-6-luna")
+
+    assert "sk-one" not in str(raised.value)
+
+
+def test_an_output_that_stopped_at_the_token_limit_is_not_an_answer(run, provider):
+    # The call looks complete, but the model could have more to say.
+    trajectory = run(
+        reply(PROPOSE, finish_reason="length", prompt=1000, completion=8000), reply(PROPOSE)
+    )
+
+    assert isinstance(trajectory.result, Hypothesis)
+    assert errors(trajectory) == [(1, ErrorCode.OUTPUT_TRUNCATED), (2, None)]
+    assert len(trajectory.steps) == 1
+    truncated = trajectory.model_calls[0]
+    # The provider bills a truncated output: 1,000 at 0.10 and 8,000 at 0.50 for each million.
+    assert (truncated.stop_reason, str(truncated.cost_usd)) == ("length", "0.0041")
+    first, second = provider.requests
+    assert second["messages"] == first["messages"]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    ['{"pattern": "ERR', "[]", "", '{"pattern": NaN}', '{"pattern": "\\ud83d"}', "[" * 5000],
+    ids=["cut", "list", "empty", "nan", "half character", "deep"],
+)
+def test_a_malformed_tool_call_returns_a_tool_error_to_the_model(run, provider, arguments):
+    trajectory = run(reply(SEARCH, ("lines_search", arguments)), reply(PROPOSE))
+
+    assert isinstance(trajectory.result, Hypothesis)
+    assert errors(trajectory) == [(1, None), (1, None)]
+    good, bad = trajectory.steps[0].results
+    assert (good.is_error, bad.is_error) == (False, True)
+    *_, assistant, _, tool = provider.requests[1]["messages"]
+    assert tool["content"].startswith("Error: The arguments are not a JSON object")
+    assert "Valid input: " in tool["content"]
+    # Some endpoints reject a request whose earlier tool calls are not JSON objects.
+    assert json.loads(assistant["tool_calls"][1]["function"]["arguments"]) == {}
+
+
+def test_the_number_of_malformed_tool_calls_has_a_limit(run, provider):
+    trajectory = run(*[reply(("lines_search", "{"))] * 9)
+
+    assert len(provider.requests) == 5
+    assert isinstance(trajectory.result, Failed)
+    assert trajectory.result.code is ErrorCode.MALFORMED_TOOL_CALLS
+
+
+def test_a_spent_retry_budget_ends_the_investigation_as_failed(run, provider, waits):
+    trajectory = run(reply(SEARCH), *[Http(500, error("Internal error."))] * 9)
+
+    assert trajectory.result == Failed(
+        code=ErrorCode.PROVIDER_ERROR,
+        reason="The model call failed. Attempts: 5. Last error: Error code: 500 - Internal error.",
+    )
+    assert len(provider.requests) == 6
+    assert len(waits) == 4
+    first, last = trajectory.steps
+    assert "ERROR payment failed" in first.results[0].text
+    assert [call.attempt for call in last.turn.model_calls] == [1, 2, 3, 4, 5]
+    assert last.results == ()
+
+
+@pytest.mark.parametrize(
+    ("status", "code_of_provider", "code"),
+    [
+        (400, "context_length_exceeded", ErrorCode.REQUEST_REJECTED),
+        (401, "invalid_api_key", ErrorCode.REQUEST_REJECTED),
+        (429, "insufficient_quota", ErrorCode.QUOTA_SPENT),
+    ],
+)
+def test_an_error_that_a_retry_cannot_fix_is_not_retried(
+    run, provider, waits, status, code_of_provider, code
+):
+    trajectory = run(Http(status, error("No.", code_of_provider), {"Retry-After": "1"}))
+
+    assert trajectory.result.code is code
+    assert (len(provider.requests), waits) == (1, [])
+
+
+def test_no_wait_goes_past_the_time_limit(run, provider, waits):
+    trajectory = run(
+        Http(429, error("Slow down."), {"Retry-After": "60"}), limits=Limits(seconds=60)
+    )
+
+    assert trajectory.result.code is ErrorCode.RATE_LIMITED
+    assert (len(provider.requests), waits) == (1, [])

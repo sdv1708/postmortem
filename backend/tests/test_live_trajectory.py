@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import tarfile
 from decimal import Decimal
 from pathlib import Path
@@ -12,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from postmortem.app import create_app
 from postmortem.config import Settings
+from postmortem.investigation import Trajectory
 from postmortem.investigation.__main__ import main
 
 LIVE = Path(__file__).parent / "fixtures/live"
@@ -50,5 +50,6 @@ def test_the_trace_api_returns_the_live_trajectory_with_its_model_calls():
     assert body["status"] == "concluded"
     calls = [call for step in body["steps"] for call in step["turn"]["model_calls"]]
     assert sum(Decimal(call["cost_usd"]) for call in calls) == Decimal("0.001899075")
-    saved = json.loads((LIVE / f"{NAME}.json").read_bytes())
+    # The file is older than the error fields of a model call, so the API adds them.
+    saved = Trajectory.load(LIVE / f"{NAME}.json").model_dump(mode="json")
     assert body["steps"] == saved["steps"]

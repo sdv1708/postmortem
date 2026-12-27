@@ -162,6 +162,9 @@ class InvestigationTools:
                 f" Use one of: {', '.join(self._tools)}. An example for {search.name} follows."
             )
             return _error(message, search.example), None
+        if isinstance(call.input, str):
+            message = f"The arguments are not a JSON object: {call.input!r}"
+            return _error(message, tool.example), None
         try:
             output = tool.run(tool.input_model.model_validate(call.input))
         except ValidationError as error:

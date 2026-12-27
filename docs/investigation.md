@@ -1,6 +1,6 @@
 # Investigation loop
 
-An Investigation is a loop. In each Step, the model returns one turn, and the loop runs the tool calls of that turn on the evidence store. The loop ends with a hypothesis or as an Inconclusive Investigation. The decisions are in [ADR 0046](adr/0046-investigator-loop-replaces-fixed-prompt-chain.md) (the loop), [ADR 0048](adr/0048-own-model-loop-and-context-management.md) (the model client), and [ADR 0049](adr/0049-typed-tools-only-no-sql-or-python-tool.md) (the tools).
+An Investigation is a loop. In each Step, the model returns one turn, and the loop runs the tool calls of that turn on the evidence store. The loop ends with a hypothesis, as an Inconclusive Investigation, or as a Failed Investigation. The decisions are in [ADR 0046](adr/0046-investigator-loop-replaces-fixed-prompt-chain.md) (the loop), [ADR 0048](adr/0048-own-model-loop-and-context-management.md) (the model client), and [ADR 0049](adr/0049-typed-tools-only-no-sql-or-python-tool.md) (the tools).
 
 Two model clients exist. A scripted model returns prepared turns, so it needs no API key. The [live model](#live-model) calls a provider, and each call costs money.
 
@@ -30,8 +30,14 @@ python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.j
 | 40 tool calls ran | Inconclusive Investigation, with the reason |
 | 10 minutes passed | Inconclusive Investigation, with the reason |
 | A turn has no tool call | Inconclusive Investigation, with the reason |
+| The model call fails and no retry is left | Failed Investigation, with the error code and the reason |
+| The model made 5 malformed tool calls | Failed Investigation, with the code `malformed_tool_calls` and the reason |
 
-A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so the live model gives up after 60 s with no data from the provider.
+A Failed Investigation says nothing about the evidence. Its Trajectory keeps each Step up to the failure.
+
+A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so an attempt of the live model has a [time limit](#retries).
+
+A malformed call has arguments that are not a JSON object. It returns a tool error to the model, and it also counts as one of the 40 calls. A call with a wrong field is a rejected call, not a malformed one.
 
 ## Tools
 
@@ -74,21 +80,47 @@ A rejected call counts as a call. The loop reads the clock when a turn arrives a
 - `gpt-6-luna` calls tools in this format only with `reasoning_effort` set to `none`. `gpt-6.1-terra` cannot call tools in this format, so it has no entry. OpenAI stops `gpt-4o-mini` on 2027-01-14.
 - Evidence text goes to the model only as tool output. The other parts of a request are the system text, the tool definitions, and the turns of the model. The tool definitions name the sources and the components.
 - Each request starts with the full content of the last one, so the provider cache can serve that part.
-- A provider error, a timeout, or a reply that is not usable ends the command with exit code 2. It saves no Trajectory. Retries come with #85.
 
-Each model call has one record in its Step:
+### Retries
+
+An attempt that fails does not end the Investigation. The loop sends the same request again, so the model never sees the error.
+
+- One turn has 5 attempts at most.
+- The loop waits the time that the provider sends (`retry-after-ms` or `retry-after`). If that time is absent, 0, or not valid, the longest wait is 2 s, then 4 s, 8 s, and 16 s. The real wait is a random time from half of that value to all of it.
+- If the wait does not end before the 10-minute limit, the Investigation fails immediately.
+- An attempt has a limit of 60 s with no data. If the reply still arrives after 60 s in total, the attempt also ends.
+
+| Error code | Cause | Retry |
+| --- | --- | --- |
+| `rate_limited` | HTTP 429 | Yes |
+| `timeout` | The attempt reached its time limit, or HTTP 408 | Yes |
+| `connection_failed` | No connection, or the connection closed before the full reply | Yes |
+| `provider_error` | HTTP 500 or higher | Yes |
+| `output_truncated` | The output stopped at the token limit. The loop does not use a part of it. | Yes |
+| `reply_unusable` | The reply does not have the Chat Completions format, or it has no token usage, so its cost is not known | Yes |
+| `quota_spent` | The account has no credit left | No |
+| `request_rejected` | Each other HTTP error, such as a wrong key | No |
+| `malformed_tool_calls` | The limit of malformed calls. This is the code of a result, not of an attempt. | No |
+
+### Model call records
+
+Each attempt has one record in its Step. If each attempt fails, the last Step holds only these records.
 
 | Field | Meaning |
 | --- | --- |
 | `model` | The model id that the provider returned |
-| `attempt` | 1 until #85 adds retries |
-| `latency_s` | The time from the request to the full reply |
+| `attempt` | The number of the attempt in its Step, from 1 |
+| `latency_s` | The time from the request to the full reply or to the error. It does not include the wait before a retry. |
 | `input_tokens` | All input tokens. The next 2 counts are parts of it. |
 | `cached_tokens` | Input tokens that the provider read from its cache |
 | `cache_write_tokens` | Input tokens that the provider wrote to its cache. The Luna and Terra models have a separate price for them. |
 | `output_tokens` | The tokens that the model wrote |
-| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length`. It is `unknown` if the provider gave none. |
+| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length`. It is `unknown` if the provider gave none, and null if no usable reply arrived. |
 | `cost_usd` | The cost of the call, from the price table |
+| `error_code` | The code from the table above, or null if the attempt gave a turn |
+| `error_message` | The first 500 characters of the error, with the API key removed |
+
+An attempt with no usage from the provider has 0 tokens and a cost of 0. A provider can still bill an attempt that timed out, so the total can be too low.
 
 ## Trajectory
 

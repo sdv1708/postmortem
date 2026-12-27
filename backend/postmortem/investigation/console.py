@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..evidence import EvidenceStore
-from .records import Hypothesis, ModelCall, ToolResult, Trajectory
+from .records import Failed, Hypothesis, ModelCall, ToolResult, Trajectory
 from .tools import EVIDENCE_TAGS, InvestigationTools
 
 _SHORT_LINES = 3
@@ -51,7 +51,10 @@ def print_trajectory(trajectory: Trajectory) -> None:
         cited = ", ".join(f"{cited.source}:{cited.line}" for cited in result.cited_lines)
         print(f"  cited lines     {cited}")
     else:
-        print("Result: Inconclusive Investigation")
+        failed = isinstance(result, Failed)
+        print(f"Result: {'Failed' if failed else 'Inconclusive'} Investigation")
+        if failed:
+            print(f"  code            {result.code}")
         print(f"  reason          {result.reason}")
     steps = _count(len(trajectory.steps), "Step")
     calls = _count(trajectory.tool_call_count, "tool call")
@@ -61,12 +64,17 @@ def print_trajectory(trajectory: Trajectory) -> None:
 
 
 def _model_call(call: ModelCall) -> str:
-    return (
-        f"{call.model}, attempt {call.attempt}, {call.latency_s:.1f} s,"
-        f" {call.input_tokens:,} input tokens ({call.cached_tokens:,} cached,"
-        f" {call.cache_write_tokens:,} written to the cache),"
-        f" {call.output_tokens:,} output tokens, stop: {call.stop_reason}, USD {call.cost_usd:f}"
-    )
+    text = f"{call.model}, attempt {call.attempt}, {call.latency_s:.1f} s"
+    if call.input_tokens or not call.error_code:
+        text += (
+            f", {call.input_tokens:,} input tokens ({call.cached_tokens:,} cached,"
+            f" {call.cache_write_tokens:,} written to the cache),"
+            f" {call.output_tokens:,} output tokens, stop: {call.stop_reason},"
+            f" USD {call.cost_usd:f}"
+        )
+    if call.error_code:
+        text += f", error: {call.error_code}: {' '.join(call.error_message.split())}"
+    return text
 
 
 def _short(result: ToolResult) -> str:

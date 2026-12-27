@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -12,7 +13,7 @@ from postmortem.benchmark.__main__ import main
 from postmortem.investigation import Hypothesis, Trajectory
 from postmortem.investigation.__main__ import main as investigation_main
 
-from ._fake_provider import reply
+from ._fake_provider import Http, error, reply
 
 ID = "re3-0123456789"
 SEARCH = {"pattern": "ERROR", "source": None, "start": None, "end": None, "cursor": None}
@@ -196,11 +197,42 @@ def test_a_bad_trajectory_folder_stops_the_command_before_a_model_call(
     assert provider.requests == []
 
 
-def test_a_provider_error_prints_the_error_and_no_stack_trace(investigate):
-    body = {"error": {"message": "Unknown request.", "type": "invalid_request_error"}}
+def test_a_rate_limited_investigation_completes_and_is_scored(investigate, saved):
+    limited = Http(429, error("Slow down."), {"Retry-After-Ms": "300"})
+    started = time.monotonic()
 
-    code, out, err = investigate((400, body))
+    code, out, err = investigate(limited, reply(("hypothesis_propose", CORRECT)))
 
-    assert (code, out) == (2, "")
-    assert "Unknown request." in err
-    assert "Traceback" not in err
+    assert (code, err) == (0, "")
+    assert time.monotonic() - started >= 0.3
+    assert re.search(r"attempt 1, .* error: rate_limited: Error code: 429 - Slow down\.$", out, re.M)
+    assert "attempt 2" in out
+    assert score_row(out)["strict"] == "1"
+    assert [c.error_code for c in Trajectory.load(saved()).model_calls] == ["rate_limited", None]
+
+
+def test_a_failed_investigation_is_saved_and_replays_but_has_no_score(
+    investigate, saved, tmp_path, capsys
+):
+    truncated = reply(text="So the", finish_reason="length", prompt=1000, completion=8000)
+    code, out, err = investigate(
+        reply(("lines_search", SEARCH)),
+        Http(429, error("Slow down."), {"Retry-After-Ms": "1"}),
+        truncated,
+        Http(400, error("Unknown request.")),
+    )
+
+    assert (code, err) == (1, "")
+    assert "Result: Failed Investigation" in out
+    assert re.search(r"^  code +request_rejected$", out, re.M)
+    assert "Unknown request." in out
+    assert "No score" in out
+    trajectory = Trajectory.load(saved())
+    assert len(trajectory.steps) == 2
+    assert [call.attempt for call in trajectory.model_calls] == [1, 1, 2, 3]
+    # Two replies had usage: 1,000 in and 50 out, then 1,000 in and 8,000 out.
+    assert out.rstrip().count("USD 0.004225") == 1
+
+    logs = [str(path) for path in (tmp_path / "scenarios/evidence" / ID).iterdir()]
+    assert investigation_main(["replay", str(saved()), *logs]) == 0
+    assert "Result: Failed Investigation" in capsys.readouterr().out

@@ -15,7 +15,8 @@ dependencies = [
     "pyyaml>=6",
     "psycopg[binary]>=3.2",
     "duckdb>=2.0",
-    "openai>=3",
+    "openai>=3.76",
+    "httpx2>=2.12",
 ]
 
 [project.optional-dependencies]

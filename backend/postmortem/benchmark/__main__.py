@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import Settings
-from ..investigation import ModelCallError, investigate
+from ..investigation import Failed, investigate
 from ..investigation.console import open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
 from .rcaeval import open_archive
@@ -30,7 +30,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(arguments)
     try:
         return options.command(options)
-    except (LookupError, ValueError, OSError, ModelCallError) as error:
+    except (LookupError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
@@ -70,6 +70,9 @@ def _investigate(options: argparse.Namespace) -> int:
         trajectory.save(path)
     print_trajectory(trajectory)
     print(f"Trajectory saved to {path}\n")
+    if isinstance(trajectory.result, Failed):
+        print("No score: a Failed Investigation has no Answer.")
+        return 1
     answer = Answer.from_result(scenario.id, trajectory.result)
     _print(total_scores({path.name: score(answer, scenario)}, scenario))
     return 0
