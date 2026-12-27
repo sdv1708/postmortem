@@ -375,7 +375,7 @@ An **Investigation** that stopped on an error: the model calls failed, or the mo
 _Avoid_: Inconclusive Investigation (that one read the evidence and reached a limit)
 
 ### Scenario
-One failure case of the benchmark: its evidence, which the **Investigator** reads, and its ground truth, which only the scorer reads. A **Scenario Set** is a file that names the Scenarios of one **Sweep**.
+One failure case of the benchmark: its evidence, which the **Investigator** reads, and its ground truth, which only the scorer reads. A **Scenario Set** is a file that names the Scenarios of one **Sweep**. The **Development Split** and the **Held-out Split** are the 2 sets of RE3; nobody reads the result of one Scenario in the Held-out Split.
 _Avoid_: Incident Scenario (that term describes the demo cases of the **Baseline Chain**)
 
 ### Answer

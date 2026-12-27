@@ -180,6 +180,34 @@ def test_a_set_file_selects_the_cases_to_convert(run, ids, tmp_path):
     assert sorted(path.stem for path in Path("out/ground_truth").iterdir()) == selected
 
 
+def test_with_no_selection_each_case_converts(run, ids):
+    code, out, _ = run("convert", "RE3-OB.zip", "--out", "out")
+
+    assert code == 0
+    assert {path.stem for path in Path("out/ground_truth").iterdir()} == set(ids.values())
+    assert "3 cases converted." in out
+
+
+def test_the_root_cause_file_of_another_case_is_ignored(run, ids):
+    # In RE3-SS, one root_cause.txt is a copy of the file of another case.
+    id = ids["RE3-OB/cartservice_f1/1"]
+    copied = "21:30,1705354200000000000,emailservice,copied from another case,pod,node"
+    with ZipFile("RE3-OB.zip", "a") as archive:
+        archive.writestr("RE3-OB/cartservice_f1/1/root_cause.txt", copied)
+    md5 = hashlib.md5(Path("RE3-OB.zip").read_bytes()).hexdigest()
+    rcaeval.ARCHIVE_MD5["RE3-OB.zip"] = md5
+
+    code, _, _ = run("convert", "RE3-OB.zip", "--id", id, "--out", "out")
+
+    truth = Scenario.load(Path(f"out/ground_truth/{id}.json"))
+    assert code == 0
+    assert truth.root_cause_component == "cartservice"
+    assert truth.onset_time == datetime(2024, 1, 15, 21, 24, tzinfo=timezone.utc)
+    assert truth.gold_lines is None
+    evidence = (path.read_text("utf-8") for path in Path("out/evidence").rglob("*.log"))
+    assert all("copied from another case" not in text for text in evidence)
+
+
 def test_an_unknown_id_prints_one_error_line(run):
     code, out, err = run("convert", "RE3-OB.zip", "--id", "re3-0", "--out", "out")
 
@@ -193,3 +221,79 @@ def test_the_development_set_names_5_cases():
 
     assert len(development.scenario_ids) == 5
     assert all(re.fullmatch(r"re3-\d{10}", id) for id in development.scenario_ids)
+
+
+# Each fault of RE3 and its number of cases, from the file lists of the 3 archives.
+RE3_FAULTS = {
+    "RE3-OB": {
+        "adservice_f3": 3,
+        "adservice_f4": 3,
+        "adservice_f5": 3,
+        "cartservice_f1": 3,
+        "currencyservice_f1": 3,
+        "emailservice_f1": 3,
+        "emailservice_f2": 3,
+        "emailservice_f3": 3,
+        "emailservice_f4": 3,
+        "emailservice_f5": 3,
+    },
+    "RE3-SS": {
+        "carts_f1": 4,
+        "carts_f3": 4,
+        "carts_f4": 4,
+        "front-end_f1": 3,
+        "front-end_f2": 3,
+        "front-end_f3": 3,
+        "orders_f1": 3,
+        "orders_f3": 3,
+        "orders_f4": 3,
+    },
+    "RE3-TT": {
+        "ts-auth-service_f1": 4,
+        "ts-auth-service_f2": 4,
+        "ts-auth-service_f3": 4,
+        "ts-auth-service_f4": 3,
+        "ts-route-service_f1": 3,
+        "ts-route-service_f2": 3,
+        "ts-route-service_f3": 6,
+        "ts-route-service_f4": 3,
+    },
+}
+
+
+def fault_ids(system: str, fault: str) -> set[str]:
+    folders = [(fault, repeat) for repeat in range(1, RE3_FAULTS[system][fault] + 1)]
+    if fault == "ts-route-service_f3":
+        folders = [(name, repeat) for name in (fault, f"{fault}_1") for repeat in (1, 2, 3)]
+    paths = [f"{system}/{name}/{repeat}" for name, repeat in folders]
+    return {rcaeval.Case(path, "", "").scenario_id for path in paths}
+
+
+def test_the_two_splits_hold_each_case_one_time():
+    development = ScenarioSet.load(SCENARIO_SETS / "re3-dev.json")
+    held_out = ScenarioSet.load(SCENARIO_SETS / "re3-held-out.json")
+
+    every_id = set().union(
+        *(fault_ids(s, fault) for s, faults in RE3_FAULTS.items() for fault in faults)
+    )
+    assert len(every_id) == 90
+    assert (len(development.scenario_ids), len(held_out.scenario_ids)) == (63, 27)
+    assert {*development.scenario_ids, *held_out.scenario_ids} == every_id
+    assert (development.held_out, held_out.held_out) == (False, True)
+
+
+def test_the_held_out_split_follows_its_rule():
+    """The rule of docs/benchmark.md reads the case names only."""
+    seen = set(ScenarioSet.load(SCENARIO_SETS / "re3-ob-dev.json").scenario_ids)
+    expected = set()
+    for system, faults in RE3_FAULTS.items():
+        allowed = [
+            fault
+            for fault, cases in faults.items()
+            if cases == 3 and not seen & fault_ids(system, fault)
+        ]
+        allowed.sort(key=lambda fault: hashlib.sha256(f"{system}/{fault}".encode()).hexdigest())
+        for fault in allowed[:3]:
+            expected |= fault_ids(system, fault)
+
+    assert set(ScenarioSet.load(SCENARIO_SETS / "re3-held-out.json").scenario_ids) == expected

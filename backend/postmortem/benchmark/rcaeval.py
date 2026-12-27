@@ -20,7 +20,11 @@ from .scenario import Provenance, Scenario, Tier
 DATASET = "RCAEval RE3"
 RECORD_URL = "https://zenodo.org/records/14590730"
 # The md5 of each archive that the Zenodo record publishes.
-ARCHIVE_MD5 = {"RE3-OB.zip": "96947589084348f9d12cba370313458e"}
+ARCHIVE_MD5 = {
+    "RE3-OB.zip": "96947589084348f9d12cba370313458e",
+    "RE3-SS.zip": "467964eddb2a4fef4d6486c4679e749b",
+    "RE3-TT.zip": "ae1eb5906fb4d13a16a6a5e58faaf30b",
+}
 
 # All 5 are faults in the source code, and logs cannot separate them (ADR 0050).
 FAULT_CATEGORIES = {

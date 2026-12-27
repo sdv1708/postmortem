@@ -110,6 +110,22 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ---
 
+# First full Sweep (#87, branch `feature/87-first-full-sweep`)
+
+## Plan
+- [x] Download RE3-SS and RE3-TT to `D:\postmortem-data\rcaeval`. The owner allowed downloads to D:. The md5 of each archive is correct.
+- [x] Convert all 90 cases. Separate code compared the 6,021,307 messages with the archives and found no difference.
+- [x] Fix the held-out split and record it before the run (`docs/benchmark.md`).
+- [x] The `report` command shows the 2 splits apart and together. `sweep` prints no result of one held-out case.
+- [x] Check the restart rule on RE3-SS and RE3-TT, on the development split only.
+- [ ] The owner approves the paid run.
+- [ ] Record the results file.
+
+## Estimate for the paid run
+The mean measured cost is USD 0.00215 for one Investigation (#86), from 6 Investigations on RE3-OB. For 90 cases with 3 repeats, that is USD 0.58. RE3-SS and RE3-TT are not measured, so the probable range is USD 0.60 to 1.50. The first estimate in the ticket was USD 10 to 15.
+
+---
+
 # Sweep (#86, branch `feature/86-sweep`)
 
 ## Plan

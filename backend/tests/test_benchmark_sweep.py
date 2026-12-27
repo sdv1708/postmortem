@@ -318,6 +318,85 @@ def test_each_trajectory_of_a_sweep_opens_on_the_trace_page(sweep, folder):
     assert sorted(each["id"] for each in listed["investigations"]) == [f"{A}-1", f"{A}-2"]
 
 
+def test_a_held_out_set_prints_no_result_of_one_case(folder, provider, capsys):
+    fields = {"name": "held", "description": "1 case.", "held_out": True, "scenario_ids": [A]}
+    (folder / "held.json").write_text(json.dumps(fields))
+    provider.replies = [propose(), propose("emailservice")]
+
+    code = main(
+        ["sweep", "luna.json", "--set", "held.json", "--scenarios", "scenarios"]
+        + ["--repeats", "2", "--out", "sweep"]
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "2 of 2 done" in out
+    assert rows(out)["strict match"][0] == "50.0%"
+    assert A not in out
+
+
+@pytest.fixture
+def report(capsys):
+    def report(*folders):
+        code = main(["report", *folders])
+        return code, *capsys.readouterr()
+
+    return report
+
+
+def test_a_report_shows_the_splits_apart_and_together(sweep, report):
+    sweep(propose(prompt=1000, completion=100), reply(text="?"), ids=(A, B), out="sweeps/dev")
+    sweep(propose("cartservice", prompt=3000, completion=100), ids=(C,), out="sweeps/held-out")
+
+    code, out, _ = report("sweeps/dev", "sweeps/held-out")
+
+    assert code == 0
+    table = rows(out)
+    assert table["metric"] == [
+        "dev",
+        "95% interval",
+        "held-out",
+        "95% interval",
+        "all",
+        "95% interval",
+    ]
+    # 1 of 2, 0 of 1, and 1 of 3.
+    assert table["strict match"][::2] == ["50.0%", "0.0%", "33.3%"]
+    assert table["inconclusive"][::2] == ["50.0%", "0.0%", "33.3%"]
+    assert (
+        "dev: Scenarios: 2. Repeats: 1. Clusters: 2. Outcomes: 1 answered, 1 inconclusive." in out
+    )
+    assert "held-out: Scenarios: 1. Repeats: 1. Clusters: 1. Outcomes: 1 answered." in out
+    assert (
+        "all: Scenarios: 3. Repeats: 1. Clusters: 3. Outcomes: 2 answered, 1 inconclusive." in out
+    )
+    # By hand: 0.00015, then 0.000125 for the default usage, then 0.00035.
+    assert "Total cost: USD 0.000625" in out
+
+
+def test_a_report_of_one_sweep_is_the_table_of_its_command(sweep, report):
+    _, swept, _ = sweep(propose())
+
+    _, out, _ = report("sweep")
+
+    assert out.strip() == swept[swept.index("luna, commit") :].strip()
+
+
+def test_a_report_joins_only_complete_parts_of_one_benchmark(sweep, report):
+    sweep(propose(), out="one")
+    sweep(propose("emailservice"), ids=(B,), out="two", version="rule")
+    sweep(propose(), NO_CREDIT, ids=(B, C), out="half")
+
+    for folders, message in (
+        (("one", "one"), "more than one time"),
+        (("one", "two"), "one version"),
+        (("one", "half"), "has only 1 of 2 results"),
+    ):
+        code, out, err = report(*folders)
+        assert (code, out) == (2, "")
+        assert message in err
+
+
 @pytest.fixture
 def compare(capsys):
     def compare(before, after):
@@ -381,6 +460,27 @@ def test_the_restart_rule_selects_the_earliest_restart(sweep, folder):
     (folder / f"scenarios/evidence/{B}/cartservice.log").write_text(late)
 
     _, out, _ = sweep(ids=(B,), version="rule")
+
+    assert rows(out)["strict match"][0] == "100.0%"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "2024-01-15 21:24:10.000  INFO 1 --- [       Thread-5] ationConfigEmbeddedWebApplicationContext"
+        " : Closing org.springframework.boot.context.embedded.Context@1",
+        "2024-01-15 21:24:10.000  INFO 1 --- [           main] route.RouteApplication"
+        "                   : Starting RouteApplication v1.0 on host",
+        "2024-01-15 21:24:10.000  INFO [carts,,,] 7 --- [           main] sock.cart.CartApplication   "
+        ": Started CartApplication in 146.2 seconds",
+        "npm verb title npm start",
+    ],
+)
+def test_the_restart_rule_knows_the_messages_of_each_system(sweep, folder, message):
+    text = f"2024-01-15T21:23:00Z started order 7\n2024-01-15T21:24:10Z {message}\n"
+    (folder / f"scenarios/evidence/{A}/cartservice.log").write_text(text)
+
+    _, out, _ = sweep(version="rule")
 
     assert rows(out)["strict match"][0] == "100.0%"
 

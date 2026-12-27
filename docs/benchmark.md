@@ -4,7 +4,7 @@ A scenario is one failure case with its evidence and its ground truth. The Inves
 
 ## Get the data
 
-The source is [RCAEval on Zenodo](https://zenodo.org/records/14590730) (CC BY 4.0). Download `RE3-OB.zip` (191 MB) and keep its file name. Git ignores the archive and the default output folder.
+The source is [RCAEval on Zenodo](https://zenodo.org/records/14590730) (CC BY 4.0). Download `RE3-OB.zip` (191 MB), `RE3-SS.zip` (101 MB), and `RE3-TT.zip` (242 MB), and keep their file names. The converted logs of all 90 cases need 1.2 GB. Git ignores the archives and the default output folder.
 
 The copies on Hugging Face and Figshare have no pod name and only whole seconds, so the commands do not read them.
 
@@ -15,21 +15,25 @@ Run each command from `backend/`.
 ```sh
 python -m postmortem.benchmark cases D:/postmortem-data/rcaeval/RE3-OB.zip
 python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
-    --set scenario_sets/re3-ob-dev.json --out D:/postmortem-data/scenarios
+    --out D:/postmortem-data/scenarios
 python -m postmortem.benchmark investigate ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/ID.json \
     answer-1.json answer-2.json --out D:/postmortem-data/score.json
-python -m postmortem.benchmark sweep versions/restart-rule.json --set scenario_sets/re3-ob-dev.json \
-    --repeats 2 --scenarios D:/postmortem-data/scenarios --out D:/postmortem-data/sweeps/rule
-python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule D:/postmortem-data/sweeps/luna
+python -m postmortem.benchmark sweep versions/restart-rule.json --set scenario_sets/re3-dev.json \
+    --repeats 3 --scenarios D:/postmortem-data/scenarios --out D:/postmortem-data/sweeps/rule/dev
+python -m postmortem.benchmark report D:/postmortem-data/sweeps/rule/dev \
+    D:/postmortem-data/sweeps/rule/held-out
+python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
+    D:/postmortem-data/sweeps/luna/dev
 ```
 
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
-- `convert` takes `--set FILE`, or `--id ID` one or more times. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
+- `convert` converts each case of the archive. To select cases, give `--set FILE`, or `--id ID` one or more times. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
 - `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
 - `sweep` runs one version on a set of scenarios and prints its scores with intervals. A version with a live model costs money. See [Run a Sweep](#run-a-sweep).
+- `report` shows the Sweeps of the splits apart and together. It calls no model. See [Report the 2 splits](#report-the-2-splits).
 - `compare` compares 2 Sweeps. It calls no model. See [Compare 2 Sweeps](#compare-2-sweeps).
 
 ## Files of a scenario
@@ -40,10 +44,11 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule D:/postmor
 | `ground_truth/ID.json` | The gold fields and the provenance | The scorer |
 
 - **The id** is `re3-` and 10 digits from a hash of the original case name. The same case always gets the same id.
-- **A log line** is the collection time in UTC, a space, and the original message. The time is necessary: no message in RE3-OB starts with its own ISO time.
+- **A log line** is the collection time in UTC, a space, and the original message. The time is necessary, because many messages have no time of their own.
 - **A message of several lines** has the time on its first line only. A newline at the end of a message does not make a blank line.
-- **The converter skips** each file that is not part of a case. Metrics and traces are out of scope. It also leaves out the pod name and the node name of each line.
-- **No leak:** all 30 RE3-OB cases have the same 10 file names. A search of all 300 logs found no case name and no fault type.
+- **The converter skips** each file that is not part of a case. Metrics and traces are out of scope. It also ignores each `root_cause.txt` file: RE3-SS has 8 of them, and one is a copy of the file of another case. It also leaves out the pod name and the node name of each line.
+- **A second batch** of `ts-route-service_f3` is in the folder `ts-route-service_f3_1` of RE3-TT. It has the same component and the same fault type.
+- **No leak:** a search of the messages of all 90 cases found no case name. It found a fault type such as `f4` only by chance, inside the random text of 2 login tokens. The RE3-OB cases have the same 10 file names. In RE3-SS and RE3-TT the file names differ between cases, because a container with no message has no log.
 
 ## Gold fields
 
@@ -52,7 +57,7 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule D:/postmor
 | `root_cause_component` | The service in the case name. It must be one of the components. |
 | `fault_category` | See the next table |
 | `onset_time` | The injection time |
-| `onset_tolerance_s` | 60. In 26 of the 30 RE3-OB cases a new error message appears, 7 to 42 s after the injection. The other 4 show none. |
+| `onset_tolerance_s` | 60. In 26 of the 30 RE3-OB cases a new error message appears, 7 to 42 s after the injection. The other 4 show none. In the 42 development cases of RE3-SS and RE3-TT, one appears after 4 to 24 s. |
 | `components` | Each container that has a log |
 | `gold_lines` | Null until a person selects them (#100) |
 | `tier` | `real_telemetry` |
@@ -184,14 +189,40 @@ Run the same command again. It keeps each stored result and runs only the Invest
 
 A difference with no spread has an interval of zero width, for example when both versions are always correct. That does not prove that the versions are equal.
 
-## Development Scenario Set
+## Report the 2 splits
 
-`scenario_sets/re3-ob-dev.json` names 5 cases. We selected them before any score existed. They are the first repetition of `cartservice_f1`, `currencyservice_f1`, `emailservice_f2`, `adservice_f4`, and `emailservice_f5`. This set has all 4 faulty services of RE3-OB. It has 4 of the 5 fault types: `f3` is absent. The held-out split (#87) must not contain these cases.
+`report DEV HELD_OUT` needs complete Sweeps of one version with the same repeats, and with no scenario in common. The table has 2 columns for each Sweep, with the folder name as the title, and 2 columns for all scenarios together. The lines below the table show the size, the outcomes, and the total cost of each part. With 1 folder, the table is the same as the table of `sweep`.
+
+## The 2 splits of RE3
+
+We fixed the split on 2026-12-26, before a model ran on RE3-SS or RE3-TT.
+
+| Set file | Cases | Clusters | Use |
+| --- | ---: | ---: | --- |
+| `scenario_sets/re3-dev.json` | 63 | 18 | Find and correct weak points. You can read each result. |
+| `scenario_sets/re3-held-out.json` | 27 (9 for each system) | 9 | Show that the corrections also work on faults that nobody tuned for |
+
+**The rule** reads only the case names. For each system:
+
+1. Take each fault (a component with a fault type) that has exactly 3 cases.
+2. Remove the faults of the 5 cases in `re3-ob-dev.json`, because a model already ran on some of them.
+3. Sort the faults by the SHA-256 of `SYSTEM/FAULT`, such as `RE3-OB/adservice_f3`.
+4. Hold out all cases of the first 3 faults.
+
+A split of single cases would put repeats of one fault on both sides, and tuning on one repeat also fits the others. The cost of our rule is a wide interval: 9 clusters. The faults of `carts` have 4 cases each, so `carts` is not in the held-out split.
+
+**Read no result of one held-out case.** Later tickets read the total of the held-out split only. For a set file with `"held_out": true`, `sweep` prints the number of finished Investigations and not their results. The result files and the Trajectories still exist, so do not open them.
+
+## First Development Scenario Set
+
+`scenario_sets/re3-ob-dev.json` names 5 cases. We selected them before any score existed. They are the first repetition of `cartservice_f1`, `currencyservice_f1`, `emailservice_f2`, `adservice_f4`, and `emailservice_f5`. This set has all 4 faulty services of RE3-OB. It has 4 of the 5 fault types: `f3` is absent. The held-out split does not contain these cases.
 
 ## Known limit: the restart shortcut
 
-In all 30 RE3-OB cases, the faulty service is the only one that logs a start or a shutdown, and only after the injection. The probable reason is that RCAEval injects a fault with a new deployment of that service. An answer that names the restarted service gets the component right with no diagnosis.
+In all 30 RE3-OB cases, the faulty service is the only one that logs a start or a shutdown, and only after the injection. In each development case of RE3-SS and RE3-TT, the faulty service also starts again after the injection, but in RE3-SS other services can restart too. The probable reason is that RCAEval injects a fault with a new deployment of that service. An answer that names the restarted service gets the component right with no diagnosis.
 
-The version `versions/restart-rule.json` is this rule. It searches for start and shutdown messages, and proposes the component and the time of the earliest one. Measured on 2026-12-26: **a strict match on all 30 RE3-OB cases** (interval 72.2% to 100.0%, 10 clusters), with no model and no cost. The Fault Category is always `code_defect`, and the restart comes 8 to 20 s after the injection, so the rule also gets the category and the time right. A score on RE3-OB alone thus does not show a diagnosis. Compare each Sweep on RE3-OB with this version. We wrote the search pattern from the messages of these same 30 cases.
+The version `versions/restart-rule.json` is this rule. It searches for start and shutdown messages, and proposes the component and the time of the earliest one. Measured on 2026-12-26: **a strict match on all 30 RE3-OB cases** (interval 72.2% to 100.0%, 10 clusters), with no model and no cost. The Fault Category is always `code_defect`, and the restart comes 8 to 20 s after the injection, so the rule also gets the category and the time right. A score on RE3-OB alone thus does not show a diagnosis. Compare each Sweep on RE3-OB with this version.
+
+We wrote the search pattern for RE3-OB from the messages of these same 30 cases. For RE3-SS and RE3-TT we used the development split only. On that split, the rule gets a strict match on 71.4% and the correct component on 98.4%. In RE3-SS, many logs start with an earlier restart of the same service, about 11 minutes before the injection. The rule then has the correct component and the wrong time.
 
 We measured this limit and the error delays on the Hugging Face copy, which has the same messages with times rounded to the second.

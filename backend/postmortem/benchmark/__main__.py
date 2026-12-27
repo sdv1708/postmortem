@@ -48,9 +48,12 @@ def _cases(options: argparse.Namespace) -> int:
 
 def _convert(options: argparse.Namespace) -> int:
     with open_archive(options.archive) as archive:
-        for scenario_id in _scenario_ids(options):
+        selected = options.ids or options.set
+        scenario_ids = _scenario_ids(options) if selected else tuple(archive.cases)
+        for scenario_id in scenario_ids:
             scenario = archive.convert(scenario_id, options.out)
-            print(f"{scenario_id}  {len(scenario.components)} logs")
+            print(f"{scenario_id}  {len(scenario.components)} logs", flush=True)
+    print(f"{len(scenario_ids)} cases converted.")
     print(f"Evidence      {options.out / 'evidence'}")
     print(f"Ground truth  {options.out / 'ground_truth'}")
     return 0
@@ -83,6 +86,7 @@ def _sweep(options: argparse.Namespace) -> int:
     cases = {name: _load_case(options.scenarios, name) for name in sorted(_scenario_ids(options))}
     # The score does not read the gold lines, so a later selection must not make a new plan.
     scenarios = tuple(case.model_copy(update={"gold_lines": None}) for case, _ in cases.values())
+    held_out = bool(options.set) and ScenarioSet.load(options.set).held_out
     plan = SweepPlan(version=version, repeats=options.repeats, scenarios=scenarios)
     sweep = Sweep.start(options.out, plan)
     if sweep.results:
@@ -97,6 +101,9 @@ def _sweep(options: argparse.Namespace) -> int:
 
         try:
             for result in sweep.run(investigate_case, code_state(), options.parallel):
+                if held_out:
+                    print(f"{len(sweep.results)} of {len(plan.keys)} done", flush=True)
+                    continue
                 print(
                     f"{result.scenario_id}  repeat {result.repeat}  {result.outcome}"
                     f"{', strict match' if result.strict_match else ''}  Steps {result.steps}"
@@ -105,7 +112,12 @@ def _sweep(options: argparse.Namespace) -> int:
                 )
         except KeyboardInterrupt:
             raise SweepStoppedError("Stopped. Run the same command again to resume.") from None
-    print(f"\n{sweep_report(sweep)}")
+    print(f"\n{sweep_report([sweep])}")
+    return 0
+
+
+def _report(options: argparse.Namespace) -> int:
+    print(sweep_report([Sweep.load(folder) for folder in options.folders]))
     return 0
 
 
@@ -172,18 +184,20 @@ def _positive(text: str) -> int:
     return number
 
 
+def _add_selection(command: argparse.ArgumentParser, required: bool) -> None:
+    choice = command.add_mutually_exclusive_group(required=required)
+    choice.add_argument(
+        "--id", dest="ids", action="append", metavar="ID", help="scenario id; repeat for more"
+    )
+    choice.add_argument("--set", type=Path, help="scenario set file")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m postmortem.benchmark")
     commands = parser.add_subparsers(required=True)
     archive = argparse.ArgumentParser(add_help=False)
     archive.add_argument("archive", type=Path, help="RCAEval RE3 archive, such as RE3-OB.zip")
 
-    selection = argparse.ArgumentParser(add_help=False)
-    choice = selection.add_mutually_exclusive_group(required=True)
-    choice.add_argument(
-        "--id", dest="ids", action="append", metavar="ID", help="scenario id; repeat for more"
-    )
-    choice.add_argument("--set", type=Path, help="scenario set file")
     converted = argparse.ArgumentParser(add_help=False)
     converted.add_argument(
         "--scenarios",
@@ -197,9 +211,10 @@ def _parser() -> argparse.ArgumentParser:
 
     convert = commands.add_parser(
         "convert",
-        parents=[archive, selection],
-        help="convert cases to scenarios with hidden ground truth",
+        parents=[archive],
+        help="convert cases to scenarios with hidden ground truth. The default is each case",
     )
+    _add_selection(convert, required=False)
     convert.add_argument(
         "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
     )
@@ -215,9 +230,10 @@ def _parser() -> argparse.ArgumentParser:
 
     sweep = commands.add_parser(
         "sweep",
-        parents=[selection, converted],
+        parents=[converted],
         help="run or resume one version on a set of scenarios. A live model costs money",
     )
+    _add_selection(sweep, required=True)
     sweep.add_argument("version", type=Path, help="version file, such as versions/gpt-6-luna.json")
     sweep.add_argument(
         "--repeats", type=_positive, default=1, help="Investigations of each scenario (1)"
@@ -229,6 +245,12 @@ def _parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True, help="folder of the Sweep. An existing one resumes"
     )
     sweep.set_defaults(command=_sweep)
+
+    report = commands.add_parser(
+        "report", help="show the Sweeps of the splits apart and together, with no model"
+    )
+    report.add_argument("folders", type=Path, nargs="+", metavar="FOLDER", help="Sweep folder")
+    report.set_defaults(command=_report)
 
     compare = commands.add_parser(
         "compare", help="compare 2 Sweeps with paired differences, with no model"
