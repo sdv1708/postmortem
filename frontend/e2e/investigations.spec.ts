@@ -77,7 +77,7 @@ test("shows a failed investigation and its attempts", async ({ page }) => {
   await page.goto("/investigations");
   const failed = row(page, "rate-limited");
   await expect(failed).toContainText("Failed");
-  await expect(failed).toContainText("The model call failed after 5 attempts");
+  await expect(failed).toContainText("The model call failed. Attempts: 5.");
 
   await failed.getByRole("link").click();
   const result = page.getByRole("region", { name: "Result" });

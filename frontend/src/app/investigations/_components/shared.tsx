@@ -52,4 +52,4 @@ export function formatDuration(seconds: number): string {
 export const formatSaved = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-export const formatCode = (code: string) => code.replaceAll("_", " ");
+export const formatCategory = (category: string) => category.replaceAll("_", " ");

@@ -39,33 +39,32 @@ class OpenAIModel:
         # The key goes into a header, so an unsupported scheme must fail before a request.
         if urlsplit(base_url).scheme not in {"http", "https"}:
             raise ValueError(f"The base URL {base_url!r} does not start with http:// or https://.")
-        if not api_key:
+        self._api_key = (api_key or "").strip()
+        if not self._api_key:
             raise ValueError("No API key is set. Set POSTMORTEM_LLM_API_KEY.")
+        if not (self._api_key.isascii() and self._api_key.isprintable()):
+            raise ValueError("POSTMORTEM_LLM_API_KEY has a character that a header cannot hold.")
         self._model = model
         self._entry = load_model_entry(model)
         # A retry inside the package would have no record.
         self._client = OpenAI(
-            base_url=base_url, api_key=api_key, max_retries=0, timeout=_TIMEOUT_S
+            base_url=base_url, api_key=self._api_key, max_retries=0, timeout=_TIMEOUT_S
         )
 
     def next_turn(self, prefix: StaticPrefix, steps: Sequence[Step]) -> ModelTurn:
         started = time.monotonic()
         try:
-            body = self._send(prefix, steps)
+            body = self._send(prefix, steps, started)
         except (OpenAIError, httpx2.HTTPError, ValueError) as error:
-            code, can_retry = _classify(error)
             call = ModelCall(model=self._model, latency_s=_since(started))
             if isinstance(error, APIStatusError):
                 message, retry_after_s = error, _retry_after_s(error.response.headers)
             else:
                 message, retry_after_s = error.__cause__ or error, None
-            raise ModelCallError(
-                _failed(call, code, message), can_retry=can_retry, retry_after_s=retry_after_s
-            ) from error
+            raise self._error(call, _error_code(error), message, retry_after_s) from error
         return self._read(body, _since(started))
 
-    def _send(self, prefix: StaticPrefix, steps: Sequence[Step]) -> bytes:
-        started = time.monotonic()
+    def _send(self, prefix: StaticPrefix, steps: Sequence[Step], started: float) -> bytes:
         with self._client.chat.completions.with_streaming_response.create(
             model=self._model,
             messages=list(_messages(prefix, steps)),
@@ -99,26 +98,46 @@ class OpenAIModel:
         call = ModelCall(model=self._model, latency_s=latency_s)
         try:
             completion = ChatCompletion.construct(**from_json(body))
+            if completion.usage is None:
+                # Some endpoints send an error with the status 200.
+                problem = getattr(completion, "error", None)
+                raise ValueError(problem or "The reply has no usage, so its cost is not known.")
+            choice = completion.choices[0] if completion.choices else None
             call = ModelCall(
                 model=completion.model or self._model,
                 latency_s=latency_s,
+                stop_reason=(choice.finish_reason or "unknown") if choice else None,
                 **self._usage(completion.usage),
             )
-            choice = completion.choices[0]
-            call = call.model_copy(update={"stop_reason": choice.finish_reason or "unknown"})
-            if choice.finish_reason != "length":
-                return ModelTurn(
-                    text=choice.message.content or choice.message.refusal or "",
-                    tool_calls=tuple(
-                        ToolCall(name=each.function.name, input=_arguments(each.function.arguments))
-                        for each in choice.message.tool_calls or ()
-                    ),
-                    model_calls=(call,),
-                )
+            if call.stop_reason == "length":
+                message = f"The output stopped at a token limit: {call.output_tokens:,} tokens."
+                raise self._error(call, ErrorCode.OUTPUT_TRUNCATED, message)
+            return ModelTurn(
+                text=choice.message.content or choice.message.refusal or "",
+                tool_calls=tuple(
+                    ToolCall(name=each.function.name, input=_arguments(each.function.arguments))
+                    for each in choice.message.tool_calls or ()
+                ),
+                model_calls=(call,),
+            )
         except (AttributeError, LookupError, TypeError, ValueError) as error:
-            raise ModelCallError(_failed(call, ErrorCode.REPLY_UNUSABLE, error)) from error
-        message = f"The output stopped at a token limit, after {call.output_tokens:,} tokens."
-        raise ModelCallError(_failed(call, ErrorCode.OUTPUT_TRUNCATED, message))
+            raise self._error(call, ErrorCode.REPLY_UNUSABLE, error) from error
+
+    def _error(
+        self,
+        call: ModelCall,
+        code: ErrorCode,
+        message: BaseException | str,
+        retry_after_s: float | None = None,
+    ) -> ModelCallError:
+        # A provider can repeat the key, and it can send half of a UTF-16 pair, which a file
+        # cannot hold.
+        text = (str(message) or repr(message)).replace(self._api_key, "[API key]")
+        text = text.encode("utf-8", "replace").decode()
+        if len(text) > _ERROR_CHARS:
+            text = f"{text[:_ERROR_CHARS]}..."
+        failed = call.model_copy(update={"error_code": code, "error_message": text})
+        return ModelCallError(failed, retry_after_s)
 
     def _usage(self, usage: Any) -> dict[str, Any]:
         details = usage.prompt_tokens_details
@@ -135,14 +154,6 @@ def _since(started: float) -> float:
     return round(time.monotonic() - started, 3)
 
 
-def _failed(call: ModelCall, code: ErrorCode, message: BaseException | str) -> ModelCall:
-    # A provider can send half of a UTF-16 pair, which a file cannot hold.
-    text = (str(message) or repr(message)).encode("utf-8", "replace").decode()
-    if len(text) > _ERROR_CHARS:
-        text = f"{text[:_ERROR_CHARS]}..."
-    return call.model_copy(update={"error_code": code, "error_message": text})
-
-
 def _arguments(text: str) -> dict[str, Any] | str:
     """Return the input of a tool call, or the text itself if it is not a JSON object."""
     try:
@@ -152,20 +163,19 @@ def _arguments(text: str) -> dict[str, Any] | str:
     return value if isinstance(value, dict) else text
 
 
-def _classify(error: Exception) -> tuple[ErrorCode, bool]:
-    """Return the error code, and True if a later attempt can succeed."""
+def _error_code(error: Exception) -> ErrorCode:
     match error:
         case APITimeoutError() | httpx2.TimeoutException() | APIStatusError(status_code=408):
-            return ErrorCode.TIMEOUT, True
+            return ErrorCode.TIMEOUT
         case APIConnectionError() | httpx2.HTTPError():
-            return ErrorCode.CONNECTION_FAILED, True
+            return ErrorCode.CONNECTION_FAILED
         case APIStatusError(code="insufficient_quota"):
-            return ErrorCode.QUOTA_SPENT, False
+            return ErrorCode.QUOTA_SPENT
         case APIStatusError(status_code=429):
-            return ErrorCode.RATE_LIMITED, True
+            return ErrorCode.RATE_LIMITED
         case APIStatusError(status_code=status) if status >= 500:
-            return ErrorCode.PROVIDER_ERROR, True
-    return ErrorCode.REQUEST_REJECTED, False
+            return ErrorCode.PROVIDER_ERROR
+    return ErrorCode.REQUEST_REJECTED
 
 
 def _retry_after_s(headers: Mapping[str, str]) -> float | None:
@@ -178,7 +188,7 @@ def _retry_after_s(headers: Mapping[str, str]) -> float | None:
     ):
         try:
             wait_s = read()
-        except (ValueError, OverflowError):
+        except (ValueError, OSError, OverflowError):
             continue
         if 0 < wait_s < math.inf:
             return wait_s

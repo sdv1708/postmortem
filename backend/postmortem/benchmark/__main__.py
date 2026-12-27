@@ -71,7 +71,7 @@ def _investigate(options: argparse.Namespace) -> int:
     print_trajectory(trajectory)
     print(f"Trajectory saved to {path}\n")
     if isinstance(trajectory.result, Failed):
-        print("No score: a failed Investigation has no answer.")
+        print("No score: a Failed Investigation has no Answer.")
         return 1
     answer = Answer.from_result(scenario.id, trajectory.result)
     _print(total_scores({path.name: score(answer, scenario)}, scenario))

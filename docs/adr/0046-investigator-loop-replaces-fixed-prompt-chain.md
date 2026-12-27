@@ -20,6 +20,7 @@ Measured on commit `bb978a6`, recorded in `tasks/architecture-review.md`:
 - A Finding is recorded only when it passes 3 checks: its citations exist, its stated order of events agrees with the evidence times, and a model from a second family judges that the cited lines support it.
 - The Falsifier runs on a model family that the Investigator does not use, with a fresh context and its own tool access.
 - One Investigation has a limit of 40 tool calls and 10 minutes. At a limit, the result is an **Inconclusive Investigation** with the best-supported hypotheses and the Evidence Gaps. The system does not force an answer.
+- A **Failed Investigation** is a different end: the model calls failed, or the model made 5 malformed tool calls. It says nothing about the evidence, so a score must not count it as inconclusive.
 - Each Investigation records its full **Trajectory**.
 
 ## Considered options

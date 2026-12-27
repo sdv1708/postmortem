@@ -71,7 +71,7 @@ All 5 types are faults in the source code, and logs cannot separate them. So the
 - The command saves the Trajectory as `ID-TIME.json` in the Trajectory folder, so it opens on the trace page. A new Investigation does not replace an earlier one.
 - The Investigator gets the evidence files only. The command gives the ground truth to the scorer.
 - A missing log, a wrong setting, or a Trajectory folder that cannot exist stops the command before the first call.
-- A Failed Investigation has no answer, so the command prints no score. It saves the Trajectory and ends with exit code 1.
+- A Failed Investigation has no Answer, so the command prints no score. It saves the Trajectory and ends with exit code 1.
 - A saved Trajectory replays with no API key: `python -m postmortem.investigation replay TRAJECTORY LOG...`
 
 ## Score an answer

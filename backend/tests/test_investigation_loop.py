@@ -234,7 +234,7 @@ def test_a_failure_is_not_inconclusive_when_the_time_is_also_over(tools):
     trajectory = investigate(model, tools, clock=model.clock)
 
     assert trajectory.result == Failed(
-        code=ErrorCode.TIMEOUT, reason="The model call failed after 1 attempt: No data."
+        code=ErrorCode.TIMEOUT, reason="The model call failed. Attempts: 1. Last error: No data."
     )
 
 
@@ -245,6 +245,13 @@ def test_malformed_calls_count_across_steps(tools):
 
     assert len(trajectory.steps) == 3
     assert trajectory.result.code is ErrorCode.MALFORMED_TOOL_CALLS
+
+
+def test_no_call_runs_after_the_last_malformed_call(tools):
+    trajectory = investigate(ScriptedModel([turn(*[MALFORMED] * 30)]), tools)
+
+    assert calls_run(trajectory) == 5
+    assert isinstance(trajectory.result, Failed)
 
 
 def test_a_rejected_input_is_not_a_malformed_call(tools):

@@ -147,7 +147,7 @@ def test_run_does_not_replace_its_own_script(run, tmp_path):
     assert script.read_text() == Path(SCRIPT).read_text()
 
 
-@pytest.mark.parametrize("name", ["deploy-ambiguity.json", "no-conclusion.json"])
+@pytest.mark.parametrize("name", ["deploy-ambiguity.json", "no-conclusion.json", "rate-limited.json"])
 def test_the_recorded_fixtures_still_replay(run, name):
     code, _, err = run("replay", str(BACKEND / "tests/fixtures/trajectories" / name), *LOGS)
 

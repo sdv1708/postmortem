@@ -1,4 +1,4 @@
-"""The interface between the Investigation loop and a model (ADR 0048)."""
+"""The interface between the Investigation loop and a model, with its retries (ADR 0048)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,12 @@ import random
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
-from .records import ModelCall, ModelTurn, Record, Step
+from .records import ErrorCode, ModelCall, ModelTurn, Record, Step
 
 MAX_ATTEMPTS = 5
 _FIRST_WAIT_S = 2
+# The same request would get the same error again.
+_FINAL = {ErrorCode.QUOTA_SPENT, ErrorCode.REQUEST_REJECTED}
 
 
 class ToolDefinition(Record):
@@ -35,18 +37,15 @@ class ModelClient(Protocol):
 
 
 class ModelCallError(RuntimeError):
-    """One attempt gave no turn that the loop can use."""
+    """One attempt gave no turn that the loop can use. The record needs an error code."""
 
-    def __init__(
-        self, call: ModelCall, *, can_retry: bool = True, retry_after_s: float | None = None
-    ) -> None:
+    def __init__(self, call: ModelCall, retry_after_s: float | None = None) -> None:
         super().__init__(call.error_message)
         self.call = call
-        self.can_retry = can_retry
         self.retry_after_s = retry_after_s
 
 
-def next_turn(
+def call_model(
     model: ModelClient,
     prefix: StaticPrefix,
     steps: Sequence[Step],
@@ -54,26 +53,29 @@ def next_turn(
     sleep: Callable[[float], None],
 ) -> ModelTurn:
     """Return the next turn with a record of each attempt, or a turn with only failed attempts."""
-    failed: list[ModelCall] = []
+    calls: list[ModelCall] = []
     while True:
         try:
             turn = model.next_turn(prefix, steps)
         except ModelCallError as error:
-            attempt = len(failed) + 1
-            failed.append(error.call.model_copy(update={"attempt": attempt}))
+            calls.append(error.call)
             wait_s = error.retry_after_s
             if wait_s is None:
                 # Random, so that parallel Investigations do not all retry at the same time.
-                wait_s = _FIRST_WAIT_S * 2 ** (attempt - 1) * random.uniform(0.5, 1)
-            if not error.can_retry or attempt == MAX_ATTEMPTS or wait_s >= seconds_left():
-                return ModelTurn(model_calls=tuple(failed))
-            sleep(wait_s)
-        else:
-            if not failed:
-                return turn
-            (call,) = turn.model_calls
-            last = call.model_copy(update={"attempt": len(failed) + 1})
-            return turn.model_copy(update={"model_calls": (*failed, last)})
+                wait_s = _FIRST_WAIT_S * 2 ** (len(calls) - 1) * random.uniform(0.5, 1)
+            if (
+                error.call.error_code not in _FINAL
+                and len(calls) < MAX_ATTEMPTS
+                and wait_s < seconds_left()
+            ):
+                sleep(wait_s)
+                continue
+            turn = ModelTurn()
+        numbered = (
+            call.model_copy(update={"attempt": number})
+            for number, call in enumerate((*calls, *turn.model_calls), start=1)
+        )
+        return turn.model_copy(update={"model_calls": tuple(numbered)})
 
 
 class ScriptEndedError(ValueError):

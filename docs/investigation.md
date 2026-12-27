@@ -31,7 +31,7 @@ python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.j
 | 10 minutes passed | Inconclusive Investigation, with the reason |
 | A turn has no tool call | Inconclusive Investigation, with the reason |
 | The model call fails and no retry is left | Failed Investigation, with the error code and the reason |
-| 5 tool calls are malformed | Failed Investigation, with the code `malformed_tool_calls` and the reason |
+| The model made 5 malformed tool calls | Failed Investigation, with the code `malformed_tool_calls` and the reason |
 
 A Failed Investigation says nothing about the evidence. Its Trajectory keeps each Step up to the failure.
 
@@ -86,9 +86,9 @@ A malformed call has arguments that are not a JSON object. It returns a tool err
 An attempt that fails does not end the Investigation. The loop sends the same request again, so the model never sees the error.
 
 - One turn has 5 attempts at most.
-- The loop waits the time that the provider sends (`retry-after-ms` or `retry-after`). Without that time, the longest wait is 2 s, then 4 s, 8 s, and 16 s. The real wait is a random time from half of that value to all of it.
+- The loop waits the time that the provider sends (`retry-after-ms` or `retry-after`). If that time is absent, 0, or not valid, the longest wait is 2 s, then 4 s, 8 s, and 16 s. The real wait is a random time from half of that value to all of it.
 - If the wait does not end before the 10-minute limit, the Investigation fails immediately.
-- An attempt has a limit of 60 s with no data. If data still arrives after 60 s in total, the attempt also ends.
+- An attempt has a limit of 60 s with no data. If the reply still arrives after 60 s in total, the attempt also ends.
 
 | Error code | Cause | Retry |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ An attempt that fails does not end the Investigation. The loop sends the same re
 | `connection_failed` | No connection, or the connection closed before the full reply | Yes |
 | `provider_error` | HTTP 500 or higher | Yes |
 | `output_truncated` | The output stopped at the token limit. The loop does not use a part of it. | Yes |
-| `reply_unusable` | The reply does not have the Chat Completions format | Yes |
+| `reply_unusable` | The reply does not have the Chat Completions format, or it has no token usage, so its cost is not known | Yes |
 | `quota_spent` | The account has no credit left | No |
 | `request_rejected` | Each other HTTP error, such as a wrong key | No |
 | `malformed_tool_calls` | The limit of malformed calls. This is the code of a result, not of an attempt. | No |
@@ -115,10 +115,10 @@ Each attempt has one record in its Step. If each attempt fails, the last Step ho
 | `cached_tokens` | Input tokens that the provider read from its cache |
 | `cache_write_tokens` | Input tokens that the provider wrote to its cache. The Luna and Terra models have a separate price for them. |
 | `output_tokens` | The tokens that the model wrote |
-| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length`. It is `unknown` if the provider gave none, and null if no reply arrived. |
+| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length`. It is `unknown` if the provider gave none, and null if no usable reply arrived. |
 | `cost_usd` | The cost of the call, from the price table |
 | `error_code` | The code from the table above, or null if the attempt gave a turn |
-| `error_message` | The first 500 characters of the error |
+| `error_message` | The first 500 characters of the error, with the API key removed |
 
 An attempt with no usage from the provider has 0 tokens and a cost of 0. A provider can still bill an attempt that timed out, so the total can be too low.
 

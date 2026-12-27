@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { api, type Investigation, type InvestigationStep } from "@/lib/api";
 import {
-  formatCode,
+  formatCategory,
   formatDuration,
   formatSaved,
   LoadError,
@@ -116,7 +116,7 @@ function Result({ investigation }: { investigation: Investigation }) {
             <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
               <Field label="Component">{investigation.result.component}</Field>
               <Field label="Fault category">
-                {formatCode(investigation.result.fault_category)}
+                {formatCategory(investigation.result.fault_category)}
               </Field>
               <Field label="Onset time">
                 <time className="font-mono tabular-nums">{investigation.result.onset_time}</time>

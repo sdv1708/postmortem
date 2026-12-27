@@ -332,7 +332,7 @@ The human who reads the case file, answers **Evidence Requests**, and finalizes 
 _Avoid_: reviewer as a name for any model role
 
 ### Step
-One model turn inside an **Investigation**, together with the tool calls that the turn makes.
+One model turn inside an **Investigation**, together with the tool calls that the turn makes. If the model calls fail, the last Step holds only the failed attempts.
 
 ### Trajectory
 The ordered record of every **Step** of one **Investigation**, kept so that the Investigation can be audited and replayed.
@@ -371,7 +371,7 @@ A question from the **Investigator** to the **Reviewer** that names evidence whi
 An **Investigation** that reached its limits with no RCA Hypothesis that survived the **Falsifier**. It reports the best-supported hypotheses and the Evidence Gaps, and it names no cause.
 
 ### Failed Investigation
-An **Investigation** that stopped on an error, such as a provider that did not answer. It has an error code and its **Trajectory**, and it says nothing about the evidence, so it has no **Answer**.
+An **Investigation** that stopped on an error: the model calls failed, or the model made too many malformed tool calls. It has an error code and its **Trajectory**, and it says nothing about the evidence, so it has no **Answer**.
 _Avoid_: Inconclusive Investigation (that one read the evidence and reached a limit)
 
 ### Scenario

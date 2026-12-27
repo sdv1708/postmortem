@@ -57,9 +57,11 @@ def run(tmp_path, provider, waits):
         store.ingest("api.log", io.BytesIO(LOG))
         tools = InvestigationTools(store, components=["api", "db"])
 
-        def run(*replies, model: str = "gpt-6-luna", limits: Limits = Limits()) -> Trajectory:
+        def run(
+            *replies, model="gpt-6-luna", api_key="test-key", limits=Limits()
+        ) -> Trajectory:
             provider.replies = list(replies)
-            client = OpenAIModel(provider.base_url, "test-key", model)
+            client = OpenAIModel(provider.base_url, api_key, model)
             return investigate(client, tools, limits, sleep=waits.append)
 
         yield run
@@ -216,8 +218,10 @@ def test_a_rate_limit_is_retried_after_the_time_that_the_provider_sends(run, pro
         ({"Retry-After": "nan"}, pytest.approx(1.5, abs=0.5)),
         ({"Retry-After": "soon"}, pytest.approx(1.5, abs=0.5)),
         ({"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, pytest.approx(1.5, abs=0.5)),
+        # Windows cannot convert a local time before 1970.
+        ({"Retry-After": "Thu, 01 Jan 1960 00:00:00"}, pytest.approx(1.5, abs=0.5)),
     ],
-    ids=["ms", "seconds", "absent", "zero", "nan", "text", "past"],
+    ids=["ms", "seconds", "absent", "zero", "nan", "text", "past", "before 1970"],
 )
 def test_the_wait_follows_the_retry_time_of_the_provider(run, waits, headers, wait_s):
     run(Http(429, error("Slow down."), headers), reply(PROPOSE))
@@ -281,6 +285,37 @@ def test_a_reply_that_is_not_usable_is_retried(run, answer):
     assert errors(trajectory) == [(1, ErrorCode.REPLY_UNUSABLE), (2, None)]
 
 
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ({"error": {"message": "Insufficient credits", "code": 402}}, "Insufficient credits"),
+        (without("usage"), "no usage"),
+    ],
+)
+def test_a_reply_that_is_not_usable_records_a_clear_reason(run, answer, message):
+    assert message in run(answer, reply(PROPOSE)).model_calls[0].error_message
+
+
+def test_the_api_key_never_reaches_the_trajectory(run, provider):
+    trajectory = run(Http(401, error("Wrong key: test-key")))
+
+    assert trajectory.result.code is ErrorCode.REQUEST_REJECTED
+    assert "test-key" not in trajectory.model_dump_json()
+
+
+def test_space_around_the_api_key_is_removed(run, provider):
+    run(reply(PROPOSE), api_key=" test-key\r\n")
+
+    assert provider.requests[0]["headers"]["authorization"] == "Bearer test-key"
+
+
+def test_an_api_key_that_a_header_cannot_hold_is_rejected_and_not_shown():
+    with pytest.raises(ValueError, match="POSTMORTEM_LLM_API_KEY") as raised:
+        OpenAIModel("http://127.0.0.1/v1", "sk-one\nsk-two", "gpt-6-luna")
+
+    assert "sk-one" not in str(raised.value)
+
+
 def test_an_output_that_stopped_at_the_token_limit_is_not_an_answer(run, provider):
     # The call looks complete, but the model could have more to say.
     trajectory = run(
@@ -329,7 +364,7 @@ def test_a_spent_retry_budget_ends_the_investigation_as_failed(run, provider, wa
 
     assert trajectory.result == Failed(
         code=ErrorCode.PROVIDER_ERROR,
-        reason="The model call failed after 5 attempts: Error code: 500 - Internal error.",
+        reason="The model call failed. Attempts: 5. Last error: Error code: 500 - Internal error.",
     )
     assert len(provider.requests) == 6
     assert len(waits) == 4

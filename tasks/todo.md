@@ -120,6 +120,9 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ## Review
 - The loop owns the retries, and the adapter only classifies an error. The loop knows the 10-minute limit, and the second adapter (#94) needs no retry code.
+- Three reviews (standards, spec, correctness) checked the first commit. The most important defect: an API key with a space at its end went into the saved Trajectory. The second commit fixes it, and each other defect except the slow error body below.
+- "Malformed" means arguments that are not a JSON object. A call with a wrong field counts only as one of the 40 calls.
+- Accepted: the total limit of 60 s does not cover the body of an HTTP error, because the `openai` package reads it. Each wait for data still has the limit of 60 s.
 - No paid run was necessary. The tests use a local fake provider, so no live rate limit tested this.
 - An error in a tool (a defect, or a full disk) still ends the command and loses the Trajectory. The ticket is about provider errors only.
 - For #86: a Failed Investigation has no Answer. The Sweep must count it in the failure rate and keep it in the total.

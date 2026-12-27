@@ -129,11 +129,6 @@ class Step(Record):
     def ended_s(self) -> float:
         return self.times_s[-1]
 
-    @property
-    def malformed_calls(self) -> int:
-        """The malformed calls that got a tool error."""
-        return sum(isinstance(call.input, str) for call, _ in zip(self.turn.tool_calls, self.results))
-
 
 class Limits(Record):
     tool_calls: int = Field(default=40, ge=1)

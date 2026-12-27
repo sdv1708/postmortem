@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 
-from .model_client import ModelClient, StaticPrefix, next_turn
+from .model_client import ModelClient, StaticPrefix, call_model
 from .records import ErrorCode, Failed, Inconclusive, Limits, ModelTurn, Step, Trajectory
 from .tools import EVIDENCE_TAGS, InvestigationTools
 
@@ -37,11 +37,12 @@ def investigate(
         return round(clock() - started, 3)
 
     steps: list[Step] = []
-    calls_left = limits.tool_calls
+    calls_left, malformed_left = limits.tool_calls, limits.malformed_calls
     result = None
     while result is None:
-        turn = next_turn(model, prefix, tuple(steps), lambda: limits.seconds - elapsed(), sleep)
-        # A replay supplies the clock from times_s, so each reading must go into it.
+        turn = call_model(model, prefix, tuple(steps), lambda: limits.seconds - elapsed(), sleep)
+        # A replay supplies the clock from times_s, so each reading must go into it. Only a retry
+        # reads the clock before this line, and a replay makes no retry.
         results, times = [], [elapsed()]
         for call in turn.tool_calls[:calls_left]:
             if times[-1] >= limits.seconds:
@@ -49,34 +50,33 @@ def investigate(
             output, result = tools.run(call)
             results.append(output)
             times.append(elapsed())
-            if result:
+            malformed_left -= isinstance(call.input, str)
+            if result or not malformed_left:
                 break
         calls_left -= len(results)
         steps.append(Step(turn=turn, results=tuple(results), times_s=tuple(times)))
-        result = result or _stopped(steps, limits, calls_left)
+        result = result or _stopped(steps[-1], limits, calls_left, malformed_left)
     return Trajectory(limits=limits, steps=tuple(steps), result=result)
 
 
-def _stopped(steps: Sequence[Step], limits: Limits, calls_left: int) -> Failed | Inconclusive | None:
-    turn = steps[-1].turn
-    attempts = turn.model_calls
+def _stopped(
+    step: Step, limits: Limits, calls_left: int, malformed_left: int
+) -> Failed | Inconclusive | None:
+    attempts = step.turn.model_calls
     if attempts and attempts[-1].error_code:
-        count = f"{len(attempts)} attempt{'' if len(attempts) == 1 else 's'}"
-        return Failed(
-            code=attempts[-1].error_code,
-            reason=f"The model call failed after {count}: {attempts[-1].error_message}",
+        reason = (
+            f"The model call failed. Attempts: {len(attempts)}."
+            f" Last error: {attempts[-1].error_message}"
         )
-    if sum(step.malformed_calls for step in steps) >= limits.malformed_calls:
-        return Failed(
-            code=ErrorCode.MALFORMED_TOOL_CALLS,
-            reason=f"The Investigation reached its limit of {limits.malformed_calls} malformed"
-            " tool calls.",
-        )
-    if steps[-1].ended_s >= limits.seconds:
+        return Failed(code=attempts[-1].error_code, reason=reason)
+    if not malformed_left:
+        reason = f"The model made {limits.malformed_calls} malformed tool calls."
+        return Failed(code=ErrorCode.MALFORMED_TOOL_CALLS, reason=reason)
+    if step.ended_s >= limits.seconds:
         reason = f"The Investigation reached its limit of {limits.seconds / 60:g} minutes."
     elif not calls_left:
         reason = f"The Investigation reached its limit of {limits.tool_calls} tool calls."
-    elif not turn.tool_calls:
+    elif not step.turn.tool_calls:
         reason = "The model stopped: its last turn has no tool call."
     else:
         return None
