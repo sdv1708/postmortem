@@ -27,6 +27,10 @@ class ModelClient(Protocol):
         ...
 
 
+class ModelCallError(RuntimeError):
+    """The provider gave no turn that the loop can use."""
+
+
 class ScriptEndedError(ValueError):
     """The script has no turn left, and the Investigation did not end."""
 

@@ -1,6 +1,6 @@
 # Benchmark scenarios
 
-A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. Code scores each answer, and no model takes part. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
+A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. Code scores each answer, and no model takes part in the score. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
 
 ## Get the data
 
@@ -16,6 +16,7 @@ Run each command from `backend/`.
 python -m postmortem.benchmark cases D:/postmortem-data/rcaeval/RE3-OB.zip
 python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
     --set scenario_sets/re3-ob-dev.json --out D:/postmortem-data/scenarios
+python -m postmortem.benchmark investigate ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/ID.json \
     answer-1.json answer-2.json --out D:/postmortem-data/score.json
 ```
@@ -23,6 +24,7 @@ python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/I
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
 - `convert` takes `--set FILE`, or `--id ID` one or more times. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
+- `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
 
 ## Files of a scenario
@@ -60,6 +62,16 @@ python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/I
 | `f5` | Missing exception handlers | `code_defect` |
 
 All 5 types are faults in the source code, and logs cannot separate them. So the Fault Category does not separate answers on RE3.
+
+## Investigate a scenario
+
+`investigate` runs one [Investigation](investigation.md) with the [configured model](investigation.md#live-model) on the evidence of a scenario. It prints each Step with its model call, the result, the total cost, and the score table. The printed total cost is the exact sum of the printed records.
+
+- `--scenarios` is the folder that `convert` wrote. The default is `.benchmark`.
+- The command saves the Trajectory as `ID-TIME.json` in the Trajectory folder, so it opens on the trace page. A new Investigation does not replace an earlier one.
+- The Investigator gets the evidence files only. The command gives the ground truth to the scorer.
+- A missing log, a wrong setting, or a Trajectory folder that cannot exist stops the command before the first call.
+- A saved Trajectory replays with no API key: `python -m postmortem.investigation replay TRAJECTORY LOG...`
 
 ## Score an answer
 

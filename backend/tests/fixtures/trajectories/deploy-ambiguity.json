@@ -18,7 +18,8 @@
               "cursor": null
             }
           }
-        ]
+        ],
+        "model_calls": []
       },
       "results": [
         {
@@ -54,7 +55,8 @@
               "cursor": null
             }
           }
-        ]
+        ],
+        "model_calls": []
       },
       "results": [
         {
@@ -91,7 +93,8 @@
               ]
             }
           }
-        ]
+        ],
+        "model_calls": []
       },
       "results": [
         {
@@ -127,7 +130,8 @@
               ]
             }
           }
-        ]
+        ],
+        "model_calls": []
       },
       "results": [
         {

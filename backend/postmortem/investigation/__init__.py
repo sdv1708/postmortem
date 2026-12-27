@@ -1,5 +1,6 @@
 from .loop import ReplayError, investigate, replay
 from .model_client import (
+    ModelCallError,
     ModelClient,
     ScriptedModel,
     ScriptEndedError,
@@ -12,6 +13,7 @@ from .records import (
     Hypothesis,
     Inconclusive,
     Limits,
+    ModelCall,
     ModelTurn,
     Record,
     Step,
@@ -29,6 +31,8 @@ __all__ = [
     "Inconclusive",
     "InvestigationTools",
     "Limits",
+    "ModelCall",
+    "ModelCallError",
     "ModelClient",
     "ModelTurn",
     "Record",

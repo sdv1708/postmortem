@@ -2,7 +2,7 @@
 
 An Investigation is a loop. In each Step, the model returns one turn, and the loop runs the tool calls of that turn on the evidence store. The loop ends with a hypothesis or as an Inconclusive Investigation. The decisions are in [ADR 0046](adr/0046-investigator-loop-replaces-fixed-prompt-chain.md) (the loop), [ADR 0048](adr/0048-own-model-loop-and-context-management.md) (the model client), and [ADR 0049](adr/0049-typed-tools-only-no-sql-or-python-tool.md) (the tools).
 
-At this time the only model client is a scripted model: it returns prepared turns, so no command needs an API key.
+Two model clients exist. A scripted model returns prepared turns, so it needs no API key. The [live model](#live-model) calls a provider, and each call costs money.
 
 ## Commands
 
@@ -31,7 +31,7 @@ python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.j
 | 10 minutes passed | Inconclusive Investigation, with the reason |
 | A turn has no tool call | Inconclusive Investigation, with the reason |
 
-A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so a provider adapter must set its own timeout.
+A rejected call counts as a call. The loop reads the clock when a turn arrives and after each call, and it starts no call after a limit. It does not stop a model call that is in progress, so the live model gives up after 60 s with no data from the provider.
 
 ## Tools
 
@@ -59,9 +59,40 @@ A rejected call counts as a call. The loop reads the clock when a turn arrives a
 | `network_fault` | Messages between components are late or lost. |
 | `dependency_failure` | A service outside the system fails. |
 
+## Live model
+
+`python -m postmortem.benchmark investigate` runs an Investigation with a live model on one scenario, then scores it. See [Benchmark scenarios](benchmark.md#investigate-a-scenario).
+
+| Setting | Meaning |
+| --- | --- |
+| `POSTMORTEM_LLM_BASE_URL` | An endpoint that accepts the OpenAI Chat Completions format |
+| `POSTMORTEM_LLM_API_KEY` | The key of that endpoint. For an endpoint with no key, set any text. |
+| `POSTMORTEM_LLM_MODEL` | A model name that has an entry in `backend/models.json` |
+
+- `backend/models.json` holds the price of each model in USD for 1,000,000 tokens, and the `reasoning_effort` that a model needs. To use another model, add an entry. A model with no entry stops the command before a call.
+- We read the prices from the [OpenAI pricing page](https://developers.openai.com/api/docs/pricing) on 2026-12-26. The table does not have the higher price of the Luna and Terra models for a prompt of more than 272,000 tokens.
+- `gpt-6-luna` calls tools in this format only with `reasoning_effort` set to `none`. `gpt-6.1-terra` cannot call tools in this format, so it has no entry. OpenAI stops `gpt-4o-mini` on 2027-01-14.
+- Evidence text goes to the model only as tool output. The other parts of a request are the system text, the tool definitions, and the turns of the model. The tool definitions name the sources and the components.
+- Each request starts with the full content of the last one, so the provider cache can serve that part.
+- A provider error, a timeout, or a reply that is not usable ends the command with exit code 2. It saves no Trajectory. Retries come with #85.
+
+Each model call has one record in its Step:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | The model id that the provider returned |
+| `attempt` | 1 until #85 adds retries |
+| `latency_s` | The time from the request to the full reply |
+| `input_tokens` | All input tokens. The next 2 counts are parts of it. |
+| `cached_tokens` | Input tokens that the provider read from its cache |
+| `cache_write_tokens` | Input tokens that the provider wrote to its cache. The Luna and Terra models have a separate price for them. |
+| `output_tokens` | The tokens that the model wrote |
+| `stop_reason` | The reason that the provider gave, such as `tool_calls`, `stop`, or `length`. It is `unknown` if the provider gave none. |
+| `cost_usd` | The cost of the call, from the price table |
+
 ## Trajectory
 
-The Trajectory file holds the limits, each Step, and the result. A Step holds the model turn, the result of each call, and the times in seconds from the start: when the turn arrived, then when each call ended. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.
+The Trajectory file holds the limits, each Step, and the result. A Step holds the model turn with its model call records, the result of each call, and the times in seconds from the start: when the turn arrived, then when each call ended. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.
 
 ## Trace page
 
