@@ -14,6 +14,8 @@ from .sweep import Sweep, SweepResult
 
 # Below about 20 clusters, a cluster bootstrap gives an interval that is too narrow.
 _FEW_CLUSTERS = 20
+# The title of the columns that join all Sweeps of a report.
+_ALL = "all"
 
 
 @dataclass(frozen=True)
@@ -56,10 +58,12 @@ _SIGN = "+z"
 
 def sweep_report(sweeps: Sequence[Sweep]) -> str:
     """Show each Sweep in its own columns. With 2 Sweeps or more, the last columns show all."""
-    columns = {"": Sweep.join(sweeps)}
-    if len(sweeps) > 1:
-        columns = {sweep.folder.name: sweep for sweep in sweeps} | {"all": columns[""]}
-    rows = [("metric", *(cell for name in columns for cell in (name or "value", "95% interval")))]
+    names = [sweep.folder.resolve().name for sweep in sweeps]
+    if len({*names, _ALL}) <= len(names):
+        raise ValueError(f"Each Sweep folder needs its own name, and not {_ALL!r}.")
+    joined = Sweep.join(sweeps)
+    columns = dict(zip(names, sweeps)) | ({_ALL: joined} if len(sweeps) > 1 else {})
+    rows = [("metric", *(cell for name in columns for cell in (name, "95% interval")))]
     for metric in _METRICS:
         cells = (cell for sweep in columns.values() for cell in _cells(metric, sweep))
         rows.append((metric.name, *cells))
@@ -69,7 +73,7 @@ def sweep_report(sweeps: Sequence[Sweep]) -> str:
             "",
             *_table(rows),
             "",
-            *(f"{name}: {_totals(sweep)}".removeprefix(": ") for name, sweep in columns.items()),
+            *(f"{name}: {_totals(sweep)}" for name, sweep in columns.items()),
             *_notes(columns),
         ]
     )
@@ -86,7 +90,7 @@ def _cells(metric: _Metric, sweep: Sweep) -> tuple[str, str]:
 def _totals(sweep: Sweep) -> str:
     results = sweep.results.values()
     outcomes = Counter(result.outcome for result in results)
-    counts = ", ".join(f"{count} {name}" for name, count in outcomes.items())
+    counts = ", ".join(f"{outcomes[outcome]} {outcome}" for outcome in Outcome)
     cost = sum((result.cost_usd for result in results), Decimal(0))
     return f"{_size(sweep)} Outcomes: {counts}. Total cost: USD {cost:f}"
 
@@ -121,7 +125,7 @@ def comparison_report(before: Sweep, after: Sweep) -> str:
             *_table(rows),
             "",
             "The difference is after minus before. For a share, it is in percentage points.",
-            *_notes({"": before}),
+            *_notes({"both Sweeps": before}),
         ]
     )
 
@@ -153,9 +157,9 @@ def _notes(columns: dict[str, Sweep]) -> list[str]:
     notes = list(score_notes(scenarios))
     few = [n for n, sweep in columns.items() if len(set(_cluster_labels(sweep))) < _FEW_CLUSTERS]
     if few:
-        where = f" in {', '.join(few)}" if any(few) else ""
         notes.append(
-            f"Fewer than {_FEW_CLUSTERS} clusters{where}: the real intervals are probably wider."
+            f"Fewer than {_FEW_CLUSTERS} clusters in {', '.join(few)}:"
+            " the real intervals are probably wider."
         )
     return notes
 

@@ -180,6 +180,23 @@ def test_a_set_file_selects_the_cases_to_convert(run, ids, tmp_path):
     assert sorted(path.stem for path in Path("out/ground_truth").iterdir()) == selected
 
 
+def test_a_set_file_can_name_the_cases_of_more_than_one_archive(run, ids, tmp_path):
+    def convert(*scenario_ids):
+        fields = {"name": "dev", "description": "Cases.", "scenario_ids": scenario_ids}
+        (tmp_path / "set.json").write_text(json.dumps(fields))
+        return run("convert", "RE3-OB.zip", "--set", "set.json", "--out", "out")
+
+    known = next(iter(ids.values()))
+
+    code, out, _ = convert(known, "re3-9999999999")
+    assert code == 0
+    assert "1 cases converted. The archive does not have 1 cases of the set." in out
+
+    code, out, err = convert("re3-9999999999")
+    assert (code, out) == (2, "")
+    assert "no case of" in err
+
+
 def test_with_no_selection_each_case_converts(run, ids):
     code, out, _ = run("convert", "RE3-OB.zip", "--out", "out")
 
@@ -216,7 +233,7 @@ def test_an_unknown_id_prints_one_error_line(run):
     assert "Traceback" not in err
 
 
-def test_the_development_set_names_5_cases():
+def test_the_first_development_set_names_5_cases():
     development = ScenarioSet.load(SCENARIO_SETS / "re3-ob-dev.json")
 
     assert len(development.scenario_ids) == 5

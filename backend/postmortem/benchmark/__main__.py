@@ -49,11 +49,17 @@ def _cases(options: argparse.Namespace) -> int:
 def _convert(options: argparse.Namespace) -> int:
     with open_archive(options.archive) as archive:
         selected = options.ids or options.set
-        scenario_ids = _scenario_ids(options) if selected else tuple(archive.cases)
-        for scenario_id in scenario_ids:
+        named = _selection(options).scenario_ids if selected else tuple(archive.cases)
+        # A set can name cases of more than one archive.
+        found = [each for each in named if each in archive.cases] if options.set else named
+        if not found:
+            raise ValueError(f"The archive has no case of {options.set}.")
+        for scenario_id in found:
             scenario = archive.convert(scenario_id, options.out)
             print(f"{scenario_id}  {len(scenario.components)} logs", flush=True)
-    print(f"{len(scenario_ids)} cases converted.")
+    print(f"{len(found)} cases converted.", end="")
+    missing = len(named) - len(found)
+    print(f" The archive does not have {missing} cases of the set." if missing else "")
     print(f"Evidence      {options.out / 'evidence'}")
     print(f"Ground truth  {options.out / 'ground_truth'}")
     return 0
@@ -83,11 +89,16 @@ def _investigate(options: argparse.Namespace) -> int:
 def _sweep(options: argparse.Namespace) -> int:
     # Each mistake must show before the first paid call.
     version = Version.load(options.version)
-    cases = {name: _load_case(options.scenarios, name) for name in sorted(_scenario_ids(options))}
+    selection = _selection(options)
+    cases = {name: _load_case(options.scenarios, name) for name in sorted(selection.scenario_ids)}
     # The score does not read the gold lines, so a later selection must not make a new plan.
     scenarios = tuple(case.model_copy(update={"gold_lines": None}) for case, _ in cases.values())
-    held_out = bool(options.set) and ScenarioSet.load(options.set).held_out
-    plan = SweepPlan(version=version, repeats=options.repeats, scenarios=scenarios)
+    plan = SweepPlan(
+        version=version,
+        repeats=options.repeats,
+        scenarios=scenarios,
+        held_out=selection.held_out,
+    )
     sweep = Sweep.start(options.out, plan)
     if sweep.results:
         print(f"Stored results: {len(sweep.results)} of {len(plan.keys)}. They do not run again.")
@@ -101,7 +112,7 @@ def _sweep(options: argparse.Namespace) -> int:
 
         try:
             for result in sweep.run(investigate_case, code_state(), options.parallel):
-                if held_out:
+                if plan.held_out:
                     print(f"{len(sweep.results)} of {len(plan.keys)} done", flush=True)
                     continue
                 print(
@@ -126,8 +137,11 @@ def _compare(options: argparse.Namespace) -> int:
     return 0
 
 
-def _scenario_ids(options: argparse.Namespace) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(options.ids or ScenarioSet.load(options.set).scenario_ids))
+def _selection(options: argparse.Namespace) -> ScenarioSet:
+    if options.set:
+        return ScenarioSet.load(options.set)
+    ids = tuple(dict.fromkeys(options.ids))
+    return ScenarioSet(name="ids", description="From the command line.", scenario_ids=ids)
 
 
 def _load_case(folder: Path, scenario_id: str) -> tuple[Scenario, list[Path]]:
@@ -212,7 +226,7 @@ def _parser() -> argparse.ArgumentParser:
     convert = commands.add_parser(
         "convert",
         parents=[archive],
-        help="convert cases to scenarios with hidden ground truth. The default is each case",
+        help="convert cases to scenarios with hidden ground truth. With no selection, all cases",
     )
     _add_selection(convert, required=False)
     convert.add_argument(

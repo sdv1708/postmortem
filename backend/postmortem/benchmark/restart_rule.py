@@ -10,7 +10,7 @@ from ..investigation import FaultCategory, ModelTurn, StaticPrefix, Step, ToolCa
 
 NAME = "restart-rule"
 
-# The start and shutdown messages of the RE3 services: Python, Go, and .NET, then Node.js and Spring.
+# The start and shutdown messages of the Python, Go, .NET, Node.js, and Spring services of RE3.
 _RESTART = (
     r"(?i)^\S+Z (\*\*\* shutting down|starting |info: microsoft\.hosting\.lifetime"
     r"|npm verb title npm start|.* : (closing org\.springframework|start(ing|ed) \w+application ))"

@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from itertools import islice
 from pathlib import Path
@@ -54,6 +54,7 @@ class SweepPlan(FileRecord):
     version: Version
     repeats: int = Field(ge=1)
     scenarios: tuple[Scenario, ...] = Field(min_length=1)
+    held_out: bool = False
 
     @property
     def keys(self) -> list[tuple[str, int]]:
@@ -81,15 +82,15 @@ class SweepStoppedError(ValueError):
 class Sweep:
     folder: Path
     plan: SweepPlan
-    results: dict[tuple[str, int], SweepResult] = field(default_factory=dict)
+    results: dict[tuple[str, int], SweepResult]
 
     @classmethod
     def load(cls, folder: Path) -> Sweep:
-        return cls(folder, SweepPlan.load(folder / _PLAN_FILE))._read_results()
+        return cls._with_stored_results(folder, SweepPlan.load(folder / _PLAN_FILE))
 
     @classmethod
     def join(cls, parts: Sequence[Sweep]) -> Sweep:
-        """Return the complete Sweeps of the splits as one Sweep, which is in no folder."""
+        """Return the complete Sweeps of the splits as one Sweep. It is not stored."""
         for part in parts:
             part.check_complete()
         plan = parts[0].plan
@@ -99,7 +100,8 @@ class Sweep:
         if len({scenario.id for scenario in scenarios}) < len(scenarios):
             raise ValueError("The Sweeps hold a scenario more than one time.")
         results = {key: result for part in parts for key, result in part.results.items()}
-        return cls(Path("all"), plan.model_copy(update={"scenarios": scenarios}), results)
+        joined = SweepPlan(version=plan.version, repeats=plan.repeats, scenarios=scenarios)
+        return cls(parts[0].folder.parent, joined, results)
 
     @classmethod
     def start(cls, folder: Path, plan: SweepPlan) -> Sweep:
@@ -107,9 +109,15 @@ class Sweep:
         path = folder / _PLAN_FILE
         if path.exists() and SweepPlan.load(path) != plan:
             raise ValueError(
-                f"{folder} holds a Sweep with another version, other scenarios, or other repeats."
+                f"{folder} holds a Sweep with another version, other repeats, or another scenario set."
             )
-        return cls(folder, plan)._read_results()
+        return cls._with_stored_results(folder, plan)
+
+    @classmethod
+    def _with_stored_results(cls, folder: Path, plan: SweepPlan) -> Sweep:
+        paths = {key: _file(folder, "results", *key) for key in plan.keys}
+        results = {k: SweepResult.load(path) for k, path in paths.items() if path.is_file()}
+        return cls(folder, plan, results)
 
     @property
     def pending(self) -> list[tuple[str, int]]:
@@ -138,7 +146,7 @@ class Sweep:
 
         def finish(scenario_id: str, repeat: int) -> SweepResult:
             trajectory = investigate(scenario_id)
-            trajectory.save(self._path("trajectories", scenario_id, repeat))
+            trajectory.save(_file(self.folder, "trajectories", scenario_id, repeat))
             result = SweepResult(
                 **dict(_score(trajectory, scenarios[scenario_id])),
                 **dict(code),
@@ -149,7 +157,7 @@ class Sweep:
                 latency_s=trajectory.duration_s,
                 steps=len(trajectory.steps),
             )
-            result.save(self._path("results", scenario_id, repeat))
+            result.save(_file(self.folder, "results", scenario_id, repeat))
             return result
 
         waiting, active = iter(self.pending), set()
@@ -167,13 +175,9 @@ class Sweep:
                     self.results[result.scenario_id, result.repeat] = result
                     yield result
 
-    def _read_results(self) -> Sweep:
-        paths = {key: self._path("results", *key) for key in self.plan.keys}
-        self.results = {k: SweepResult.load(path) for k, path in paths.items() if path.is_file()}
-        return self
 
-    def _path(self, kind: str, scenario_id: str, repeat: int) -> Path:
-        return self.folder / kind / f"{scenario_id}-{repeat}.json"
+def _file(folder: Path, kind: str, scenario_id: str, repeat: int) -> Path:
+    return folder / kind / f"{scenario_id}-{repeat}.json"
 
 
 @contextmanager

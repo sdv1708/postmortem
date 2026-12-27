@@ -115,14 +115,27 @@ The grilling is complete. The phase lists below are the first draft from the rev
 ## Plan
 - [x] Download RE3-SS and RE3-TT to `D:\postmortem-data\rcaeval`. The owner allowed downloads to D:. The md5 of each archive is correct.
 - [x] Convert all 90 cases. Separate code compared the 6,021,307 messages with the archives and found no difference.
-- [x] Fix the held-out split and record it before the run (`docs/benchmark.md`).
+- [x] Fix the held-out split and record it before the paid Sweep (`docs/benchmark.md`).
 - [x] The `report` command shows the 2 splits apart and together. `sweep` prints no result of one held-out case.
 - [x] Check the restart rule on RE3-SS and RE3-TT, on the development split only.
-- [ ] The owner approves the paid run.
+- [x] Three reviews (standards, spec, correctness), before the paid Sweep.
+- [ ] The owner approves the paid Sweep.
 - [ ] Record the results file.
 
-## Estimate for the paid run
-The mean measured cost is USD 0.00215 for one Investigation (#86), from 6 Investigations on RE3-OB. For 90 cases with 3 repeats, that is USD 0.58. RE3-SS and RE3-TT are not measured, so the probable range is USD 0.60 to 1.50. The first estimate in the ticket was USD 10 to 15.
+## Estimate for the paid Sweep
+| Source | Cost of one Investigation | 90 cases, 3 repeats |
+| --- | ---: | ---: |
+| #84, 1 Investigation | USD 0.0019 | USD 0.52 |
+| #86, mean of 6 Investigations | USD 0.00215 | USD 0.58 |
+| #86, the highest of the 6 | USD 0.0036 | USD 0.98 |
+
+All 7 Investigations read RE3-OB. RE3-SS and RE3-TT are not measured, so the real cost can be higher. The first estimate in the ticket was USD 10 to 15.
+
+## Review
+- Three reviews checked the first commit. The most important defect: `report` lost a column with no error when 2 folders had the same name. The second commit fixes it.
+- A resume with `--id` printed the results of held-out cases. The plan now holds the flag, so the command refuses it.
+- Accepted: an interrupted second conversion can leave a cut log that `sweep` accepts. This defect is older than this ticket. The logs for the paid Sweep were compared with the archives after the last conversion.
+- For #111: that ticket says that the held-out split runs there for the first time. This ticket needs a score of the 2 splits, so the split runs here first. Correct the text of #111.
 
 ---
 

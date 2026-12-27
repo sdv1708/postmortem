@@ -29,7 +29,7 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
 
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
-- `convert` converts each case of the archive. To select cases, give `--set FILE`, or `--id ID` one or more times. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
+- `convert` converts each case of the archive. To select cases, give `--set FILE`, or `--id ID` one or more times. A set file can name cases of all 3 archives: run the command one time for each archive. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
 - `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
 - `sweep` runs one version on a set of scenarios and prints its scores with intervals. A version with a live model costs money. See [Run a Sweep](#run-a-sweep).
@@ -46,7 +46,7 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
 - **The id** is `re3-` and 10 digits from a hash of the original case name. The same case always gets the same id.
 - **A log line** is the collection time in UTC, a space, and the original message. The time is necessary, because many messages have no time of their own.
 - **A message of several lines** has the time on its first line only. A newline at the end of a message does not make a blank line.
-- **The converter skips** each file that is not part of a case. Metrics and traces are out of scope. It also ignores each `root_cause.txt` file: RE3-SS has 8 of them, and one is a copy of the file of another case. It also leaves out the pod name and the node name of each line.
+- **The converter skips** each file that is not part of a case. Metrics and traces are out of scope. It also skips each `root_cause.txt` file: RE3-SS has 8 of them, and one is a copy of the file of another case. It also skips the pod name and the node name of each line.
 - **A second batch** of `ts-route-service_f3` is in the folder `ts-route-service_f3_1` of RE3-TT. It has the same component and the same fault type.
 - **No leak:** a search of the messages of all 90 cases found no case name. It found a fault type such as `f4` only by chance, inside the random text of 2 login tokens. The RE3-OB cases have the same 10 file names. In RE3-SS and RE3-TT the file names differ between cases, because a container with no message has no log.
 
@@ -57,7 +57,7 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
 | `root_cause_component` | The service in the case name. It must be one of the components. |
 | `fault_category` | See the next table |
 | `onset_time` | The injection time |
-| `onset_tolerance_s` | 60. In 26 of the 30 RE3-OB cases a new error message appears, 7 to 42 s after the injection. The other 4 show none. In the 42 development cases of RE3-SS and RE3-TT, one appears after 4 to 24 s. |
+| `onset_tolerance_s` | 60. In 26 of the 30 RE3-OB cases a new error message appears, 7 to 42 s after the injection. The other 4 show none. In each of the 42 development cases of RE3-SS and RE3-TT, a new error message appears 4 to 24 s after the injection. |
 | `components` | Each container that has a log |
 | `gold_lines` | Null until a person selects them (#100) |
 | `tier` | `real_telemetry` |
@@ -191,7 +191,7 @@ A difference with no spread has an interval of zero width, for example when both
 
 ## Report the 2 splits
 
-`report DEV HELD_OUT` needs complete Sweeps of one version with the same repeats, and with no scenario in common. The table has 2 columns for each Sweep, with the folder name as the title, and 2 columns for all scenarios together. The lines below the table show the size, the outcomes, and the total cost of each part. With 1 folder, the table is the same as the table of `sweep`.
+`report DEV HELD_OUT` needs complete Sweeps of one version with the same repeats, and with no scenario in common. Each folder needs its own name, because the name is the title of its columns. The name `all` is not permitted. The table has 2 columns for each Sweep and 2 columns for all scenarios together. The lines below the table show the size, the outcomes, and the total cost of each part. With 1 folder, the table is the same as the table of `sweep`.
 
 ## The 2 splits of RE3
 
@@ -200,7 +200,7 @@ We fixed the split on 2026-12-26, before a model ran on RE3-SS or RE3-TT.
 | Set file | Cases | Clusters | Use |
 | --- | ---: | ---: | --- |
 | `scenario_sets/re3-dev.json` | 63 | 18 | Find and correct weak points. You can read each result. |
-| `scenario_sets/re3-held-out.json` | 27 (9 for each system) | 9 | Show that the corrections also work on faults that nobody tuned for |
+| `scenario_sets/re3-held-out.json` | 27 (9 for each system) | 9 | Show that the corrections also work on faults that we did not read |
 
 **The rule** reads only the case names. For each system:
 
@@ -211,7 +211,9 @@ We fixed the split on 2026-12-26, before a model ran on RE3-SS or RE3-TT.
 
 A split of single cases would put repeats of one fault on both sides, and tuning on one repeat also fits the others. The cost of our rule is a wide interval: 9 clusters. The faults of `carts` have 4 cases each, so `carts` is not in the held-out split.
 
-**Read no result of one held-out case.** Later tickets read the total of the held-out split only. For a set file with `"held_out": true`, `sweep` prints the number of finished Investigations and not their results. The result files and the Trajectories still exist, so do not open them.
+**Read no result of one held-out case.** Later tickets read the total of the held-out split only. For a set file with `"held_out": true`, `sweep` prints the number of finished Investigations and not their results. The result files and the Trajectories still exist, so do not open them. `investigate ID` and `sweep --id ID` do not know the split, so do not use them on a held-out case.
+
+**Known limit:** we selected the 60 s tolerance and the RE3-OB pattern of the restart rule from all 30 RE3-OB cases, before the split existed.
 
 ## First Development Scenario Set
 
@@ -223,6 +225,6 @@ In all 30 RE3-OB cases, the faulty service is the only one that logs a start or 
 
 The version `versions/restart-rule.json` is this rule. It searches for start and shutdown messages, and proposes the component and the time of the earliest one. Measured on 2026-12-26: **a strict match on all 30 RE3-OB cases** (interval 72.2% to 100.0%, 10 clusters), with no model and no cost. The Fault Category is always `code_defect`, and the restart comes 8 to 20 s after the injection, so the rule also gets the category and the time right. A score on RE3-OB alone thus does not show a diagnosis. Compare each Sweep on RE3-OB with this version.
 
-We wrote the search pattern for RE3-OB from the messages of these same 30 cases. For RE3-SS and RE3-TT we used the development split only. On that split, the rule gets a strict match on 71.4% and the correct component on 98.4%. In RE3-SS, many logs start with an earlier restart of the same service, about 11 minutes before the injection. The rule then has the correct component and the wrong time.
+We wrote the search pattern for RE3-OB from the messages of these same 30 cases. For RE3-SS and RE3-TT we used the development split only. On that split, the rule gets a strict match on 71.4% (interval 49.2% to 90.5%) and the correct component on 98.4% (95.1% to 100.0%). All 18 cases with no strict match are in RE3-SS. In 14 of them, the logs start with an earlier restart of the same service, about 11 minutes before the injection. In 3, the first start message comes 73 to 155 s after the injection. In 1, the rule names another service.
 
-We measured this limit and the error delays on the Hugging Face copy, which has the same messages with times rounded to the second.
+For RE3-OB, we measured this limit and the error delays on the Hugging Face copy, which has the same messages with times rounded to the second.

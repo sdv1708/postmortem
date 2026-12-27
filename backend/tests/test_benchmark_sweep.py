@@ -73,10 +73,19 @@ def sweep(folder, provider, capsys):
     """Run the sweep command with one Investigation at a time, unless the options say other."""
 
     def sweep(
-        *prepared, ids=(A,), repeats=1, out="sweep", version="luna", options=(), replies=None
+        *prepared,
+        ids=(A,),
+        set_file=None,
+        repeats=1,
+        out="sweep",
+        version="luna",
+        options=(),
+        replies=None,
     ):
         provider.replies = list(prepared) if replies is None else replies
         selection = [part for scenario_id in ids for part in ("--id", scenario_id)]
+        if set_file:
+            selection = ["--set", set_file]
         code = main(
             ["sweep", f"{version}.json", *selection, "--scenarios", "scenarios"]
             + ["--repeats", str(repeats), "--out", out, "--parallel", "1", *options]
@@ -318,19 +327,22 @@ def test_each_trajectory_of_a_sweep_opens_on_the_trace_page(sweep, folder):
     assert sorted(each["id"] for each in listed["investigations"]) == [f"{A}-1", f"{A}-2"]
 
 
-def test_a_held_out_set_prints_no_result_of_one_case(folder, provider, capsys):
+def test_a_held_out_set_prints_no_result_of_one_case(sweep, folder):
     fields = {"name": "held", "description": "1 case.", "held_out": True, "scenario_ids": [A]}
     (folder / "held.json").write_text(json.dumps(fields))
-    provider.replies = [propose(), propose("emailservice")]
 
-    code = main(
-        ["sweep", "luna.json", "--set", "held.json", "--scenarios", "scenarios"]
-        + ["--repeats", "2", "--out", "sweep"]
-    )
+    code, out, err = sweep(propose(), NO_CREDIT, set_file="held.json", repeats=2)
+    assert code == 2
+    assert "1 of 2 done" in out
+    assert A not in out + err
 
-    out = capsys.readouterr().out
+    # The ids of the set do not go around the protection.
+    code, out, err = sweep(propose("emailservice"), repeats=2)
+    assert (code, out) == (2, "")
+    assert "holds a Sweep with" in err
+
+    code, out, _ = sweep(propose("emailservice"), set_file="held.json", repeats=2)
     assert code == 0
-    assert "2 of 2 done" in out
     assert rows(out)["strict match"][0] == "50.0%"
     assert A not in out
 
@@ -364,11 +376,13 @@ def test_a_report_shows_the_splits_apart_and_together(sweep, report):
     assert table["strict match"][::2] == ["50.0%", "0.0%", "33.3%"]
     assert table["inconclusive"][::2] == ["50.0%", "0.0%", "33.3%"]
     assert (
-        "dev: Scenarios: 2. Repeats: 1. Clusters: 2. Outcomes: 1 answered, 1 inconclusive." in out
+        "dev: Scenarios: 2. Repeats: 1. Clusters: 2. Outcomes: 1 answered, 0 empty, 1 inconclusive, 0 invalid, 0 failed."
+        in out
     )
-    assert "held-out: Scenarios: 1. Repeats: 1. Clusters: 1. Outcomes: 1 answered." in out
+    assert "held-out: Scenarios: 1. Repeats: 1. Clusters: 1. Outcomes: 1 answered, 0 empty," in out
     assert (
-        "all: Scenarios: 3. Repeats: 1. Clusters: 3. Outcomes: 2 answered, 1 inconclusive." in out
+        "all: Scenarios: 3. Repeats: 1. Clusters: 3. Outcomes: 2 answered, 0 empty, 1 inconclusive,"
+        in out
     )
     # By hand: 0.00015, then 0.000125 for the default usage, then 0.00035.
     assert "Total cost: USD 0.000625" in out
@@ -382,13 +396,25 @@ def test_a_report_of_one_sweep_is_the_table_of_its_command(sweep, report):
     assert out.strip() == swept[swept.index("luna, commit") :].strip()
 
 
+@pytest.mark.parametrize("folders", [("a/run", "b/run"), ("a/run", "all"), ("a/run", "b/run/.")])
+def test_a_report_loses_no_column_when_names_are_equal(sweep, report, folders):
+    for scenario_id, folder in zip((A, B), folders):
+        sweep(ids=(scenario_id,), out=folder, version="rule")
+
+    code, out, err = report(*folders)
+
+    assert (code, out) == (2, "")
+    assert "own name" in err
+
+
 def test_a_report_joins_only_complete_parts_of_one_benchmark(sweep, report):
     sweep(propose(), out="one")
+    sweep(propose(), out="again")
     sweep(propose("emailservice"), ids=(B,), out="two", version="rule")
     sweep(propose(), NO_CREDIT, ids=(B, C), out="half")
 
     for folders, message in (
-        (("one", "one"), "more than one time"),
+        (("one", "again"), "more than one time"),
         (("one", "two"), "one version"),
         (("one", "half"), "has only 1 of 2 results"),
     ):
