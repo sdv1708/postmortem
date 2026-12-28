@@ -2,6 +2,8 @@
 
 A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. Code scores each answer, and no model takes part in the score. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
 
+Results: [the first full Sweep of RE3](benchmarks/re3-gpt-6-luna.md).
+
 ## Get the data
 
 The source is [RCAEval on Zenodo](https://zenodo.org/records/14590730) (CC BY 4.0). Download `RE3-OB.zip` (191 MB), `RE3-SS.zip` (101 MB), and `RE3-TT.zip` (242 MB), and keep their file names. The converted logs of all 90 cases need 1.2 GB. Git ignores the archives and the default output folder.
@@ -139,7 +141,7 @@ A version file names a configuration: the model of each role, and the feature sw
 - `features` holds the switches. No part of the Investigator is optional yet, so the command rejects each switch.
 - `versions/restart-rule.json` is a baseline with no model. See [the restart shortcut](#known-limit-the-restart-shortcut).
 - The scenarios come from `--set FILE`, or from `--id ID` one or more times. `--repeats` is the number of Investigations for each scenario (default 1).
-- `--parallel` limits the number of Investigations that run at one time (default 4).
+- `--parallel` limits the number of Investigations that run at one time (default 4). On `gpt-6-luna` with an account limit of 2,000,000 tokens for each minute, use 1 or 2: with 4, the provider rejected calls and 34 Investigations of the first full Sweep failed.
 - Each Investigation gets a new evidence store and an empty conversation. The provider cache is outside our control: a repeat can cost less because an earlier one filled it.
 - A wrong version, a missing log, or a missing key stops the command before the first call.
 
