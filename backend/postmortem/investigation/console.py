@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..evidence import EvidenceStore
+from ..evidence import EvidenceStore, SourceSummary
 from .records import Failed, Hypothesis, ModelCall, ToolResult, Trajectory
 from .tools import EVIDENCE_TAGS, InvestigationTools
 
@@ -17,17 +17,26 @@ _SHORT_CHARS = 160
 
 
 @contextmanager
-def open_tools(logs: Sequence[Path]) -> Iterator[InvestigationTools]:
+def open_store(logs: Sequence[Path]) -> Iterator[tuple[EvidenceStore, list[SourceSummary]]]:
+    """Ingest the logs into a temporary store."""
     with (
         # A virus scanner can hold a file open. That must not lose an Investigation that is paid.
         TemporaryDirectory(prefix="investigation-", ignore_cleanup_errors=True) as folder,
         EvidenceStore(folder) as store,
     ):
+        summaries = []
         for log in logs:
             with open(log, "rb") as stream:
-                store.ingest(log.name, stream)
-        # One log file holds one component until intake reads components from the lines (#89).
-        yield InvestigationTools(store, components=sorted({log.stem for log in logs}))
+                summaries.append(store.ingest(log.name, stream))
+        yield store, summaries
+
+
+@contextmanager
+def open_tools(logs: Sequence[Path]) -> Iterator[InvestigationTools]:
+    with open_store(logs) as (store, summaries):
+        # The name of a log file is a component too, because many formats do not name one.
+        components = {log.stem for log in logs}.union(*(each.components for each in summaries))
+        yield InvestigationTools(store, components=sorted(components))
 
 
 def print_trajectory(trajectory: Trajectory) -> None:

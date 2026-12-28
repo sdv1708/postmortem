@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #87 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #87 and #89 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,29 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Intake (#89, branch `feature/89-intake`)
+
+## Plan
+- [x] Survey the raw rows of the 63 development cases. We did not read the held-out cases.
+- [x] Detect each log format of RE3, with its time, level, and component.
+- [x] Mark a time with no known zone as uncertain, in the store, in the report, and in the tool output.
+- [x] Group stack traces into Log Records, for both row layouts.
+- [x] The `ingest` and `benchmark intake` commands print the Intake Report.
+- [x] Compare each time inside a message with the collector time.
+- [x] Click-through: the trace page shows a stack trace inside a time range, and the time zone notice.
+- [ ] A paid Sweep of the 63 development cases, 1 repeat, about USD 0.29. It waits for the owner.
+
+## Review
+- The parse rate on the development split is 100.00% of 4,759,841 lines. The harder check is in `docs/evidence-store.md`.
+- Ingest of 1,000,000 lines takes 19.8 s on the development machine. It took 6.8 s before.
+- The restart rule gives the same outcome and the same scores as in #87 on all 63 cases.
+- A stack trace line now has the time of its record. A search with a time range thus returns more lines than in #87, and the text of the `lines_search` tool changed. The scores of the live model can change.
+- In RE3, the components that the Investigator can select did not change on the development split: the lines name only `carts`, `orders`, and `shipping`.
+- For #90: the store has the columns `record`, `format`, `level`, and `component` for each line.
+- For #102: a name in brackets after the level is a component, unless it ends in a digit or is `main`. Another thread name can appear as a component.
 
 ---
 

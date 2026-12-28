@@ -118,23 +118,43 @@ def test_a_second_conversion_keeps_the_gold_lines_of_a_person(run, ids):
     assert Scenario.load(path).gold_lines == gold
 
 
-def test_a_message_longer_than_the_csv_default_limit_is_complete(tmp_path, monkeypatch):
+@pytest.fixture
+def convert_rows(tmp_path, monkeypatch):
+    """Convert one case with these CSV rows, and return its log."""
     monkeypatch.chdir(tmp_path)
-    message = "x" * 200_000
-    with ZipFile("RE3-OB.zip", "w") as archive:
-        archive.writestr("RE3-OB/adservice_f4/1/inject_time.txt", "1705353840")
-        archive.writestr(
-            "RE3-OB/adservice_f4/1/logs.csv",
-            f"timestamp,container_name,message\n1705353841000000000,adservice,{message}\n",
-        )
-    md5 = hashlib.md5(Path("RE3-OB.zip").read_bytes()).hexdigest()
-    monkeypatch.setitem(rcaeval.ARCHIVE_MD5, "RE3-OB.zip", md5)
-    with rcaeval.open_archive(Path("RE3-OB.zip")) as archive:
-        (id,) = archive.cases
-        archive.convert(id, Path("out"))
 
-    (log,) = (Path("out/evidence") / id).iterdir()
-    assert log.read_text().endswith(f"Z {message}\n")
+    def convert_rows(rows: str) -> str:
+        with ZipFile("RE3-OB.zip", "w") as archive:
+            archive.writestr("RE3-OB/adservice_f4/1/inject_time.txt", "1705353840")
+            archive.writestr(
+                "RE3-OB/adservice_f4/1/logs.csv", f"timestamp,container_name,message\n{rows}"
+            )
+        md5 = hashlib.md5(Path("RE3-OB.zip").read_bytes()).hexdigest()
+        monkeypatch.setitem(rcaeval.ARCHIVE_MD5, "RE3-OB.zip", md5)
+        with rcaeval.open_archive(Path("RE3-OB.zip")) as archive:
+            (id,) = archive.cases
+            archive.convert(id, Path("out"))
+        (log,) = (Path("out/evidence") / id).iterdir()
+        return log.read_text()
+
+    return convert_rows
+
+
+def test_a_message_longer_than_the_csv_default_limit_is_complete(convert_rows):
+    message = "x" * 200_000
+
+    assert convert_rows(f"1705353841000000000,adservice,{message}\n").endswith(f"Z {message}\n")
+
+
+def test_a_null_message_is_a_line_with_no_text(convert_rows):
+    # The second row has no message field, so the CSV reader gives None.
+    log = convert_rows(
+        "1705353841000000000,adservice,\n"
+        "1705353842000000000,adservice\n"
+        "1705353843000000000,adservice,ready\n"
+    )
+
+    assert [line.partition(" ")[2] for line in log.splitlines()] == ["", "", "ready"]
 
 
 def test_a_second_batch_folder_keeps_the_correct_component_and_fault(run, ids):

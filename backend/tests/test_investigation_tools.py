@@ -66,7 +66,28 @@ def test_search_filters_by_source_and_time_range(tools):
     start, end = "2026-05-09T16:00:01+02:00", "2026-05-09T14:00:02Z"
 
     assert cited(search(tools, "ERROR", source="db.log").text) == ["db.log:1"]
-    assert cited(search(tools, "", source="api.log", start=start, end=end).text) == ["api.log:2"]
+    assert cited(search(tools, "", source="api.log", start=start, end=end).text) == [
+        "api.log:2",
+        "api.log:3",
+    ]
+
+
+def test_a_stack_trace_is_inside_the_time_range_of_its_record(tools):
+    found = search(tools, "Payment.java", start="2026-05-09T14:00:01Z", end="2026-05-09T14:00:02Z")
+
+    assert cited(found.text) == ["api.log:3"]
+
+
+def test_a_page_says_when_the_time_zone_of_a_line_is_not_known(tmp_path):
+    with EvidenceStore(tmp_path / "store") as store:
+        store.ingest("api.log", io.BytesIO(API_LOG + b"2026-05-09 14:00:03 ERROR no zone\n"))
+        tools = InvestigationTools(store, components=["api"])
+        fetch = {"source": "api.log", "first": 5, "last": 5, "cursor": None}
+        fetched, _ = tools.run(ToolCall(name="lines_fetch", input=fetch))
+
+        assert "time zone" in search(tools, "no zone").text.splitlines()[-1]
+        assert "time zone" in fetched.text.splitlines()[-1]
+        assert "time zone" not in search(tools, "payment failed").text
 
 
 @pytest.fixture

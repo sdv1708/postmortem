@@ -58,7 +58,8 @@ def test_fetch_returns_the_original_text_of_a_line_range(store):
     assert texts(lines) == LOG.decode().split("\n")[1:6]
     assert lines[0].source == "api.log"
     assert lines[0].time == utc(2026, 5, 9, 14, 0, 1, 500_000)
-    assert lines[1].time is None
+    # A stack trace has the time of the line that it belongs to.
+    assert (lines[1].time, lines[1].record) == (lines[0].time, 2)
 
 
 def stored_files(store: EvidenceStore) -> dict[str, tuple[bytes, int]]:
@@ -172,34 +173,40 @@ def test_any_source_name_is_safe(tmp_path, name):
 
 
 @pytest.mark.parametrize(
-    ("stamp", "expected"),
+    ("stamp", "expected", "uncertain"),
     [
-        ("2026-05-09T14:28:31Z", utc(2026, 5, 9, 14, 28, 31)),
-        ("2026-05-09 14:28:31,250", utc(2026, 5, 9, 14, 28, 31, 250_000)),
-        ("2026-05-09T14:28:31.123456789Z", utc(2026, 5, 9, 14, 28, 31, 123_456)),
-        ("2026-05-09 14:28", utc(2026, 5, 9, 14, 28)),
-        ("2026-05-09T14:28:31-0530", utc(2026, 5, 9, 19, 58, 31)),
-        ("2026-05-09 14:28:31 +02:00", utc(2026, 5, 9, 12, 28, 31)),
-        ("2026-05-09 14:28:31.5+02", utc(2026, 5, 9, 12, 28, 31, 500_000)),
-        ("2026-05-09T14:28+02:00:", utc(2026, 5, 9, 12, 28)),
-        ("2026-05-09T14:28:31+02:00[Europe/Paris]", utc(2026, 5, 9, 12, 28, 31)),
+        ("2026-05-09T14:28:31Z", utc(2026, 5, 9, 14, 28, 31), False),
+        ("2026-05-09T14:28:31.123456789Z", utc(2026, 5, 9, 14, 28, 31, 123_456), False),
+        ("2026-05-09 14:28:31 UTC", utc(2026, 5, 9, 14, 28, 31), False),
+        ("2026-05-09T14:28:31-0530", utc(2026, 5, 9, 19, 58, 31), False),
+        ("2026-05-09 14:28:31 +02:00", utc(2026, 5, 9, 12, 28, 31), False),
+        ("2026-05-09 14:28:31.5+02", utc(2026, 5, 9, 12, 28, 31, 500_000), False),
+        ("2026-05-09T14:28+02:00:", utc(2026, 5, 9, 12, 28), False),
+        ("2026-05-09T14:28:31+02:00[Europe/Paris]", utc(2026, 5, 9, 12, 28, 31), False),
+        # With no zone, or with a zone name that has more than one meaning, the time is uncertain.
+        ("2026-05-09 14:28:31,250", utc(2026, 5, 9, 14, 28, 31, 250_000), True),
+        ("2026-05-09 14:28", utc(2026, 5, 9, 14, 28), True),
+        ("2026-05-09T14:28:31EST", utc(2026, 5, 9, 14, 28, 31), True),
+        ("2026-05-09T14:28:31,250 EST", utc(2026, 5, 9, 14, 28, 31, 250_000), True),
+        ("2026-05-09T14:28:31 UTC+2", utc(2026, 5, 9, 14, 28, 31), True),
         # A zone or a date that is not valid gives no time, not a wrong time.
-        ("2026-05-09T14:28:31EST", None),
-        ("2026-05-09T14:28:31,250EST", None),
-        ("2026-05-09T14:28:31+25:00", None),
-        ("2026-05-09T14:28+2:00", None),
-        ("2026-05-09T14:28+05:99", None),
-        ("2026-05-09T14:28 +05:99", None),
-        ("2026-02-31T14:28:31Z", None),
-        ("0001-01-01T00:00+05:00", None),
-        ("[2026-05-09T14:28:31Z]", None),
-        ("at 2026-05-09T14:28:31Z", None),
+        ("2026-05-09T14:28:31+25:00", None, False),
+        ("2026-05-09T14:28+2:00", None, False),
+        ("2026-05-09T14:28+05:99", None, False),
+        ("2026-05-09T14:28 +05:99", None, False),
+        ("2026-02-31T14:28:31Z", None, False),
+        ("0001-01-01T00:00+05:00", None, False),
+        ("[2026-05-09T14:28:31Z]", None, False),
+        ("at 2026-05-09T14:28:31Z", None, False),
     ],
 )
-def test_line_time_comes_from_a_leading_iso_timestamp(store, stamp, expected):
+def test_line_time_comes_from_a_leading_iso_timestamp(store, stamp, expected, uncertain):
     summary = ingest(store, "api.log", f"{stamp} message\n".encode())
+    (line,) = store.fetch("api.log", 1, 1)
 
-    assert summary.first_time == summary.last_time == expected
+    assert summary.first_time == summary.last_time == line.time == expected
+    assert line.time_uncertain is uncertain
+    assert summary.uncertain_count == uncertain
 
 
 def test_fetch_past_the_end_returns_the_lines_that_exist(store):
@@ -275,9 +282,16 @@ def test_search_time_range_includes_the_start_and_excludes_the_end(two_sources):
     ]
     assert hits(two_sources.search("ERROR", start=end)) == [("db.log", 2)]
     assert hits(two_sources.search("ERROR", end=start)) == []
-    # A line with no time is outside every time range.
-    assert two_sources.search("SocketTimeoutException").total == 1
-    assert two_sources.search("SocketTimeoutException", start=start).total == 0
+    # A stack trace line is inside the range that holds its record.
+    assert hits(two_sources.search("SocketTimeoutException", start=start)) == [("api.log", 3)]
+    assert two_sources.search("SocketTimeoutException", end=start).total == 0
+
+
+def test_a_record_with_no_time_is_outside_each_time_range(store):
+    ingest(store, "notes.md", b"v184 is out\n")
+
+    assert store.search("v184").total == 1
+    assert store.search("v184", start=utc(2000, 1, 1)).total == 0
 
 
 def test_search_reads_the_zone_of_the_time_range(two_sources):

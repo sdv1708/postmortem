@@ -70,6 +70,7 @@ _CATEGORIES = {
     FaultCategory.NETWORK_FAULT: "messages between components are late or lost",
     FaultCategory.DEPENDENCY_FAILURE: "a service outside the system fails",
 }
+_UNCERTAIN = "The time zone of some lines is not known. Their times are read as UTC."
 _CURSOR = "The cursor from the last page of this same input. Null gets the first page."
 
 
@@ -108,7 +109,8 @@ class InvestigationTools:
                 "lines_search",
                 f"Find evidence lines that match a pattern. A page has {_SEARCH_LINES} lines or"
                 " fewer, each with its source and line number, and the total count of matches."
-                " A line with no time is outside each time range.",
+                " A line with no time of its own, such as a stack trace line, has the time of the"
+                " line before it.",
                 search,
                 {
                     "pattern": "(?i)error",
@@ -188,6 +190,8 @@ class InvestigationTools:
             )
         if any(len(line.text) > _SEARCH_LINE_CHARS for line in lines):
             notices.append("A [+N characters] mark shows a cut line. lines_fetch shows the rest.")
+        if any(line.time_uncertain for line in lines):
+            notices.append(_UNCERTAIN)
         rows = [_row(line, _SEARCH_LINE_CHARS) for line in lines]
         return _page(f"{len(rows)} of {page.total:,} matches.", rows, notices)
 
@@ -203,7 +207,7 @@ class InvestigationTools:
                 raise ValueError(f"The cursor {query.cursor!r} is not in the line range.")
             first, offset = int(match[1]), int(match[2])
 
-        rows, size, following = [], 0, (first, offset)
+        rows, size, following, uncertain = [], 0, (first, offset), False
         for line in self._store.fetch(query.source, first, min(last, first + _FETCH_LINES - 1)):
             line = _printable(line)
             if offset and offset >= len(line.text):
@@ -213,6 +217,7 @@ class InvestigationTools:
             if rows and size > _FETCH_CHARS:
                 break
             rows.append(row)
+            uncertain |= line.time_uncertain
             if offset + _FETCH_CHARS < len(line.text):
                 following = (line.number, offset + _FETCH_CHARS)
                 break
@@ -224,6 +229,8 @@ class InvestigationTools:
                 f"{_next_page('{}:{}'.format(*following))} Cheaper: lines_search with source"
                 f" {_json(query.source)} and a pattern."
             )
+        if uncertain:
+            notices.append(_UNCERTAIN)
         return _page(f"Lines {first} to {shown} of {total:,} in {query.source}.", rows, notices)
 
     def _propose(self, proposal: Any) -> Hypothesis:

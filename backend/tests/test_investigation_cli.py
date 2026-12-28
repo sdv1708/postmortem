@@ -49,6 +49,24 @@ def test_run_prints_each_step_and_the_result(run):
     assert re.search(r"^4 Steps, 5 tool calls, ", out, re.M)
 
 
+def test_a_component_can_come_from_a_log_line(run, tmp_path):
+    (tmp_path / "service.log").write_text("2026-05-09T14:00:00Z ERROR [order-db] pool exhausted\n")
+    hypothesis = {
+        "component": "order-db",
+        "fault_category": "resource_exhaustion",
+        "onset_time": "2026-05-09T14:00:00Z",
+        "statement": "The pool is exhausted.",
+        "cited_lines": [{"source": "service.log", "line": 1}],
+    }
+    turn = {"text": "", "tool_calls": [{"name": "hypothesis_propose", "input": hypothesis}]}
+    (tmp_path / "script.json").write_text(json.dumps([turn]))
+
+    code, out, _ = run("run", "script.json", "service.log")
+
+    assert code == 0
+    assert re.search(r"^  component +order-db$", out, re.M)
+
+
 def test_a_saved_trajectory_replays_with_the_logs_in_any_order(run):
     _, first, _ = run("run", SCRIPT, *LOGS, "--save", "saved.json")
 
