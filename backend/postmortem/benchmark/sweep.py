@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from decimal import Decimal
 from itertools import islice
 from pathlib import Path
@@ -53,6 +54,7 @@ class SweepPlan(FileRecord):
     version: Version
     repeats: int = Field(ge=1)
     scenarios: tuple[Scenario, ...] = Field(min_length=1)
+    held_out: bool = False
 
     @property
     def keys(self) -> list[tuple[str, int]]:
@@ -76,19 +78,30 @@ class SweepStoppedError(ValueError):
     """The Sweep cannot continue now. A resume runs the Investigations that have no result."""
 
 
+@dataclass
 class Sweep:
-    def __init__(self, folder: Path, plan: SweepPlan) -> None:
-        self.folder = folder
-        self.plan = plan
-        self.results = {
-            key: SweepResult.load(path)
-            for key in plan.keys
-            if (path := self._path("results", *key)).is_file()
-        }
+    folder: Path
+    plan: SweepPlan
+    results: dict[tuple[str, int], SweepResult]
 
     @classmethod
     def load(cls, folder: Path) -> Sweep:
-        return cls(folder, SweepPlan.load(folder / _PLAN_FILE))
+        return cls._with_stored_results(folder, SweepPlan.load(folder / _PLAN_FILE))
+
+    @classmethod
+    def join(cls, parts: Sequence[Sweep]) -> Sweep:
+        """Return the complete Sweeps of the splits as one Sweep. It is not stored."""
+        for part in parts:
+            part.check_complete()
+        plan = parts[0].plan
+        if any((p.plan.version, p.plan.repeats) != (plan.version, plan.repeats) for p in parts):
+            raise ValueError("The Sweeps do not have one version and the same repeats.")
+        scenarios = tuple(scenario for part in parts for scenario in part.plan.scenarios)
+        if len({scenario.id for scenario in scenarios}) < len(scenarios):
+            raise ValueError("The Sweeps hold a scenario more than one time.")
+        results = {key: result for part in parts for key, result in part.results.items()}
+        joined = SweepPlan(version=plan.version, repeats=plan.repeats, scenarios=scenarios)
+        return cls(parts[0].folder.parent, joined, results)
 
     @classmethod
     def start(cls, folder: Path, plan: SweepPlan) -> Sweep:
@@ -96,13 +109,24 @@ class Sweep:
         path = folder / _PLAN_FILE
         if path.exists() and SweepPlan.load(path) != plan:
             raise ValueError(
-                f"{folder} holds a Sweep with another version, other scenarios, or other repeats."
+                f"{folder} holds a Sweep with another version, other repeats, or another scenario set."
             )
-        return cls(folder, plan)
+        return cls._with_stored_results(folder, plan)
+
+    @classmethod
+    def _with_stored_results(cls, folder: Path, plan: SweepPlan) -> Sweep:
+        paths = {key: _file(folder, "results", *key) for key in plan.keys}
+        results = {k: SweepResult.load(path) for k, path in paths.items() if path.is_file()}
+        return cls(folder, plan, results)
 
     @property
     def pending(self) -> list[tuple[str, int]]:
         return [key for key in self.plan.keys if key not in self.results]
+
+    def check_complete(self) -> None:
+        if self.pending:
+            count = f"{len(self.results)} of {len(self.plan.keys)}"
+            raise ValueError(f"{self.folder} has only {count} results. Resume that Sweep first.")
 
     @property
     def by_scenario(self) -> list[tuple[Scenario, list[SweepResult]]]:
@@ -122,7 +146,7 @@ class Sweep:
 
         def finish(scenario_id: str, repeat: int) -> SweepResult:
             trajectory = investigate(scenario_id)
-            trajectory.save(self._path("trajectories", scenario_id, repeat))
+            trajectory.save(_file(self.folder, "trajectories", scenario_id, repeat))
             result = SweepResult(
                 **dict(_score(trajectory, scenarios[scenario_id])),
                 **dict(code),
@@ -133,7 +157,7 @@ class Sweep:
                 latency_s=trajectory.duration_s,
                 steps=len(trajectory.steps),
             )
-            result.save(self._path("results", scenario_id, repeat))
+            result.save(_file(self.folder, "results", scenario_id, repeat))
             return result
 
         waiting, active = iter(self.pending), set()
@@ -151,8 +175,9 @@ class Sweep:
                     self.results[result.scenario_id, result.repeat] = result
                     yield result
 
-    def _path(self, kind: str, scenario_id: str, repeat: int) -> Path:
-        return self.folder / kind / f"{scenario_id}-{repeat}.json"
+
+def _file(folder: Path, kind: str, scenario_id: str, repeat: int) -> Path:
+    return folder / kind / f"{scenario_id}-{repeat}.json"
 
 
 @contextmanager

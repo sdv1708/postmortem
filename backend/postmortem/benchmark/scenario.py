@@ -50,6 +50,8 @@ class Scenario(FileRecord):
 class ScenarioSet(FileRecord):
     name: str
     description: str
+    # A Sweep of the set prints no result of one case, so that tuning cannot fit to it.
+    held_out: bool = False
     scenario_ids: tuple[str, ...] = Field(min_length=1)
 
     @model_validator(mode="after")

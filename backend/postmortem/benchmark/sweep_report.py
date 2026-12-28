@@ -14,6 +14,8 @@ from .sweep import Sweep, SweepResult
 
 # Below about 20 clusters, a cluster bootstrap gives an interval that is too narrow.
 _FEW_CLUSTERS = 20
+# The title of the columns that join all Sweeps of a report.
+_ALL = "all"
 
 
 @dataclass(frozen=True)
@@ -54,37 +56,49 @@ _METRICS = (
 _SIGN = "+z"
 
 
-def sweep_report(sweep: Sweep) -> str:
-    rows = [("metric", "value", "95% interval")]
+def sweep_report(sweeps: Sequence[Sweep]) -> str:
+    """Show each Sweep in its own columns. With 2 Sweeps or more, the last columns show all."""
+    names = [sweep.folder.resolve().name for sweep in sweeps]
+    if len({*names, _ALL}) <= len(names):
+        raise ValueError(f"Each Sweep folder needs its own name, and not {_ALL!r}.")
+    joined = Sweep.join(sweeps)
+    columns = dict(zip(names, sweeps)) | ({_ALL: joined} if len(sweeps) > 1 else {})
+    rows = [("metric", *(cell for name in columns for cell in (name, "95% interval")))]
     for metric in _METRICS:
-        values = metric.values(sweep)
-        interval = (share_interval if metric.is_share else bootstrap_interval)(
-            zip(_cluster_labels(sweep), values)
-        )
-        rows.append((metric.name, metric.show(fmean(values)), metric.show_interval(interval)))
-    results = sweep.results.values()
-    outcomes = Counter(result.outcome for result in results)
-    total = sum((result.cost_usd for result in results), Decimal(0))
+        cells = (cell for sweep in columns.values() for cell in _cells(metric, sweep))
+        rows.append((metric.name, *cells))
     return "\n".join(
         [
-            _describe(sweep),
-            _size(sweep),
+            *map(_describe, sweeps),
             "",
             *_table(rows),
             "",
-            f"Outcomes: {', '.join(f'{count} {name}' for name, count in outcomes.items())}",
-            f"Total cost: USD {total:f}",
-            *_notes(sweep),
+            *(f"{name}: {_totals(sweep)}" for name, sweep in columns.items()),
+            *_notes(columns),
         ]
     )
+
+
+def _cells(metric: _Metric, sweep: Sweep) -> tuple[str, str]:
+    """Return the value of a metric and its interval."""
+    values = metric.values(sweep)
+    interval_of = share_interval if metric.is_share else bootstrap_interval
+    interval = interval_of(zip(_cluster_labels(sweep), values))
+    return metric.show(fmean(values)), metric.show_interval(interval)
+
+
+def _totals(sweep: Sweep) -> str:
+    results = sweep.results.values()
+    outcomes = Counter(result.outcome for result in results)
+    counts = ", ".join(f"{outcomes[outcome]} {outcome}" for outcome in Outcome)
+    cost = sum((result.cost_usd for result in results), Decimal(0))
+    return f"{_size(sweep)} Outcomes: {counts}. Total cost: USD {cost:f}"
 
 
 def comparison_report(before: Sweep, after: Sweep) -> str:
     """Compare 2 Sweeps with the difference of each Scenario, so its difficulty has no effect."""
     for sweep in (before, after):
-        if sweep.pending:
-            count = f"{len(sweep.results)} of {len(sweep.plan.keys)}"
-            raise ValueError(f"{sweep.folder} has only {count} results. Resume that Sweep first.")
+        sweep.check_complete()
     if (before.plan.scenarios, before.plan.repeats) != (after.plan.scenarios, after.plan.repeats):
         raise ValueError("The Sweeps do not have the same scenarios and the same repeats.")
 
@@ -111,7 +125,7 @@ def comparison_report(before: Sweep, after: Sweep) -> str:
             *_table(rows),
             "",
             "The difference is after minus before. For a share, it is in percentage points.",
-            *_notes(before),
+            *_notes({"both Sweeps": before}),
         ]
     )
 
@@ -138,10 +152,15 @@ def _size(sweep: Sweep) -> str:
     return "Scenarios: {}. Repeats: {}. Clusters: {}.".format(*counts)
 
 
-def _notes(sweep: Sweep) -> list[str]:
-    notes = list(score_notes(sweep.plan.scenarios))
-    if len(set(_cluster_labels(sweep))) < _FEW_CLUSTERS:
-        notes.append(f"Fewer than {_FEW_CLUSTERS} clusters: the real intervals are probably wider.")
+def _notes(columns: dict[str, Sweep]) -> list[str]:
+    scenarios = (scenario for sweep in columns.values() for scenario in sweep.plan.scenarios)
+    notes = list(score_notes(scenarios))
+    few = [n for n, sweep in columns.items() if len(set(_cluster_labels(sweep))) < _FEW_CLUSTERS]
+    if few:
+        notes.append(
+            f"Fewer than {_FEW_CLUSTERS} clusters in {', '.join(few)}:"
+            " the real intervals are probably wider."
+        )
     return notes
 
 

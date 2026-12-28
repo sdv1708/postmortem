@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #86 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #87 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,46 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# First full Sweep (#87, branch `feature/87-first-full-sweep`)
+
+## Plan
+- [x] Download RE3-SS and RE3-TT to `D:\postmortem-data\rcaeval`. The owner allowed downloads to D:. The md5 of each archive is correct.
+- [x] Convert all 90 cases. Separate code compared the 6,021,307 messages with the archives and found no difference.
+- [x] Fix the held-out split and record it before the paid Sweep (`docs/benchmark.md`).
+- [x] The `report` command shows the 2 splits apart and together. `sweep` prints no result of one held-out case.
+- [x] Check the restart rule on RE3-SS and RE3-TT, on the development split only.
+- [x] Three reviews (standards, spec, correctness), before the paid Sweep.
+- [x] The owner approved the paid Sweep of all 90 cases with 3 repeats.
+- [x] Record the results file: `docs/benchmarks/re3-gpt-6-luna.md`.
+- [x] Click-through: the trace page opens concluded and failed Investigations of the paid Sweep.
+
+## Measured
+| Version | Strict match | Correct component | Failed | Total cost |
+| --- | --- | --- | --- | --- |
+| `gpt-6-luna` | 15.2% (4.4% to 28.7%) | 47.8% (31.9% to 64.9%) | 34 of 270 | USD 1.25 |
+| `restart-rule` | 72.2% (54.9% to 88.4%) | 94.4% (86.2% to 100.0%) | 0 of 270 | USD 0 |
+
+- The mean cost was USD 0.00463, about 2 times the mean of #86. RE3-SS and RE3-TT need more Steps than RE3-OB.
+- #91 and #92 answer the largest weakness: the model cannot see that an error was there before the incident.
+
+## Estimate for the paid Sweep
+| Source | Cost of one Investigation | 90 cases, 3 repeats |
+| --- | ---: | ---: |
+| #84, 1 Investigation | USD 0.0019 | USD 0.52 |
+| #86, mean of 6 Investigations | USD 0.00215 | USD 0.58 |
+| #86, the highest of the 6 | USD 0.0036 | USD 0.98 |
+
+All 7 Investigations read RE3-OB. RE3-SS and RE3-TT are not measured, so the real cost can be higher. The first estimate in the ticket was USD 10 to 15.
+
+## Review
+- Three reviews checked the first commit. The most important defect: `report` lost a column with no error when 2 folders had the same name. The second commit fixes it.
+- A resume with `--id` printed the results of held-out cases. The plan now holds the flag, so the command refuses it.
+- Accepted: an interrupted second conversion can leave a cut log that `sweep` accepts. This defect is older than this ticket. The logs for the paid Sweep were compared with the archives after the last conversion.
+- For #85: the loop waits exactly the time that the provider sends. That time was about 0.5 s, so 5 attempts ended after a median of 2.5 s. The wait must be the longer of that time and the backoff.
+- For #111: that ticket says that the held-out split runs there for the first time. This ticket needs a score of the 2 splits, so the split runs here first. Correct the text of #111.
 
 ---
 
