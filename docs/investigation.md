@@ -20,7 +20,7 @@ python -m postmortem.investigation replay trajectories/deploy_ambiguity_script.j
 - `run` prints each Step and the result, then saves the Trajectory as `SCRIPT.json` in the Trajectory folder. `--save FILE` selects another file. The command replaces an existing Trajectory, but not its own script.
 - `replay` runs the recorded turns through the same loop and the same tools. It exits with code 2 and names the first Step that differs if the evidence or the code gives another result.
 - A script is a JSON list of model turns. Each turn has `text`, `tool_calls`, or both.
-- The commands use each log file name without its extension as a component name.
+- The components are the log file names without their extension, and the component names that [intake](evidence-store.md#intake) finds in the lines.
 
 ## How an Investigation ends
 
@@ -50,6 +50,8 @@ A malformed call has arguments that are not a JSON object. It returns a tool err
 - Each field is required, and an optional field accepts null, because the strict mode of OpenAI needs this. The schemas have no numeric limits, because the strict mode of Anthropic rejects them. The code checks those limits.
 - The schemas list the valid sources, components, and Fault Categories.
 - A page gives the total count. If more lines exist, it also gives the cursor of the next page and a cheaper call.
+- A stack trace line has the time of its record, so a time range that holds an error also holds its stack trace.
+- A page that shows a time with an unknown zone says that the time is read as UTC.
 - An error says which field is wrong and shows a valid input.
 - Log text is between `<evidence>` tags. A control character appears as an escape such as `\x1b`, so one log line cannot look like two. A `<` that could start an evidence tag appears as `\x3c`.
 - A line of more than 16,000 characters continues on the next page of `lines_fetch`.

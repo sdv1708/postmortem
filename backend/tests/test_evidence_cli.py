@@ -43,6 +43,21 @@ def test_ingest_prints_line_count_time_range_and_stored_size(run, tmp_path):
     assert f"{stored.stat().st_size:,} bytes" in out
 
 
+def test_ingest_prints_the_intake_report(run, tmp_path):
+    (tmp_path / "app.log").write_text(
+        "2026-05-09 14:00:00 ERROR [cart] failed\n\tat a.B.c(B.java:1)\n"
+        "2026-05-09T14:00:01Z ts=1 caller=x\n"
+    )
+
+    _, out, _ = run("ingest", "app.log")
+
+    assert re.search(r"^records +2$", out, re.M)
+    assert re.search(r"^parse rate +100.00%$", out, re.M)
+    assert re.search(r"^formats +level 1, logfmt 1$", out, re.M)
+    assert re.search(r"^components +cart$", out, re.M)
+    assert re.search(r"^warning +2 lines with no known time zone", out, re.M)
+
+
 def test_search_prints_matches_total_and_the_cursor_of_the_next_page(run):
     run("ingest", "api.log")
 
@@ -140,11 +155,10 @@ def test_generated_log_has_components_noise_and_stack_traces(tmp_path):
         store.ingest("service.log", log)
         lines = store.fetch("service.log", 1, 20_000)
 
-    timed = [line for line in lines if line.time]
-    components = {re.search(r"\[([a-z-]+)\]", line.text)[1] for line in timed}
-    traces = [line for line in lines if not line.time]
-    assert len(components) >= 5
-    assert all(earlier.time <= later.time for earlier, later in pairwise(timed))
+    traces = [line for line in lines if line.number > line.record]
+    assert len({line.component for line in lines}) >= 5
+    assert all(line.level and line.component for line in lines)
+    assert all(earlier.time <= later.time for earlier, later in pairwise(lines))
     assert any(line.text.startswith("\tat ") for line in traces)
     assert any(line.text.startswith("Caused by: ") for line in traces)
     assert 0.01 < len(traces) / len(lines) < 0.2

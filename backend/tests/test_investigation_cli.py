@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from postmortem.investigation.__main__ import main
+from postmortem.investigation.console import open_tools
 
 BACKEND = Path(__file__).parents[1]
 SCRIPT = str(BACKEND / "tests/fixtures/deploy_ambiguity_script.json")
@@ -47,6 +48,36 @@ def test_run_prints_each_step_and_the_result(run):
     assert re.search(r"^  statement +The primary connection pool had no idle", out, re.M)
     assert re.search(r"^  cited lines +db-pool.log:1, api-gateway.log:4$", out, re.M)
     assert re.search(r"^4 Steps, 5 tool calls, ", out, re.M)
+
+
+def test_a_component_can_come_from_a_log_line(run, tmp_path):
+    (tmp_path / "service.log").write_text("2026-05-09T14:00:00Z ERROR [order-db] pool exhausted\n")
+    hypothesis = {
+        "component": "order-db",
+        "fault_category": "resource_exhaustion",
+        "onset_time": "2026-05-09T14:00:00Z",
+        "statement": "The pool is exhausted.",
+        "cited_lines": [{"source": "service.log", "line": 1}],
+    }
+    turn = {"text": "", "tool_calls": [{"name": "hypothesis_propose", "input": hypothesis}]}
+    (tmp_path / "script.json").write_text(json.dumps([turn]))
+
+    code, out, _ = run("run", "script.json", "service.log")
+
+    assert code == 0
+    assert re.search(r"^  component +order-db$", out, re.M)
+
+
+def test_many_names_in_brackets_are_not_components(tmp_path):
+    names = [f"{a}{b}" for a in "abcdefgh" for b in "abcdefgh"]
+    log = tmp_path / "service.log"
+    log.write_text("".join(f"2026-05-09T14:00:00Z INFO [{name}] ok\n" for name in names))
+
+    with open_tools([log]) as tools:
+        (propose,) = [each for each in tools.definitions if each.name == "hypothesis_propose"]
+
+    component = propose.input_schema["properties"]["component"]
+    assert component.get("enum", [component.get("const")]) == ["service"]
 
 
 def test_a_saved_trajectory_replays_with_the_logs_in_any_order(run):

@@ -9,8 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import Settings
+from ..evidence import intake_table
 from ..investigation import Failed, ModelClient, Trajectory, investigate
-from ..investigation.console import open_tools, print_trajectory
+from ..investigation.console import open_store, open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
 from . import restart_rule
 from .rcaeval import open_archive
@@ -62,6 +63,22 @@ def _convert(options: argparse.Namespace) -> int:
     print(f" The archive does not have {missing} cases of the set." if missing else "")
     print(f"Evidence      {options.out / 'evidence'}")
     print(f"Ground truth  {options.out / 'ground_truth'}")
+    return 0
+
+
+def _intake(options: argparse.Namespace) -> int:
+    cases, warnings = {}, []
+    for scenario_id in _selection(options).scenario_ids:
+        _, logs = _load_case(options.scenarios, scenario_id)
+        with open_store(logs) as (_, summaries):
+            cases[scenario_id] = summaries
+        for each in summaries:
+            warnings += [f"warning: {scenario_id} {each.source}: {text}" for text in each.warnings]
+    if len(cases) == 1:
+        print(intake_table("source", {each.source: [each] for each in summaries}))
+    else:
+        print(intake_table("scenario", cases))
+    print(*warnings, sep="\n", end="\n" if warnings else "")
     return 0
 
 
@@ -233,6 +250,12 @@ def _parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
     )
     convert.set_defaults(command=_convert)
+
+    intake = commands.add_parser(
+        "intake", parents=[converted], help="print the intake report of scenarios, with no model"
+    )
+    _add_selection(intake, required=True)
+    intake.set_defaults(command=_intake)
 
     live = commands.add_parser(
         "investigate",

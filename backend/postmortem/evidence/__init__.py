@@ -1,3 +1,4 @@
+from .intake_table import intake_table
 from .store import (
     EvidenceLine,
     EvidenceStore,
@@ -14,4 +15,5 @@ __all__ = [
     "SourceConflictError",
     "SourceSummary",
     "UnknownSourceError",
+    "intake_table",
 ]

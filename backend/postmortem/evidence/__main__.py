@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import bench
 from .generator import write_log
+from .intake_table import format_counts
 from .store import EvidenceStore
 
 
@@ -30,9 +31,15 @@ def _ingest(options: argparse.Namespace) -> int:
         times = f"{summary.first_time.isoformat()} to {summary.last_time.isoformat()}"
     print(f"source        {summary.source}")
     print(f"lines         {summary.line_count}")
+    print(f"records       {summary.record_count}")
+    print(f"parse rate    {summary.parse_rate:.2%}")
+    print(f"formats       {format_counts(summary.formats)}")
+    print(f"components    {', '.join(summary.components) or '-'}")
     print(f"time range    {times}")
     print(f"stored size   {summary.stored_bytes:,} bytes")
     print(f"content hash  {summary.content_hash}")
+    for warning in summary.warnings:
+        print(f"warning       {warning}")
     return 0
 
 
@@ -87,7 +94,9 @@ def _parser() -> argparse.ArgumentParser:
         "--store", type=Path, default=Path(".evidence"), help="folder of one Incident (.evidence)"
     )
 
-    ingest = commands.add_parser("ingest", parents=[store], help="store a log file")
+    ingest = commands.add_parser(
+        "ingest", parents=[store], help="store a log file and print its intake report"
+    )
     ingest.add_argument("log", type=Path)
     ingest.add_argument("--source", help="source name (default: the file name)")
     ingest.set_defaults(command=_ingest)

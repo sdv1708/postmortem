@@ -113,7 +113,8 @@ class Archive:
         csv.field_size_limit(2**31 - 1)
         with self._zip.open(f"{case.path}/logs.csv") as raw:
             for row in csv.DictReader(io.TextIOWrapper(raw, "utf-8", newline="")):
-                message = row["message"].removesuffix("\n")
+                # A row with no message field gives None.
+                message = (row["message"] or "").removesuffix("\n")
                 logs[row["container_name"]].append((int(row["timestamp"]), message))
         for lines in logs.values():
             lines.sort(key=lambda line: line[0])

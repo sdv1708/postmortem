@@ -344,6 +344,13 @@ _Avoid_: Review Finding, observation
 ### Finding Gate
 The checks that an observation must pass to become a **Finding**: its citations exist, its stated order of events agrees with the evidence times, and an independent model judges that the cited lines support it.
 
+### Log Record
+One log line together with the lines that belong to it, such as a stack trace. Each line keeps its own number, and it has the time, the level, and the component of its Log Record.
+_Avoid_: entry, event
+
+### Intake Report
+What intake says about the evidence before an **Investigation** starts: the formats, the time range, the components, the line counts, and the warnings.
+
 ### Log Template
 The pattern that a group of log lines shares after their variable parts are masked, with a count, a first time, and a last time.
 _Avoid_: pattern, cluster
