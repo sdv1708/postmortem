@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import sqlite3
 import subprocess
+from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import islice
 from pathlib import Path
@@ -121,6 +122,18 @@ class Sweep:
         paths = {key: _file(folder, "results", *key) for key in plan.keys}
         results = {k: SweepResult.load(path) for k, path in paths.items() if path.is_file()}
         return cls(folder, plan, results)
+
+    def by_size(self) -> dict[int, Sweep]:
+        """Return one Sweep for each size, or none if a Scenario has no size. They are not stored."""
+        groups = defaultdict(list)
+        for scenario in self.plan.scenarios:
+            groups[scenario.line_count].append(scenario)
+        return {} if None in groups else {size: self._part(groups[size]) for size in sorted(groups)}
+
+    def _part(self, scenarios: Sequence[Scenario]) -> Sweep:
+        plan = self.plan.model_copy(update={"scenarios": tuple(scenarios)})
+        results = {key: self.results[key] for key in plan.keys if key in self.results}
+        return replace(self, plan=plan, results=results)
 
     @property
     def pending(self) -> list[tuple[str, int]]:
