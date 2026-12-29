@@ -120,15 +120,16 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] The `ingest` and `benchmark intake` commands print the Intake Report.
 - [x] Compare each time inside a message with the collector time.
 - [x] Click-through: the trace page shows a stack trace inside a time range, and the time zone notice.
-- [ ] A paid Sweep of the 63 development cases, 1 repeat, about USD 0.29. It waits for the owner.
+- [x] The owner approved a paid Sweep of the 63 development cases, 1 repeat. It cost USD 0.31.
 
 ## Review
 - The parse rate on the development split is 100.00% of 4,759,841 lines. The harder check is in `docs/evidence-store.md`.
 - Ingest of 1,000,000 lines takes 21.0 s on the development machine, the slowest of 3 runs. On the same day it took 6.8 s before the change.
 - Three reviews (standards, spec, correctness). The correctness review found wrong certain times in layouts that RE3 does not have. Examples are a date range read as an offset, and a date inside a quoted logfmt message. The second commit fixes them.
-- The limit of 60 s on the CI runner is proved only when the CI of the PR runs.
+- CI passes on PR 125. The runner ingests 1,000,000 lines in 16.0 s, with a limit of 60 s.
+- The Sweep shows no measurable change: strict match 19.0% before and 20.6% after (`docs/benchmarks/re3-gpt-6-luna-after-89.md`).
 - The restart rule gives the same outcome and the same scores as in #87 on all 63 cases.
-- A stack trace line now has the time of its record. A search with a time range thus returns more lines than in #87, and the text of the `lines_search` tool changed. The scores of the live model can change.
+- A stack trace line now has the time of its record. A search with a time range thus returns more lines than in #87, and the text of the `lines_search` tool changed. The Sweep below shows the effect.
 - In RE3, the components that the Investigator can select did not change on the development split: the lines name only `carts`, `orders`, and `shipping`.
 - For #90: the store has the columns `record`, `format`, `level`, and `component` for each line.
 - For #102: intake reads the formats of RE3 only. General JSON lines, `[main] ERROR`, and PostgreSQL logs are `text` with no level.
