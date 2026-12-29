@@ -161,6 +161,18 @@ def test_each_model_call_has_one_record(run, provider):
     }
 
 
+@pytest.mark.parametrize(
+    ("prompt", "cost"),
+    # By hand. At the limit: 272,000 at 0.10 and 1,000 at 0.50 for each million. Above it, the
+    # provider bills the full request at 2 times the input price and 1.5 times the output price.
+    [(272_000, "0.0277"), (300_000, "0.06075")],
+)
+def test_a_long_prompt_has_the_higher_price(run, prompt, cost):
+    (call,) = run(reply(PROPOSE, prompt=prompt, completion=1000)).model_calls
+
+    assert str(call.cost_usd) == cost
+
+
 def test_an_endpoint_that_reports_no_cache_details_has_zero_cached_tokens(run):
     answer = reply(PROPOSE, prompt=1000, completion=50)
     del answer["usage"]["prompt_tokens_details"]

@@ -52,9 +52,37 @@ class OpenAIModel:
         )
 
     def next_turn(self, prefix: StaticPrefix, steps: Sequence[Step]) -> ModelTurn:
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "strict": True,
+                    "parameters": tool.input_schema,
+                },
+            }
+            for tool in prefix.tools
+        ]
+        return self._attempt(
+            messages=list(_messages(prefix, steps)),
+            tools=tools,
+            tool_choice="auto",
+            max_completion_tokens=_MAX_OUTPUT_TOKENS,
+        )
+
+    def json_reply(self, system: str, user: str, max_output_tokens: int | None) -> ModelTurn:
+        """Make one attempt at a reply that is a JSON object, with no tools."""
+        return self._attempt(
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            response_format={"type": "json_object"},
+            max_completion_tokens=max_output_tokens or _MAX_OUTPUT_TOKENS,
+        )
+
+    def _attempt(self, **request: Any) -> ModelTurn:
         started = time.monotonic()
         try:
-            body = self._send(prefix, steps, started)
+            body = self._send(request, started)
         except (OpenAIError, httpx2.HTTPError, ValueError) as error:
             call = ModelCall(model=self._model, latency_s=_since(started))
             if isinstance(error, APIStatusError):
@@ -64,25 +92,11 @@ class OpenAIModel:
             raise self._error(call, _error_code(error), message, retry_after_s) from error
         return self._read(body, _since(started))
 
-    def _send(self, prefix: StaticPrefix, steps: Sequence[Step], started: float) -> bytes:
+    def _send(self, request: dict[str, Any], started: float) -> bytes:
         with self._client.chat.completions.with_streaming_response.create(
             model=self._model,
-            messages=list(_messages(prefix, steps)),
-            tools=[
-                {
-                    "type": "function",
-                    "function": {
-                        "name": tool.name,
-                        "description": tool.description,
-                        "strict": True,
-                        "parameters": tool.input_schema,
-                    },
-                }
-                for tool in prefix.tools
-            ],
-            tool_choice="auto",
-            max_completion_tokens=_MAX_OUTPUT_TOKENS,
             reasoning_effort=self._entry.reasoning_effort or omit,
+            **request,
         ) as response:
             body = bytearray()
             # Some providers send blank characters until the reply is ready. The timeout of the

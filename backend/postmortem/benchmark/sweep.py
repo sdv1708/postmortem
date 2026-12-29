@@ -14,7 +14,8 @@ from pathlib import Path
 
 from pydantic import Field
 
-from ..investigation import ErrorCode, Failed, FileRecord, Record, Trajectory
+from ..investigation import ErrorCode, Failed, FileRecord, ModelCall, Record, Trajectory
+from .baseline_chain import ChainOptions, ChainRun, score_run
 from .scenario import Scenario
 from .scorer import Answer, Outcome, Score, score
 
@@ -30,7 +31,7 @@ _PROVIDER_FAULTS = {
 
 
 class Models(Record):
-    """The model of each Reasoning Role."""
+    """The model of each Reasoning Role. The Baseline Chain uses one model for all its roles."""
 
     investigator: str
 
@@ -43,6 +44,8 @@ class Version(FileRecord):
     name: str
     models: Models
     features: Features = Features()
+    # If set, the version is the Baseline Chain and not the Investigator.
+    baseline_chain: ChainOptions | None = None
 
 
 class CodeState(Record):
@@ -138,24 +141,26 @@ class Sweep:
         ]
 
     def run(
-        self, investigate: Callable[[str], Trajectory], code: CodeState, parallel: int
+        self, investigate: Callable[[str], Trajectory | ChainRun], code: CodeState, parallel: int
     ) -> Iterator[SweepResult]:
         """Run each pending Investigation, and yield each result after a file holds it."""
         self.plan.save(self.folder / _PLAN_FILE)
         scenarios = {scenario.id: scenario for scenario in self.plan.scenarios}
 
         def finish(scenario_id: str, repeat: int) -> SweepResult:
-            trajectory = investigate(scenario_id)
-            trajectory.save(_file(self.folder, "trajectories", scenario_id, repeat))
+            run = investigate(scenario_id)
+            # The trace page reads each file in the folder of the Trajectories.
+            kind = "chain_runs" if isinstance(run, ChainRun) else "trajectories"
+            run.save(_file(self.folder, kind, scenario_id, repeat))
             result = SweepResult(
-                **dict(_score(trajectory, scenarios[scenario_id])),
+                **dict(_score(run, scenarios[scenario_id])),
                 **dict(code),
                 version=self.plan.version.name,
                 scenario_id=scenario_id,
                 repeat=repeat,
-                cost_usd=trajectory.cost_usd,
-                latency_s=trajectory.duration_s,
-                steps=len(trajectory.steps),
+                cost_usd=run.cost_usd,
+                latency_s=run.duration_s,
+                steps=len(run.steps),
             )
             result.save(_file(self.folder, "results", scenario_id, repeat))
             return result
@@ -191,15 +196,25 @@ def _lock(folder: Path) -> Iterator[None]:
         yield
 
 
-def _score(trajectory: Trajectory, scenario: Scenario) -> Score:
-    result = trajectory.result
+def _score(run: Trajectory | ChainRun, scenario: Scenario) -> Score:
+    _check_provider(run.model_calls)
+    if isinstance(run, ChainRun):
+        return score_run(run, scenario)
+    result = run.result
     if not isinstance(result, Failed):
         return score(Answer.from_result(scenario.id, result), scenario)
-    never_answered = len(trajectory.steps) == 1 and result.code in _PROVIDER_FAULTS
-    if never_answered or result.code is ErrorCode.QUOTA_SPENT:
-        # Such as a wrong key. Each next Investigation would fail too, whatever the version does.
-        raise SweepStoppedError(f"{result.reason} Fix this, then run the same command again.")
     return Score(outcome=Outcome.FAILED, problem=f"{result.code}: {result.reason}")
+
+
+def _check_provider(calls: Sequence[ModelCall]) -> None:
+    """Stop the Sweep on a fault such as a wrong key, which each next run would hit too."""
+    code = calls[-1].error_code if calls else None
+    never_answered = code in _PROVIDER_FAULTS and all(call.error_code for call in calls)
+    if never_answered or code is ErrorCode.QUOTA_SPENT:
+        raise SweepStoppedError(
+            f"The provider gives no reply. Attempts: {len(calls)}."
+            f" Last error: {calls[-1].error_message} Fix this, then run the same command again."
+        )
 
 
 def code_state(folder: Path = _BACKEND) -> CodeState:

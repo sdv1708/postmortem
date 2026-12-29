@@ -46,9 +46,7 @@ class ModelCallError(RuntimeError):
 
 
 def call_model(
-    model: ModelClient,
-    prefix: StaticPrefix,
-    steps: Sequence[Step],
+    attempt: Callable[[], ModelTurn],
     seconds_left: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> ModelTurn:
@@ -56,7 +54,7 @@ def call_model(
     calls: list[ModelCall] = []
     while True:
         try:
-            turn = model.next_turn(prefix, steps)
+            turn = attempt()
         except ModelCallError as error:
             calls.append(error.call)
             wait_s = error.retry_after_s

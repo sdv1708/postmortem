@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from statistics import fmean
@@ -14,6 +14,8 @@ from .sweep import Sweep, SweepResult
 
 # Below about 20 clusters, a cluster bootstrap gives an interval that is too narrow.
 _FEW_CLUSTERS = 20
+# The metrics that show their interval also in the table of versions.
+_TABLE_INTERVALS = ("strict match", "component@1")
 # The title of the columns that join all Sweeps of a report.
 _ALL = "all"
 
@@ -26,6 +28,11 @@ class _Metric:
     combine: Callable[[Sequence[float]], float] = fmean
     text: str = "{:{sign}.1%}"
     is_share: bool = True
+    # The Baseline Chain has no typed fields, so code cannot score a strict match.
+    needs_typed_fields: bool = False
+
+    def scores(self, sweep: Sweep) -> bool:
+        return not (self.needs_typed_fields and sweep.plan.version.baseline_chain)
 
     def values(self, sweep: Sweep) -> list[float]:
         """Return 1 value for each Scenario."""
@@ -44,14 +51,18 @@ class _Metric:
 
 
 _METRICS = (
-    _Metric("strict match", lambda result: result.strict_match),
+    _Metric("strict match", lambda result: result.strict_match, needs_typed_fields=True),
     _Metric("component@1", lambda result: result.component_match_at_1),
-    _Metric("consistency", lambda result: result.strict_match, combine=min),
+    _Metric(
+        "consistency", lambda result: result.strict_match, combine=min, needs_typed_fields=True
+    ),
     _Metric("inconclusive", lambda result: result.outcome is Outcome.INCONCLUSIVE),
     _Metric("failed", lambda result: result.outcome is Outcome.FAILED),
+    _Metric("rejected", lambda result: result.outcome is Outcome.REJECTED),
     _Metric("cost", lambda result: float(result.cost_usd), text="USD {:{sign}.5f}", is_share=False),
     _Metric("latency", lambda result: result.latency_s, text="{:{sign}.1f} s", is_share=False),
 )
+_NOT_SCORED = "not scored"
 # "z" prints a negative zero as +0.0.
 _SIGN = "+z"
 
@@ -75,12 +86,15 @@ def sweep_report(sweeps: Sequence[Sweep]) -> str:
             "",
             *(f"{name}: {_totals(sweep)}" for name, sweep in columns.items()),
             *_notes(columns),
+            *_chain_notes(sweeps),
         ]
     )
 
 
 def _cells(metric: _Metric, sweep: Sweep) -> tuple[str, str]:
     """Return the value of a metric and its interval."""
+    if not metric.scores(sweep):
+        return _NOT_SCORED, ""
     values = metric.values(sweep)
     interval_of = share_interval if metric.is_share else bootstrap_interval
     interval = interval_of(zip(_cluster_labels(sweep), values))
@@ -97,13 +111,16 @@ def _totals(sweep: Sweep) -> str:
 
 def comparison_report(before: Sweep, after: Sweep) -> str:
     """Compare 2 Sweeps with the difference of each Scenario, so its difficulty has no effect."""
-    for sweep in (before, after):
-        sweep.check_complete()
-    if (before.plan.scenarios, before.plan.repeats) != (after.plan.scenarios, after.plan.repeats):
-        raise ValueError("The Sweeps do not have the same scenarios and the same repeats.")
+    _check_scenarios((before, after))
+    if before.plan.repeats != after.plan.repeats:
+        raise ValueError("The Sweeps do not have the same repeats.")
 
     rows = [("metric", "before", "after", "difference", "95% interval")]
     for metric in _METRICS:
+        if not (metric.scores(before) and metric.scores(after)):
+            values = (_cells(metric, sweep)[0] for sweep in (before, after))
+            rows.append((metric.name, *values, _NOT_SCORED, ""))
+            continue
         old, new = metric.values(before), metric.values(after)
         differences = [b - a for a, b in zip(old, new)]
         interval = bootstrap_interval(zip(_cluster_labels(before), differences))
@@ -126,8 +143,42 @@ def comparison_report(before: Sweep, after: Sweep) -> str:
             "",
             "The difference is after minus before. For a share, it is in percentage points.",
             *_notes({"both Sweeps": before}),
+            *_chain_notes((before, after)),
         ]
     )
+
+
+def table_report(sweeps: Sequence[Sweep]) -> str:
+    """Show one row for each version, on the same scenarios. The repeats can differ."""
+    _check_scenarios(sweeps)
+    header = ["version", "repeats"]
+    for metric in _METRICS:
+        header += [metric.name, "95% interval"] if metric.name in _TABLE_INTERVALS else [metric.name]
+    rows = [header]
+    for sweep in sweeps:
+        row = [sweep.plan.version.name, str(sweep.plan.repeats)]
+        for metric in _METRICS:
+            value, interval = _cells(metric, sweep)
+            row += [value, interval or "-"] if metric.name in _TABLE_INTERVALS else [value]
+        rows.append(row)
+    return "\n".join(
+        [
+            *map(_describe, sweeps),
+            "",
+            *_table(rows),
+            "",
+            *(f"{sweep.plan.version.name}: {_totals(sweep)}" for sweep in sweeps),
+            *_notes({"each row": sweeps[0]}),
+            *_chain_notes(sweeps),
+        ]
+    )
+
+
+def _check_scenarios(sweeps: Sequence[Sweep]) -> None:
+    for sweep in sweeps:
+        sweep.check_complete()
+        if sweep.plan.scenarios != sweeps[0].plan.scenarios:
+            raise ValueError("The Sweeps do not have the same scenarios.")
 
 
 def _cluster_labels(sweep: Sweep) -> list[tuple[str, str]]:
@@ -162,6 +213,11 @@ def _notes(columns: dict[str, Sweep]) -> list[str]:
             " the real intervals are probably wider."
         )
     return notes
+
+
+def _chain_notes(sweeps: Iterable[Sweep]) -> list[str]:
+    chains = (sweep.plan.version.baseline_chain for sweep in sweeps)
+    return list(dict.fromkeys(note for chain in chains if chain for note in chain.notes))
 
 
 def _table(rows: Sequence[Sequence[str]]) -> list[str]:

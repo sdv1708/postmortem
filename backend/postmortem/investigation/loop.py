@@ -40,7 +40,11 @@ def investigate(
     calls_left, malformed_left = limits.tool_calls, limits.malformed_calls
     result = None
     while result is None:
-        turn = call_model(model, prefix, tuple(steps), lambda: limits.seconds - elapsed(), sleep)
+        turn = call_model(
+            lambda: model.next_turn(prefix, tuple(steps)),
+            lambda: limits.seconds - elapsed(),
+            sleep,
+        )
         # A replay supplies the clock from times_s, so each reading must go into it. Only a retry
         # reads the clock before this line, and a replay makes no retry.
         results, times = [], [elapsed()]

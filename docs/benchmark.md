@@ -28,6 +28,8 @@ python -m postmortem.benchmark report D:/postmortem-data/sweeps/rule/dev \
     D:/postmortem-data/sweeps/rule/held-out
 python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
     D:/postmortem-data/sweeps/luna/dev
+python -m postmortem.benchmark table D:/postmortem-data/sweeps/luna/dev \
+    D:/postmortem-data/sweeps/chain/dev D:/postmortem-data/sweeps/chain-cut/dev
 ```
 
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
@@ -39,6 +41,7 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
 - `sweep` runs one version on a set of scenarios and prints its scores with intervals. A version with a live model costs money. See [Run a Sweep](#run-a-sweep).
 - `report` shows the Sweeps of the splits apart and together. It calls no model. See [Report the 2 splits](#report-the-2-splits).
 - `compare` compares 2 Sweeps. It calls no model. See [Compare 2 Sweeps](#compare-2-sweeps).
+- `table` shows one row for each version on the same scenarios. It calls no model. See [Compare versions in one table](#compare-versions-in-one-table).
 
 ## Files of a scenario
 
@@ -142,6 +145,7 @@ A version file names a configuration: the model of each role, and the feature sw
 - `versions/` holds the version files. Each model needs an entry in `backend/models.json`. The endpoint and the key come from the [settings](investigation.md#live-model).
 - `features` holds the switches. No part of the Investigator is optional yet, so the command rejects each switch.
 - `versions/restart-rule.json` is a baseline with no model. See [the restart shortcut](#known-limit-the-restart-shortcut).
+- `versions/baseline-chain.json` and `versions/baseline-chain-cut.json` run the old chain. See [The Baseline Chain](#the-baseline-chain).
 - The scenarios come from `--set FILE`, or from `--id ID` one or more times. `--repeats` is the number of Investigations for each scenario (default 1).
 - `--parallel` limits the number of Investigations that run at one time (default 4). On `gpt-6-luna` with an account limit of 2,000,000 tokens for each minute, use 1 or 2: with 4, the provider rejected calls and 34 Investigations of the first full Sweep failed.
 - Each Investigation gets a new evidence store and an empty conversation. The provider cache is outside our control: a repeat can cost less because an earlier one filled it.
@@ -153,10 +157,11 @@ A version file names a configuration: the model of each role, and the feature sw
 | --- | --- |
 | `sweep.json` | The plan: the version, the repeats, and the scenarios with their ground truth |
 | `results/ID-REPEAT.json` | One result: the version, the scenario id, the repeat, the score fields, the outcome, the cost, the latency, the Step count, the git commit, and `uncommitted_changes` |
+| `chain_runs/ID-REPEAT.json` | For the Baseline Chain, in place of a Trajectory: the hypotheses, the size of the cut, and each model call |
 | `trajectories/ID-REPEAT.json` | The Trajectory. To open them on the trace page, set `POSTMORTEM_TRAJECTORY_DIR` to this folder. |
 
 - `uncommitted_changes` is true if a file in `backend/` differs from the commit. A new file also counts, but not a file that Git ignores.
-- The outcome is `answered`, `empty`, `inconclusive`, `invalid`, or `failed`. A Failed Investigation stays in the total as not correct.
+- The outcome is `answered`, `empty`, `inconclusive`, `invalid`, `failed`, or `rejected`. Only `answered` can be correct, and the others stay in the total. Only the Baseline Chain can reject a scenario.
 
 ### Resume a Sweep
 
@@ -177,6 +182,7 @@ Run the same command again. It keeps each stored result and runs only the Invest
 | `component@1` | The share with the correct component in the first hypothesis |
 | `consistency` | The share of scenarios where all repeats are a strict match |
 | `inconclusive`, `failed` | The share of Inconclusive and of Failed Investigations |
+| `rejected` | The share that the Baseline Chain did not accept, because the evidence is above its limit |
 | `cost` | The mean cost of one Investigation. The line below the table has the total. |
 | `latency` | The mean time of one Investigation. It includes the waits before retries, so a high `--parallel` can increase it. |
 
@@ -192,6 +198,31 @@ Run the same command again. It keeps each stored result and runs only the Invest
 `compare BEFORE AFTER` needs 2 complete Sweeps with the same scenarios and the same repeats. It calculates the difference for each scenario, then the mean of the differences. So a difficult scenario has no effect on the difference between the versions. The interval uses the same clusters. If it contains 0, the data does not show a difference.
 
 A difference with no spread has an interval of zero width, for example when both versions are always correct. That does not prove that the versions are equal.
+
+## Compare versions in one table
+
+`table FOLDER...` shows one row for each Sweep. All Sweeps must be complete and have the same scenarios. The repeats can differ, and the table shows them. The interval is for one version. To learn if 2 versions differ, use `compare`, because it pairs the scenarios.
+
+## The Baseline Chain
+
+The old six-stage chain is the "before" row of each Sweep. `baseline_chain` in the version file selects it, and `investigator` names the model for all its roles.
+
+| Version | `baseline_chain` | Evidence |
+| --- | --- | --- |
+| `baseline-chain` | `{}` | Complete. The chain rejects a scenario above its limit of 200 chunks, about 6,800 lines. |
+| `baseline-chain-cut` | `{"cut_to_chars": N}` | Cut to the limit of the chain and to N characters |
+
+**The cut rule.** Keep the latest lines of each container. Each container has the same share of lines, and a shorter log stays complete. The share is the largest one that gives at most 200 chunks and at most N characters. The rule does not read the ground truth, and the output states it.
+
+**Why there are 2 limits.** The chain counts lines and not tokens, and it sends the evidence twice in a prompt: as numbered lines and as a timeline. With 200 chunks, many RE3 prompts are larger than the 922,000 input tokens that `gpt-6-luna` accepts.
+
+**The score.** The chain writes free text, with no Fault Category and no Onset Time. So its rows have the component match at rank 1 only, and the other score cells say `not scored`. Code searches for the component names in the title and the summary of the lead hypothesis:
+
+- The match is exact, also for upper case and lower case. A hyphen is part of a name, so `carts-db` does not name `carts`.
+- A text that names no component, or more than one, is `invalid`.
+- Known limit: some Sock Shop components are common words, such as `user` and `orders`. A text can name such a component by chance.
+
+**What we did not change.** Each run uses the services of the product, in a new database in memory that ends with the run. The prompts, the output limits, and the one retry of a stage stay the same. The chain gets the model client of the Investigator, so both have the same model settings, the same retries of provider errors, and the same cost records.
 
 ## Report the 2 splits
 

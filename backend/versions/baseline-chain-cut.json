@@ -1,0 +1,5 @@
+{
+  "name": "baseline-chain-cut",
+  "models": { "investigator": "gpt-6-luna" },
+  "baseline_chain": { "cut_to_chars": 950000 }
+}

@@ -376,7 +376,7 @@ def test_a_report_shows_the_splits_apart_and_together(sweep, report):
     assert table["strict match"][::2] == ["50.0%", "0.0%", "33.3%"]
     assert table["inconclusive"][::2] == ["50.0%", "0.0%", "33.3%"]
     assert (
-        "dev: Scenarios: 2. Repeats: 1. Clusters: 2. Outcomes: 1 answered, 0 empty, 1 inconclusive, 0 invalid, 0 failed."
+        "dev: Scenarios: 2. Repeats: 1. Clusters: 2. Outcomes: 1 answered, 0 empty, 1 inconclusive, 0 invalid, 0 failed, 0 rejected."
         in out
     )
     assert "held-out: Scenarios: 1. Repeats: 1. Clusters: 1. Outcomes: 1 answered, 0 empty," in out
@@ -441,7 +441,7 @@ def test_a_sweep_compared_with_itself_shows_no_difference(sweep, compare):
 
     assert code == 0
     table = rows(out)
-    assert len(table) == 8
+    assert len(table) == 9
     for name, (_, _, difference, interval) in list(table.items())[1:]:
         assert set(re.findall(r"\d", difference + interval.replace("95%", ""))) == {"0"}, name
 

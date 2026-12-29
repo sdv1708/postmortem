@@ -36,8 +36,10 @@ class Outcome(StrEnum):
     EMPTY = "empty"
     INCONCLUSIVE = "inconclusive"
     INVALID = "invalid"
-    # A Failed Investigation has no Answer, so only a Sweep gives this outcome.
+    # These have no Answer, so only a Sweep gives them: a Failed Investigation, and a scenario
+    # above the evidence limit of the Baseline Chain.
     FAILED = "failed"
+    REJECTED = "rejected"
 
 
 class Score(Record):
