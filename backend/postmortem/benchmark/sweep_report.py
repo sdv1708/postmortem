@@ -1,4 +1,4 @@
-"""The tables of a Sweep and of the comparison of 2 Sweeps, each value with its interval."""
+"""The tables of a Sweep, of the comparison of 2 Sweeps, and of many versions."""
 
 from __future__ import annotations
 
@@ -14,8 +14,6 @@ from .sweep import Sweep, SweepResult
 
 # Below about 20 clusters, a cluster bootstrap gives an interval that is too narrow.
 _FEW_CLUSTERS = 20
-# The metrics that show their interval also in the table of versions.
-_TABLE_INTERVALS = ("strict match", "component@1")
 # The title of the columns that join all Sweeps of a report.
 _ALL = "all"
 
@@ -30,6 +28,8 @@ class _Metric:
     is_share: bool = True
     # The Baseline Chain has no typed fields, so code cannot score a strict match.
     needs_typed_fields: bool = False
+    # The table of versions is too wide to show each interval.
+    interval_in_table: bool = False
 
     def scores(self, sweep: Sweep) -> bool:
         return not (self.needs_typed_fields and sweep.plan.version.baseline_chain)
@@ -51,8 +51,13 @@ class _Metric:
 
 
 _METRICS = (
-    _Metric("strict match", lambda result: result.strict_match, needs_typed_fields=True),
-    _Metric("component@1", lambda result: result.component_match_at_1),
+    _Metric(
+        "strict match",
+        lambda result: result.strict_match,
+        needs_typed_fields=True,
+        interval_in_table=True,
+    ),
+    _Metric("component@1", lambda result: result.component_match_at_1, interval_in_table=True),
     _Metric(
         "consistency", lambda result: result.strict_match, combine=min, needs_typed_fields=True
     ),
@@ -153,13 +158,13 @@ def table_report(sweeps: Sequence[Sweep]) -> str:
     _check_scenarios(sweeps)
     header = ["version", "repeats"]
     for metric in _METRICS:
-        header += [metric.name, "95% interval"] if metric.name in _TABLE_INTERVALS else [metric.name]
+        header += [metric.name, "95% interval"] if metric.interval_in_table else [metric.name]
     rows = [header]
     for sweep in sweeps:
         row = [sweep.plan.version.name, str(sweep.plan.repeats)]
         for metric in _METRICS:
             value, interval = _cells(metric, sweep)
-            row += [value, interval or "-"] if metric.name in _TABLE_INTERVALS else [value]
+            row += [value, interval or "-"] if metric.interval_in_table else [value]
         rows.append(row)
     return "\n".join(
         [

@@ -17,7 +17,7 @@ from sqlalchemy.pool import StaticPool
 
 from ..chunking import SourceAwareLineWindowChunker
 from ..db import Base, make_session_factory
-from ..investigation import FileRecord, Limits, ModelCall, Record
+from ..investigation import FileRecord, ModelCall, Record
 from ..investigation.model_client import call_model
 from ..investigation.openai_model import OpenAIModel
 from ..llm import LLMError, LLMResponse
@@ -31,6 +31,8 @@ from .scorer import Outcome, Score
 
 MAX_CHUNKS = DEFAULT_REASONING_BUDGET.max_retrieval_chunks_per_role
 _SOURCE_TYPE = "logs"
+# After this time in one run, an error has no retry. A run can use the token quota of 3 minutes.
+_RETRY_LIMIT_S = 3_600
 
 
 class ChainOptions(Record):
@@ -103,11 +105,13 @@ def run_chain(model: OpenAIModel, logs: Sequence[Path], options: ChainOptions) -
     try:
         Base.metadata.create_all(engine)
         with make_session_factory(engine)() as session:
-            outcome = _analyze(session, client, evidence)
+            status, reason, hypotheses = _analyze(session, client, evidence)
     finally:
         engine.dispose()
     return ChainRun(
-        **outcome,
+        status=status,
+        reason=reason,
+        hypotheses=hypotheses,
         lines_per_container=share,
         model_calls=tuple(client.calls),
         duration_s=client.elapsed_s(),
@@ -156,28 +160,28 @@ def _largest_share(evidence: Mapping[str, list[str]], max_chars: int) -> int:
     return bisect_right(shares, False, key=is_too_large) or 1
 
 
-def _analyze(session: Session, client: _ChainClient, evidence: Mapping[str, list[str]]) -> dict:
-    """Send the evidence through the services that the product uses. Return fields of a ChainRun."""
+def _analyze(
+    session: Session, client: _ChainClient, evidence: Mapping[str, list[str]]
+) -> tuple[ChainStatus, str, tuple[ChainHypothesis, ...]]:
+    """Send the evidence through the services of the product. Return the status and its reason."""
     incident = IncidentService(session).create(IncidentCreate(title="Benchmark scenario"))
     artifacts = ArtifactService(session)
     for name, lines in evidence.items():
-        body = "\n".join(lines)
-        artifacts.create(
-            incident.id, ArtifactCreate(source_type=_SOURCE_TYPE, source_name=name, body=body)
-        )
+        # An artifact cannot be empty.
+        if body := "\n".join(lines):
+            artifacts.create(
+                incident.id, ArtifactCreate(source_type=_SOURCE_TYPE, source_name=name, body=body)
+            )
     chain = AnalysisService(session, llm_client=client)
     try:
         run = chain.start_run(incident.id, AnalysisRunCreate())
     except RetrievalBudgetExceededError as error:
-        return {"status": ChainStatus.REJECTED, "reason": str(error)}
-    return {
-        "status": ChainStatus(run.status),
-        "reason": run.error or "",
-        "hypotheses": tuple(
-            ChainHypothesis(title=each.title, summary=each.summary)
-            for each in chain.list_hypotheses(incident.id, run.id)
-        ),
-    }
+        return ChainStatus.REJECTED, str(error), ()
+    hypotheses = tuple(
+        ChainHypothesis(title=each.title, summary=each.summary)
+        for each in chain.list_hypotheses(incident.id, run.id)
+    )
+    return ChainStatus(run.status), run.error or "", hypotheses
 
 
 class _ChainClient:
@@ -198,7 +202,7 @@ class _ChainClient:
     ) -> LLMResponse:
         turn = call_model(
             lambda: self._model.json_reply(system, user, max_output_tokens),
-            lambda: Limits().seconds - self.elapsed_s(),
+            lambda: _RETRY_LIMIT_S - self.elapsed_s(),
             time.sleep,
         )
         self.calls += turn.model_calls

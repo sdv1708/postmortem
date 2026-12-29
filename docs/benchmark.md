@@ -156,7 +156,7 @@ A version file names a configuration: the model of each role, and the feature sw
 | Path below `--out` | Content |
 | --- | --- |
 | `sweep.json` | The plan: the version, the repeats, and the scenarios with their ground truth |
-| `results/ID-REPEAT.json` | One result: the version, the scenario id, the repeat, the score fields, the outcome, the cost, the latency, the Step count, the git commit, and `uncommitted_changes` |
+| `results/ID-REPEAT.json` | One result: the version, the scenario id, the repeat, the score fields, the outcome, the cost, the latency, the Step count, the git commit, and `uncommitted_changes`. For the Baseline Chain, `steps` is the number of model calls that gave a reply. |
 | `chain_runs/ID-REPEAT.json` | For the Baseline Chain, in place of a Trajectory: the hypotheses, the size of the cut, and each model call |
 | `trajectories/ID-REPEAT.json` | The Trajectory. To open them on the trace page, set `POSTMORTEM_TRAJECTORY_DIR` to this folder. |
 
@@ -222,7 +222,15 @@ The old six-stage chain is the "before" row of each Sweep. `baseline_chain` in t
 - A text that names no component, or more than one, is `invalid`.
 - Known limit: some Sock Shop components are common words, such as `user` and `orders`. A text can name such a component by chance.
 
-**What we did not change.** Each run uses the services of the product, in a new database in memory that ends with the run. The prompts, the output limits, and the one retry of a stage stay the same. The chain gets the model client of the Investigator, so both have the same model settings, the same retries of provider errors, and the same cost records.
+**What we did not change.** Each run uses the services of the product, in a new database in memory that ends with the run. The prompts, the output limits, and the one retry of a stage stay the same. The chain gets the model client of the Investigator. So both have the same model settings, the same retries of provider errors, and the same cost records. There are 3 differences:
+
+- A reply that stopped at its token limit goes to the chain as it is, because the old client did that. The chain then makes its one repair call.
+- An attempt has 300 s and not 60 s, because the prompts are very long.
+- A run that ends on a rate limit has no result, and the Sweep stops. One run can use the token quota of some minutes. Use `--parallel 1`, then run the same command again to resume. The total cost does not include the calls of the stopped run.
+
+A prompt that is too long for the model gives the outcome `failed` for that scenario only.
+
+**In the files of `results/`,** `strict_match` and `component_match_at_3` are always false for the chain. They are not scores.
 
 ## Report the 2 splits
 

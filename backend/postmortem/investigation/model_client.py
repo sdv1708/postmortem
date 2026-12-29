@@ -11,7 +11,7 @@ from .records import ErrorCode, ModelCall, ModelTurn, Record, Step
 MAX_ATTEMPTS = 5
 _FIRST_WAIT_S = 2
 # The same request would get the same error again.
-_FINAL = {ErrorCode.QUOTA_SPENT, ErrorCode.REQUEST_REJECTED}
+_FINAL = {ErrorCode.QUOTA_SPENT, ErrorCode.INPUT_TOO_LONG, ErrorCode.REQUEST_REJECTED}
 
 
 class ToolDefinition(Record):

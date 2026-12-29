@@ -101,6 +101,7 @@ An attempt that fails does not end the Investigation. The loop sends the same re
 | `output_truncated` | The output stopped at the token limit. The loop does not use a part of it. | Yes |
 | `reply_unusable` | The reply does not have the Chat Completions format, or it has no token usage, so its cost is not known | Yes |
 | `quota_spent` | The account has no credit left | No |
+| `input_too_long` | The prompt is larger than the context window of the model | No |
 | `request_rejected` | Each other HTTP error, such as a wrong key | No |
 | `malformed_tool_calls` | The limit of malformed calls. This is the code of a result, not of an attempt. | No |
 

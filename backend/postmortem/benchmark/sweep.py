@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import Field
 
-from ..investigation import ErrorCode, Failed, FileRecord, ModelCall, Record, Trajectory
+from ..investigation import ErrorCode, Failed, FileRecord, Record, Trajectory
 from .baseline_chain import ChainOptions, ChainRun, score_run
 from .scenario import Scenario
 from .scorer import Answer, Outcome, Score, score
@@ -67,7 +67,7 @@ class SweepPlan(FileRecord):
 
 
 class SweepResult(Score, CodeState, FileRecord):
-    """One finished Investigation of a Sweep."""
+    """One finished Investigation of a Sweep, or one finished run of the Baseline Chain."""
 
     version: str
     scenario_id: str
@@ -197,7 +197,7 @@ def _lock(folder: Path) -> Iterator[None]:
 
 
 def _score(run: Trajectory | ChainRun, scenario: Scenario) -> Score:
-    _check_provider(run.model_calls)
+    _check_provider(run)
     if isinstance(run, ChainRun):
         return score_run(run, scenario)
     result = run.result
@@ -206,13 +206,16 @@ def _score(run: Trajectory | ChainRun, scenario: Scenario) -> Score:
     return Score(outcome=Outcome.FAILED, problem=f"{result.code}: {result.reason}")
 
 
-def _check_provider(calls: Sequence[ModelCall]) -> None:
+def _check_provider(run: Trajectory | ChainRun) -> None:
     """Stop the Sweep on a fault such as a wrong key, which each next run would hit too."""
+    calls = run.model_calls
     code = calls[-1].error_code if calls else None
     never_answered = code in _PROVIDER_FAULTS and all(call.error_code for call in calls)
-    if never_answered or code is ErrorCode.QUOTA_SPENT:
+    # One run of the chain can use the token quota of some minutes, so this is not its fault.
+    chain_waits = isinstance(run, ChainRun) and code is ErrorCode.RATE_LIMITED
+    if never_answered or chain_waits or code is ErrorCode.QUOTA_SPENT:
         raise SweepStoppedError(
-            f"The provider gives no reply. Attempts: {len(calls)}."
+            "The provider cannot answer now, and this run has no result."
             f" Last error: {calls[-1].error_message} Fix this, then run the same command again."
         )
 

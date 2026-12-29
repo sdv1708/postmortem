@@ -389,7 +389,7 @@ def test_a_spent_retry_budget_ends_the_investigation_as_failed(run, provider, wa
 @pytest.mark.parametrize(
     ("status", "code_of_provider", "code"),
     [
-        (400, "context_length_exceeded", ErrorCode.REQUEST_REJECTED),
+        (400, "context_length_exceeded", ErrorCode.INPUT_TOO_LONG),
         (401, "invalid_api_key", ErrorCode.REQUEST_REJECTED),
         (429, "insufficient_quota", ErrorCode.QUOTA_SPENT),
     ],

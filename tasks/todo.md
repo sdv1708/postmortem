@@ -110,6 +110,35 @@ The grilling is complete. The phase lists below are the first draft from the rev
 
 ---
 
+# Baseline Chain in the Sweep (#88, branch `feature/88-baseline-chain`)
+
+## Plan
+- [x] Run the chain on a Scenario in a database in memory, as a version of a Sweep.
+- [x] Record a scenario above the limit as `rejected`. Cut the evidence for the second row.
+- [x] Score the component from the text of the lead hypothesis.
+- [x] Show the versions in one table (`table`).
+- [ ] The owner approves the paid run of the cut row.
+- [ ] Run it, and write the results page with the table.
+
+## Estimate for the paid run
+We counted the prompt tokens of all 90 cases with the code of the chain, a stub model, and the tokenizer `o200k_base`. Each case has 5 hypotheses and 12 calls. The provider cache serves the last 4 of the 5 challenges.
+
+| Limit of the cut | Largest prompt | Development split (63) | Held-out split (27) | All 90 |
+| --- | ---: | ---: | ---: | ---: |
+| 950,000 characters | 806,000 tokens | USD 36.51 | USD 15.92 | USD 52.43 |
+| 300,000 characters | 255,000 tokens | USD 6.61 | USD 2.84 | USD 9.45 |
+
+A repeated stage adds up to 6 large calls to a case, so the real cost can be higher. Above 272,000 input tokens, the price of a request is 2 times higher.
+
+## Review
+- "As it is", the chain rejects all 90 RE3 cases. The smallest case has more than 200 chunks.
+- The limit of the chain is not enough for the cut: with 200 chunks, a prompt can have 2,056,000 tokens, and `gpt-6-luna` accepts 922,000. So the cut also has a limit in characters. The ticket did not have this limit.
+- Three reviews (standards, spec, correctness) checked the first commit. The later commit fixes their findings. The most important: a reply cut at its token limit made up to 10 paid calls, and a large prompt had only 60 s.
+- Not fixed: a timestamp near the year 1 with a time zone stops the command. No RE3 case has one.
+- For the paid run: look at the count of `invalid` first. The prompt of the chain asks for summaries that connect causes, and a summary that names 2 components is `invalid`.
+
+---
+
 # Intake (#89, branch `feature/89-intake`)
 
 ## Plan

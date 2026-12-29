@@ -74,8 +74,7 @@ def folder(tmp_path, monkeypatch, provider):
 @pytest.fixture
 def sweep(folder, provider, capsys):
     def sweep(version, *lead, ids=(A,), out="sweep", set_file=None, replies=None, **options):
-        chain_replies = ChainReplies(provider, *lead, **options)
-        provider.replies = chain_replies if replies is None else list(replies)
+        provider.replies = ChainReplies(provider, *lead, **options) if replies is None else replies
         selection = [part for scenario_id in ids for part in ("--id", scenario_id)]
         code = main(
             ["sweep", f"{version}.json", *(("--set", set_file) if set_file else selection)]
@@ -280,6 +279,97 @@ def test_the_command_shows_no_log_line_of_the_chain(folder):
     assert B not in done.stdout
 
 
+@pytest.mark.parametrize("valid_repair", [True, False])
+def test_a_truncated_reply_goes_to_the_repair_of_the_chain(sweep, folder, provider, valid_repair):
+    """The product gives the cut text to the chain, so each stage makes 2 calls at most."""
+    impact = reply(text='{"impact_claims": []}')
+    cut = reply(text='{"hypotheses": [{"title": "cart', finish_reason="length")
+    fields = [{"title": "cartservice fails", "summary": "It returns errors."}]
+    whole = reply(text=json.dumps({"hypotheses": fields}))
+    challenge = reply(text='{"challenged_claim": "The cause.", "severity": "minor"}')
+
+    sweep("chain", replies=[impact, cut, *((whole, challenge) if valid_repair else (cut,))])
+
+    assert result(folder)["outcome"] == ("answered" if valid_repair else "failed")
+    assert len(provider.requests) == (4 if valid_repair else 3)
+    assert "rejected by a deterministic validation gate" in (
+        provider.requests[2]["messages"][1]["content"]
+    )
+
+
+def test_a_prompt_that_is_too_long_fails_only_its_own_scenario(sweep, folder):
+    too_long = Http(400, error("Too many tokens.", code="context_length_exceeded"))
+
+    # The chain runs a failed stage 2 times.
+    code, out, _ = sweep(
+        "chain-cut", "cartservice fails", ids=(A, B), before=[too_long, too_long]
+    )
+
+    assert code == 0
+    assert (result(folder)["outcome"], result(folder, B)["outcome"]) == ("failed", "answered")
+    assert "Too many tokens." in result(folder)["problem"]
+
+
+def test_a_run_that_a_rate_limit_ends_is_not_a_result(sweep, folder, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    busy = Http(429, error("Slow down."))
+
+    # The impact call has a reply. Then the stage runs 2 times with 5 attempts each.
+    code, _, err = sweep("chain", replies=[reply(text='{"impact_claims": []}')] + [busy] * 10)
+
+    assert code == 2
+    assert "Slow down." in err and "run the same command again" in err
+    assert not (folder / "sweep/results").exists()
+
+
+def test_a_long_prompt_has_more_time_than_a_step(sweep, folder, provider, monkeypatch):
+    monkeypatch.setattr("postmortem.investigation.openai_model._TIMEOUT_S", 0.2)
+    provider.delay_s = 0.5
+
+    sweep("chain", "cartservice fails")
+
+    assert result(folder)["outcome"] == "answered"
+    assert len(provider.requests) == 3
+
+
+def test_an_empty_log_does_not_stop_the_run(sweep, folder):
+    (folder / f"scenarios/evidence/{A}/emailservice.log").write_text("\n")
+
+    code, _, _ = sweep("chain", "cartservice fails")
+
+    assert (code, result(folder)["outcome"]) == (0, "answered")
+
+
+def test_the_score_reads_the_hypothesis_that_the_product_shows_first(sweep, folder, provider):
+    """A critical challenge moves the first hypothesis of the model below the second one."""
+
+    class Challenged(ChainReplies):
+        def pop(self, index):
+            request = json.dumps(provider.requests[-1]["messages"])
+            if "FALSIFY" in request:
+                severity = "critical" if "Title: emailservice fails" in request else "minor"
+                output = {"challenged_claim": "The cause.", "severity": severity}
+                return reply(text=json.dumps(output))
+            return super().pop(index)
+
+    chain_replies = Challenged(provider, "emailservice fails", "cartservice fails")
+
+    sweep("chain", replies=chain_replies)
+
+    titles = [each["title"] for each in result(folder, kind="chain_runs")["hypotheses"]]
+    assert titles == ["cartservice fails", "emailservice fails"]
+    assert result(folder)["component_match_at_1"]
+
+
+def test_no_request_holds_the_ground_truth(sweep, folder, provider):
+    sweep("chain-cut", "cartservice fails")
+
+    sent = json.dumps(provider.requests)
+    truth = json.loads((folder / f"scenarios/ground_truth/{A}.json").read_bytes())
+    for secret in (A, truth["provenance"]["case"], truth["fault_category"], "root_cause_component"):
+        assert secret not in sent
+
+
 @pytest.mark.parametrize("model", ["restart-rule", "no-model"])
 def test_the_chain_needs_a_live_model(sweep, folder, provider, model):
     version = {"name": "x", "models": {"investigator": model}, "baseline_chain": {}}
@@ -329,7 +419,10 @@ def test_a_table_has_one_row_for_each_version(sweep, capsys):
     assert [row["component@1"] for row in cells] == ["50.0%", "50.0%", "100.0%"]
     assert [row["strict match"] for row in cells] == ["50.0%", "not scored", "not scored"]
     assert [row["rejected"] for row in cells] == ["0.0%", "50.0%", "0.0%"]
-    assert "in equal shares" in out
+    assert "in equal shares" in out and "no Onset Time" in out
+
+    assert main(["report", "chain"]) == 0
+    assert "no Onset Time" in capsys.readouterr().out
 
 
 def test_a_table_needs_the_same_scenarios(sweep, capsys):

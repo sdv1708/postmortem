@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..config import Settings
 from ..evidence import intake_table
-from ..investigation import Failed, ModelClient, Trajectory, investigate
+from ..investigation import Failed, Trajectory, investigate
 from ..investigation.console import open_store, open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
 from . import restart_rule
@@ -187,7 +187,7 @@ def _load_case(folder: Path, scenario_id: str) -> tuple[Scenario, list[Path]]:
     return scenario, logs
 
 
-def _model(version: Version, settings: Settings) -> ModelClient:
+def _model(version: Version, settings: Settings) -> restart_rule.RestartRule | OpenAIModel:
     name = version.models.investigator
     if name == restart_rule.NAME and not version.baseline_chain:
         return restart_rule.RestartRule()
