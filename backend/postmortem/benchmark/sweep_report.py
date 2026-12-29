@@ -83,7 +83,10 @@ _SIGN = "+z"
 
 
 def sweep_report(sweeps: Sequence[Sweep]) -> str:
-    """Show each Sweep in its own columns, or each size of one Sweep. The last columns show all."""
+    """Show each Sweep in its own columns, or each size of one Sweep.
+
+    With 2 or more of them, the last columns show all.
+    """
     names = [sweep.folder.resolve().name for sweep in sweeps]
     if len({*names, _ALL}) <= len(names):
         raise ValueError(f"Each Sweep folder needs its own name, and not {_ALL!r}.")

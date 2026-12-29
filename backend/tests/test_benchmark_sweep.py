@@ -12,7 +12,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from postmortem.app import create_app
+from postmortem.benchmark import Scenario
 from postmortem.benchmark.__main__ import main
+from postmortem.benchmark.scenario import logs_sha256
 from postmortem.benchmark.sweep import code_state
 from postmortem.config import Settings
 
@@ -617,14 +619,33 @@ def test_an_investigation_with_no_answer_cites_no_gold_line(sweep, sized):
     assert rows(out)["metric"][0] == "10,000 lines"
 
 
-def test_a_changed_log_stops_a_sweep_of_a_set_with_checksums(sweep, sized, provider):
+def test_changed_evidence_or_ground_truth_stops_a_sweep(sweep, sized, provider):
+    path = sized / f"scenarios/ground_truth/{S}.json"
+    logs = (sized / "scenarios/evidence" / S).iterdir()
+    scenario = Scenario.load(path).model_copy(update={"evidence_sha256": logs_sha256(logs)})
+    scenario.save(path)
     fields = {"name": "sized", "description": "1 size.", "scenario_ids": [S]}
-    (sized / "sized.json").write_text(json.dumps({**fields, "evidence_sha256": {S: "0" * 64}}))
+    (sized / "sized.json").write_text(json.dumps({**fields, "checksums": {S: scenario.checksum}}))
+    assert sweep(cite((1, "cartservice")), set_file="sized.json")[0] == 0
+    provider.requests.clear()
 
-    code, _, err = sweep(cite((1, "cartservice")), set_file="sized.json")
-
+    scenario.model_copy(update={"gold_lines": ()}).save(path)
+    code, _, err = sweep(set_file="sized.json")
     assert (code, provider.requests) == (2, [])
-    assert f"The evidence of {S} does not match" in err
+    assert f"{S} has the checksum" in err
+
+    scenario.save(path)
+    (sized / f"scenarios/evidence/{S}/cartservice.log").write_text(LOG)
+    code, _, err = sweep(set_file="sized.json")
+    assert (code, provider.requests) == (2, [])
+    assert f"The logs of {S} do not match" in err
+
+    # Results on the old evidence do not mix with results on the new evidence.
+    logs = (sized / "scenarios/evidence" / S).iterdir()
+    scenario.model_copy(update={"evidence_sha256": logs_sha256(logs)}).save(path)
+    code, _, err = sweep(ids=(S,))
+    assert (code, provider.requests) == (2, [])
+    assert "holds a Sweep with" in err
 
 
 def test_the_plan_of_a_generated_scenario_keeps_its_gold_lines(sweep, sized):

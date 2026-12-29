@@ -17,7 +17,7 @@ from ..investigation.openai_model import OpenAIModel
 from . import long_evidence, restart_rule
 from .baseline_chain import ChainRun, run_chain
 from .rcaeval import open_archive
-from .scenario import Scenario, ScenarioSet, Tier, evidence_sha256
+from .scenario import Scenario, ScenarioSet, Tier
 from .scorer import Answer, Outcome, ScoreReport, score, score_files, total_scores
 from .sweep import Sweep, SweepPlan, SweepStoppedError, Version, code_state
 from .sweep_report import comparison_report, sweep_report, table_report
@@ -75,14 +75,11 @@ def _convert(options: argparse.Namespace) -> int:
 def _generate(options: argparse.Namespace) -> int:
     selection = _selection(options)
     for scenario_id in selection.scenario_ids:
-        scenario, logs = long_evidence.generate(scenario_id, options.out)
-        selection.check_evidence(scenario_id, logs)
-        print(
-            f"{scenario_id}  {scenario.line_count:,} lines  sha256 {evidence_sha256(logs)}",
-            flush=True,
-        )
-    proof = "Each checksum matches the set." if selection.evidence_sha256 else ""
-    print(f"{len(selection.scenario_ids)} scenarios generated. {proof}".rstrip())
+        scenario = long_evidence.generate(scenario_id, options.out)
+        print(f"{scenario_id}  {scenario.line_count:,} lines  {scenario.checksum}", flush=True)
+        selection.check(scenario)
+    proof = " Each checksum matches the set." if selection.checksums else ""
+    print(f"{len(selection.scenario_ids)} scenarios generated.{proof}")
     return 0
 
 
@@ -128,8 +125,8 @@ def _sweep(options: argparse.Namespace) -> int:
     version = Version.load(options.version)
     selection = _selection(options)
     cases = {name: _load_case(options.scenarios, name) for name in sorted(selection.scenario_ids)}
-    for name, (_, logs) in cases.items():
-        selection.check_evidence(name, logs)
+    for case, _ in cases.values():
+        selection.check(case)
     # A person can select the gold lines of a real case later, and that must not make a new plan.
     scenarios = tuple(
         case.model_copy(update={"gold_lines": None}) if case.tier is Tier.REAL_TELEMETRY else case
@@ -203,6 +200,7 @@ def _load_case(folder: Path, scenario_id: str) -> tuple[Scenario, list[Path]]:
     logs = sorted((folder / "evidence" / scenario_id).glob("*.log"))
     if {log.stem for log in logs} != set(scenario.components):
         raise ValueError(f"The evidence logs of {scenario.id} are not the logs of its components.")
+    scenario.check_evidence(logs)
     return scenario, logs
 
 
