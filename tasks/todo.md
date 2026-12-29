@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #87 and #89 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #89 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -119,7 +119,7 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] Show the versions in one table (`table`).
 - [x] The owner approves the paid run of the cut row: 63 development cases, 300,000 characters, about USD 11. The held-out split does not run.
 - [x] The owner approves a change of the name match, after the test of 3 cases: the title first, with no effect of capitals and spaces.
-- [ ] Run it, and write the results page with the table.
+- [x] Run it, and write the results page with the table: `docs/benchmarks/re3-baseline-chain.md`. Cost: USD 10.62.
 
 ## Test of 3 cases, and the estimate for the full run
 The owner approved 3 cases with the cut at 300,000 characters: the first development case of each system by id. Cost: USD 0.525, and the estimate was USD 0.35. Time: 53 s for each case. No call failed.
@@ -139,7 +139,8 @@ The new estimate has no cache and 4 hypotheses. It gives USD 0.18 for each case 
 - The limit of the chain is not enough for the cut: with 200 chunks, a prompt can have 2,056,000 tokens, and `gpt-6-luna` accepts 922,000. So the cut also has a limit in characters. The ticket did not have this limit.
 - Three reviews (standards, spec, correctness) checked the first commit. The later commit fixes their findings. The most important: a reply cut at its token limit made up to 10 paid calls, and a large prompt had only 60 s.
 - Not fixed: a timestamp near the year 1 with a time zone stops the command. No RE3 case has one.
-- For the paid run: look at the count of `invalid` first. The prompt of the chain asks for summaries that connect causes, and a summary that names 2 components is `invalid`.
+- Measured: with cut evidence, the chain names the correct component in 31.7% of the 63 development cases, and the Investigator in 49.2%. The interval of the difference contains 0.
+- For #111: the component score of the chain depends on the name match. Show its upper limit, 49.2%, next to it.
 
 ---
 
