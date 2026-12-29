@@ -79,13 +79,14 @@ FORMATS = {
         '127.0.0.1 - - [08/Dec/2024:23:29:30 +0800] "POST /api/v1/users/login HTTP/1.1" 200 353',
         (utc(2024, 12, 8, 15, 29, 30), False, None, None),
     ),
+    "express": ("GET /catalogue 200 3.2 ms - -", (None, False, None, None)),
     "dotnet": ("fail: Grpc.AspNetCore.Server.ServerCallHandler[7]", (None, False, "ERROR", None)),
     "level": (
         "2026-05-09T14:00:01Z ERROR [order-db] pool exhausted",
         (utc(2026, 5, 9, 14, 0, 1), False, "ERROR", "order-db"),
     ),
-    "level of a thread": (
-        "2026-05-09T14:00:01Z ERROR [exec-7] pool exhausted",
+    "level of a request id": (
+        "2026-05-09T14:00:01Z ERROR [aa3d-8f3a] pool exhausted",
         (utc(2026, 5, 9, 14, 0, 1), False, "ERROR", None),
     ),
     "text": ("Received shipment task: 6742299c48485600016b0e87", (None, False, None, None)),
@@ -128,6 +129,45 @@ def test_the_bootstrap_context_of_spring_is_not_a_component(intake):
     _, (line,) = intake(f"{SPRING} [bootstrap,,,] {SPRING_LOGGER}")
 
     assert (line.level, line.component) == ("INFO", None)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ('level=info msg="next run time=2020-01-01T00:00:00Z"', (None, "INFO", None)),
+        ('msg="set level=debug" level=error', (None, "ERROR", None)),
+        ('msg="call to service=payment" service=cart', (None, None, "cart")),
+        ("time=12ms ts=2026-05-09T14:00:00Z level=err", (utc(2026, 5, 9, 14), "ERROR", None)),
+    ],
+)
+def test_logfmt_does_not_read_a_field_inside_quotes(intake, fields, expected):
+    _, (line,) = intake(fields)
+
+    assert (line.time, line.level, line.component) == expected
+
+
+def test_a_date_in_the_message_does_not_replace_the_time_of_the_line(intake):
+    _, (line,) = intake("2026-05-09 14:28:31 2020-01-01T00:00:00Z is the licence expiry")
+
+    assert (line.time, line.time_uncertain) == (utc(2026, 5, 9, 14, 28, 31), True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-05-09T18:00:00+25:00 ERROR b",
+        "2026-05-09T18:00:00Europe/Berlin ERROR b",
+        "[2026-05-09T18:00:00Z] ERROR b",
+        "2026/05/09 18:00:00 [error] b",
+        '{"time":"2026-05-09T18:00:00Z","level":"ERROR"}',
+    ],
+)
+def test_a_line_with_an_unread_time_does_not_take_the_time_of_another_record(intake, text):
+    summary, lines = intake(f"2026-05-09T14:00:00Z INFO boot\n{text}\n")
+
+    assert records(lines) == [[1], [2]]
+    assert lines[1].time is None
+    assert summary.parse_rate == 0.5
 
 
 def records(lines) -> list[list[int]]:
@@ -230,6 +270,31 @@ def test_a_python_traceback_is_one_record(intake):
     assert records(lines) == [[1, 2, 3, 4, 5]]
 
 
+def test_a_dotnet_stack_trace_with_one_row_for_each_line_is_one_record(intake):
+    rows = [
+        "fail: Grpc.AspNetCore.Server.ServerCallHandler[7]",
+        "      Error when executing service method",
+        "      System.OverflowException: Value was too large",
+        "         at cartservice.Get(String id) in /app/Cart.cs:line 12",
+        "--- End of stack trace from previous location ---",
+        "GetCartAsync called",
+    ]
+
+    _, lines = intake(collected(*enumerate(rows, start=100)))
+
+    assert records(lines) == [[1, 2, 3, 4, 5], [6]]
+
+
+def test_a_later_row_does_not_join_an_old_stack_trace(intake):
+    _, lines = intake(
+        "2026-05-09T14:00:00Z Traceback (most recent call last):\n"
+        "2026-05-09T18:00:00Z Listening: 8080\n"
+        "2026-05-09T19:00:00Z }"
+    )
+
+    assert records(lines) == [[1], [2], [3]]
+
+
 def test_the_message_of_a_two_line_header_belongs_to_its_record(intake):
     _, lines = intake(
         collected(
@@ -276,8 +341,8 @@ def test_the_summary_names_formats_components_and_warnings(intake):
     assert summary.components == ("cart", "orders")
     assert summary.uncertain_count == 3
     assert summary.warnings == [
-        "The time zone of 3 lines is not known. Their times are read as UTC.",
-        "1 line has no time and no record to attach to.",
+        "3 lines with no known time zone. The time is read as UTC.",
+        "1 line has no time and no record to belong to.",
     ]
 
 

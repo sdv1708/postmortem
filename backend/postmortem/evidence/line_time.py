@@ -13,6 +13,8 @@ _LEADING_TIME = re.compile(
     r"(?=:?(?:[\s,;|\[\]]|$)):? ?",
     re.ASCII,
 )
+# A real offset is from -12:00 to +14:00, in steps of 15 minutes.
+_OFFSET = re.compile(r"[+-](?:0\d|1[0-4])(?::?(?:00|15|30|45))?")
 
 
 class LineTime(NamedTuple):
@@ -39,7 +41,10 @@ def split_time(text: str) -> tuple[LineTime | None, str]:
 
 def line_time(clock: str, offset: str | None) -> LineTime | None:
     """Read an ISO date and time. A value that is not valid gives None."""
-    if offset and len(offset) > 3 and offset[-2:] > "59":
+    if offset and offset[0] == "-" and clock.count(":") == 1:
+        # This can be a range of times, such as 14:00-15:30.
+        offset = None
+    if offset and not _OFFSET.fullmatch(offset):
         return None
     try:
         return LineTime(to_utc(datetime.fromisoformat(clock + (offset or ""))), not offset)

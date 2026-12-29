@@ -70,7 +70,7 @@ _CATEGORIES = {
     FaultCategory.NETWORK_FAULT: "messages between components are late or lost",
     FaultCategory.DEPENDENCY_FAILURE: "a service outside the system fails",
 }
-_UNCERTAIN = "The time zone of some lines is not known. Their times are read as UTC."
+_UNCERTAIN = "Some lines have no known time zone. Their times are read as UTC."
 _CURSOR = "The cursor from the last page of this same input. Null gets the first page."
 
 
@@ -109,8 +109,8 @@ class InvestigationTools:
                 "lines_search",
                 f"Find evidence lines that match a pattern. A page has {_SEARCH_LINES} lines or"
                 " fewer, each with its source and line number, and the total count of matches."
-                " A line with no time of its own, such as a stack trace line, has the time of the"
-                " line before it.",
+                " A stack trace line has the time of its log record. A record with no time is"
+                " outside each time range.",
                 search,
                 {
                     "pattern": "(?i)error",

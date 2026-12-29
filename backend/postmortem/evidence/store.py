@@ -16,7 +16,7 @@ from typing import BinaryIO
 import duckdb
 
 from .line_format import JAVA_LOGGING
-from .line_records import RecordReader
+from .line_records import RecordLine, RecordReader
 from .line_time import to_utc
 
 _INGEST_BATCH_BYTES = 4 * 1024 * 1024
@@ -24,6 +24,8 @@ _INGEST_BATCH_BYTES = 4 * 1024 * 1024
 _ROW_GROUP_LINES = 20_000
 _MAX_NUMBER = 2**63 - 1
 _MAX_LIMIT = 10_000
+# A change of the columns needs a new number. The store then ignores the older files.
+_SUFFIX = ".v2.parquet"
 # By default, DuckDB reads a folder name such as source=x as a column that replaces ours.
 _FILES = "read_parquet($files, hive_partitioning = false)"
 # The columns of an EvidenceLine. A search sorts by the first two.
@@ -74,12 +76,10 @@ class SourceSummary:
             return ["The source has no lines."]
         found = []
         if count := self.uncertain_count:
-            found.append(
-                f"The time zone of {_lines(count)} is not known. Their times are read as UTC."
-            )
+            found.append(f"{_lines(count)} with no known time zone. The time is read as UTC.")
         if count := self.line_count - self.placed_count:
             verb = "has" if count == 1 else "have"
-            found.append(f"{_lines(count)} {verb} no time and no record to attach to.")
+            found.append(f"{_lines(count)} {verb} no time and no record to belong to.")
         return found
 
 
@@ -130,23 +130,18 @@ class EvidenceStore:
                 if first == 1:
                     batch[0] = batch[0].removeprefix(codecs.BOM_UTF8)
                 texts = [_decode(raw) for raw in batch]
-                records, times, uncertain, formats, levels, components = zip(*reader.read(texts))
+                columns = zip(*reader.read(texts))
                 db.execute(
                     "INSERT INTO lines SELECT unnest(range($first, $end)),"
-                    " unnest($records::BIGINT[]), unnest($times::TIMESTAMP[]),"
-                    " unnest($uncertain::BOOLEAN[]), unnest($formats::VARCHAR[]),"
-                    " unnest($levels::VARCHAR[]), unnest($components::VARCHAR[]),"
-                    " unnest($texts::VARCHAR[])",
+                    " unnest($record::BIGINT[]), unnest($time::TIMESTAMP[]),"
+                    " unnest($time_uncertain::BOOLEAN[]), unnest($format::VARCHAR[]),"
+                    " unnest($level::VARCHAR[]), unnest($component::VARCHAR[]),"
+                    " unnest($text::VARCHAR[])",
                     {
                         "first": first,
                         "end": first + len(batch),
-                        "records": list(records),
-                        "times": list(times),
-                        "uncertain": list(uncertain),
-                        "formats": list(formats),
-                        "levels": list(levels),
-                        "components": list(components),
-                        "texts": texts,
+                        "text": texts,
+                        **dict(zip(RecordLine._fields, map(list, columns))),
                     },
                 )
                 first += len(batch)
@@ -249,11 +244,11 @@ class EvidenceStore:
 
     def _path(self, source: str) -> Path:
         # A hash is a safe file name for any source name, on any file system.
-        return self.root / f"{hashlib.sha256(source.encode()).hexdigest()}.parquet"
+        return self.root / f"{hashlib.sha256(source.encode()).hexdigest()}{_SUFFIX}"
 
     def _all_files(self) -> str | None:
-        if any(self.root.glob("*.parquet")):
-            return f"{escape(str(self.root))}/*.parquet"
+        if any(self.root.glob(f"*{_SUFFIX}")):
+            return f"{escape(str(self.root))}/*{_SUFFIX}"
         return None
 
     def _files(self, source: str) -> str:

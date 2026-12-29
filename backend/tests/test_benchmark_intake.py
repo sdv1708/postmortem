@@ -52,8 +52,8 @@ def test_the_report_of_one_case_has_a_row_for_each_source(intake):
         "2", "2", "50.00%", "1", "2024-01-15T21:24:00Z", "2024-01-15T21:24:00Z", "text 2", "-",
     ]  # fmt: skip
     assert rows["total"][:4] == ["5", "4", "80.00%", "1"]
-    assert "warning: emailservice.log: The time zone of 1 line is not known." in out
-    assert "warning: emailservice.log: 1 line has no time" in out
+    assert f"warning: {A} emailservice.log: 1 line with no known time zone." in out
+    assert f"warning: {A} emailservice.log: 1 line has no time" in out
 
 
 def test_the_report_of_a_set_has_a_row_for_each_case(intake, tmp_path):
@@ -64,6 +64,7 @@ def test_the_report_of_a_set_has_a_row_for_each_case(intake, tmp_path):
 
     assert code == 0
     assert rows[A][:4] == rows[B][:4] == ["5", "4", "80.00%", "1"]
+    assert "scenario" in rows
     assert rows["total"][:4] == ["10", "8", "80.00%", "2"]
 
 

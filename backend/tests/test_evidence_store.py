@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
 
+import duckdb
 import pytest
 
 from postmortem.evidence import EvidenceStore, SourceConflictError, UnknownSourceError
@@ -90,6 +91,17 @@ def test_other_content_cannot_replace_a_stored_source(store):
         ingest(store, "api.log", b"other\n")
 
     assert stored_files(store) == before
+
+
+def test_a_file_with_older_columns_is_not_a_source(store):
+    ingest(store, "api.log", LOG)
+    (stored,) = store.root.iterdir()
+    older = stored.name.replace(".v2.", ".")
+    duckdb.execute(f"COPY (SELECT 'api.log' AS source, 1 AS number) TO '{store.root / older}'")
+    stored.unlink()
+
+    assert store.line_counts() == {}
+    assert ingest(store, "api.log", LOG).line_count == 6
 
 
 def test_a_failed_ingest_leaves_no_file(store):
@@ -188,10 +200,13 @@ def test_any_source_name_is_safe(tmp_path, name):
         ("2026-05-09 14:28", utc(2026, 5, 9, 14, 28), True),
         ("2026-05-09T14:28:31EST", utc(2026, 5, 9, 14, 28, 31), True),
         ("2026-05-09T14:28:31,250 EST", utc(2026, 5, 9, 14, 28, 31, 250_000), True),
+        # This can be a range of times, not an offset.
+        ("2026-05-09 14:28-15:30", utc(2026, 5, 9, 14, 28), True),
         ("2026-05-09T14:28:31 UTC+2", utc(2026, 5, 9, 14, 28, 31), True),
         # A zone or a date that is not valid gives no time, not a wrong time.
         ("2026-05-09T14:28:31+25:00", None, False),
         ("2026-05-09T14:28+2:00", None, False),
+        ("2026-05-09 14:28:31 -1234", None, False),
         ("2026-05-09T14:28+05:99", None, False),
         ("2026-05-09T14:28 +05:99", None, False),
         ("2026-02-31T14:28:31Z", None, False),

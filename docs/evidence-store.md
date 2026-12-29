@@ -39,7 +39,7 @@ python -m postmortem.evidence bench
 
 ## Intake
 
-Intake reads each line one time, in file order. It finds the time, the level, and the component, and it groups the lines into log records. `ingest` prints the result as the intake report. `python -m postmortem.benchmark intake` prints it for scenarios ([benchmark](benchmark.md#commands)).
+Intake reads each line one time, in file order. It finds the time, the level, and the component, and it groups the lines into Log Records. `ingest` prints the result as the Intake Report. `python -m postmortem.benchmark intake` prints it for scenarios ([benchmark](benchmark.md#commands)).
 
 ### Formats
 
@@ -54,12 +54,14 @@ Intake reads each line one time, in file order. It finds the time, the level, an
 | `opentelemetry` | `[otel.javaagent 2024-12-08 15:44:55:206 +0000] [main] INFO ...` | Yes | Yes | No |
 | `rabbitmq` | `=INFO REPORT==== 22-Nov-2024::02:28:24 ===` | No | Yes | No |
 | `access-log` | `127.0.0.1 - - [08/Dec/2024:23:29:30 +0800] "POST /login HTTP/1.1" 200 353` | Yes | No | No |
+| `express` | `GET /catalogue 200 3.2 ms - -` | No time | No | No |
 | `dotnet` | `fail: Grpc.AspNetCore.Server.ServerCallHandler[7]` | No time | Yes | No |
-| `level` | `2026-05-09T14:00:01Z ERROR [order-db] pool exhausted` | From the ISO time | Yes | Yes, in brackets |
+| `level` | `2026-05-09T14:00:01Z ERROR [order-db] pool exhausted` | From the ISO time | Yes | Yes, in brackets, with small letters only |
 | `text` | Each other line | From the ISO time | No | No |
 
 - An ISO time can come before each format. In RE3 it is the time of the log collector.
-- A component is a service. The logger name of Spring and the subsystem of MongoDB, such as `STORAGE`, are not components. A bracketed name that ends in a digit, such as `[exec-7]`, is a thread.
+- A component is a service. The logger name of Spring and the subsystem of MongoDB, such as `STORAGE`, are not components. A bracketed name with a digit or a capital is not a component, because it can be a thread or a request id.
+- If one log names more than 50 components, the Investigator gets none of them. It then has only the log file name.
 - The levels are `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, and `FATAL`. Each format maps to these names.
 
 ### Rules for time
@@ -68,17 +70,19 @@ The store keeps a time in UTC, to the microsecond.
 
 - A numeric offset such as `+02:00` converts to UTC. `Z`, `UTC`, and `GMT` are UTC.
 - A time with no zone, or with a zone name such as `EST`, is **uncertain**. The store reads it as UTC and sets `time_uncertain`. The report counts these lines, and the tools of the Investigator say so on each page that shows one.
-- If a line has 2 times, the first certain time wins. With no certain time, the first time wins.
+- If a line has 2 times, the first certain time wins. With no certain time, the first time wins. A certain time more than 14 hours from the first one is a part of the message.
+- `14:00-15:30` can be a range of times. An offset with a minus sign after a clock with no seconds is thus not used, and the time is uncertain.
 - An offset or a date that is not valid gives a line with no time.
 - A time range includes its start and excludes its end.
 
 ### Rules for records
 
-A log record is one log line with the lines that belong to it, such as a stack trace. Each line keeps its number and its text. It takes the time, the level, and the component of its record, so a time range that finds an error also finds its stack trace.
+A Log Record is one log line with the lines that belong to it, such as a stack trace. Each line keeps its number and its text. It takes the time, the level, and the component of its record, so a time range that finds an error also finds its stack trace.
 
 - A line with no time belongs to the record before it. If that record has no time, the line stands alone, unless it is a part of a stack trace.
-- A collector can give each row of one stack trace its own time. A row that is a stack frame, or a `Caused by` line, belongs to the record before it.
-- A row that starts an exception belongs to the record before it if a logger wrote that record, and if the rows are 10 ms apart or less. In RE3 these rows are less than 1 ms apart.
+- A line that starts with a time that intake cannot read, such as `2026/05/09 18:00:00`, also stands alone. It has no time, so the parse rate shows it.
+- A collector can give each row of one stack trace its own time. A row that is a stack frame, or a `Caused by` line, belongs to the record before it, if the rows are 1 s apart or less.
+- A row that starts an exception has 2 conditions. The record before it has a level, and the rows are 10 ms apart or less. In RE3 these rows are less than 1 ms apart.
 
 ### The parse rate
 
@@ -87,4 +91,10 @@ The parse rate is the share of lines that have a time or belong to the record of
 - The parse rate is 100.00%: all 4,759,841 lines. The converter puts the collector time on each message, so this number is easy to reach on RE3.
 - A harder check: 1,783,735 records also have a time inside the message, in 9 formats. We parsed that time alone and compared it with the collector time. Each one agrees to within 1.1 s.
 - No line that looks like a stack frame starts a record. The cases have 557,850 of them.
-- 2,386,780 records are `text`. Most services of RE3-OB, and the `front-end` of RE3-SS, write no time and no level.
+- In 58 records of `adservice`, the frames belong to a request line. The collector stored the rows of 2 threads in mixed order, and the store does not change the order of the evidence.
+- 2,183,783 records are `text`. Most services of RE3-OB, and the `front-end` of RE3-SS, write no time and no level.
+
+### Known limits
+
+- Intake reads the formats of RE3. Other layouts, such as `[main] ERROR`, PostgreSQL logs, and general JSON lines, are `text` with no level. Without an ISO time at the start, they also have no time.
+- A Go panic, or a Python traceback that contains a second traceback, is one record only if its rows have no collector time.

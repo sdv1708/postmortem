@@ -33,7 +33,7 @@ python -m postmortem.benchmark compare D:/postmortem-data/sweeps/rule/dev \
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
 - `convert` converts each case of the archive. To select cases, give `--set FILE`, or `--id ID` one or more times. A set file can name cases of all 3 archives: run the command one time for each archive. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
-- `intake` prints the intake report of scenarios: the formats, the time range, the components, the parse rate, and the warnings. One case has a row for each source, and a set has a row for each case. It calls no model. See [Intake](evidence-store.md#intake).
+- `intake` prints the Intake Report of scenarios: the formats, the time range, the components, the parse rate, and the warnings. One case has a row for each source, and a set has a row for each case. It calls no model. See [Intake](evidence-store.md#intake).
 - `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
 - `sweep` runs one version on a set of scenarios and prints its scores with intervals. A version with a live model costs money. See [Run a Sweep](#run-a-sweep).

@@ -55,7 +55,7 @@ def test_ingest_prints_the_intake_report(run, tmp_path):
     assert re.search(r"^parse rate +100.00%$", out, re.M)
     assert re.search(r"^formats +level 1, logfmt 1$", out, re.M)
     assert re.search(r"^components +cart$", out, re.M)
-    assert re.search(r"^warning +The time zone of 2 lines is not known", out, re.M)
+    assert re.search(r"^warning +2 lines with no known time zone", out, re.M)
 
 
 def test_search_prints_matches_total_and_the_cursor_of_the_next_page(run):

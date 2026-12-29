@@ -12,10 +12,10 @@ _HEADERS = (
 )  # fmt: skip
 
 
-def intake_table(groups: Mapping[str, Sequence[SourceSummary]]) -> str:
-    """Return one row for each group of sources, and a total row."""
+def intake_table(kind: str, groups: Mapping[str, Sequence[SourceSummary]]) -> str:
+    """Return one row for each group of sources, and a total row. The kind names the groups."""
     everything = [summary for group in groups.values() for summary in group]
-    rows = [("source", *_HEADERS)]
+    rows = [(kind, *_HEADERS)]
     rows += [(name, *_cells(group)) for name, group in (*groups.items(), ("total", everything))]
     widths = [max(map(len, column)) for column in zip(*rows)]
     return "\n".join(

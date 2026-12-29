@@ -5,19 +5,23 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from .line_format import JAVA_LOGGING, RABBITMQ, TEXT, ParsedLine, parse_line
+from .line_format import DOTNET, JAVA_LOGGING, RABBITMQ, TEXT, ParsedLine, parse_line
 
 # A collector gives each row of one message its own time. In RE3 the rows are less than 10 ms apart.
 _SAME_WRITE = timedelta(milliseconds=10)
+# The end of a Python traceback can come later: up to 0.2 s in RE3.
+_SAME_TRACE = timedelta(seconds=1)
 # These formats write the message on the line after the header. The value is its format.
-_MESSAGE_FORMAT = {JAVA_LOGGING: "level", RABBITMQ: TEXT}
+_MESSAGE_FORMAT = {JAVA_LOGGING: "level", RABBITMQ: TEXT, DOTNET: TEXT}
 
 _FRAME = re.compile(
-    r"\s+at \S|\s*Caused by: |\s*Suppressed: |\s*\.\.\. \d+ |\s+--->? |[)\]}]+[;,]?\s*$"
+    r"\s+at \S|\s*Caused by: |\s*Suppressed: |\s*\.\.\. \d+ |\s+--->? |\s*--- End of |[)\]}]+[;,]?\s*$"
 )
-_EXCEPTION = re.compile(r"(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)(?::|\s*$)")
+_EXCEPTION = re.compile(r"\s*(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)(?::|\s*$)")
 _TRACEBACK = "Traceback (most recent call last):"
 _TRACEBACK_END = re.compile(r"[\w.]+(?::|\s*$)")
+# A date and time that starts the line, but that intake cannot read.
+_UNREAD_TIME = re.compile(r'(?:\{"[\w@$]+": ?"|[\[(])?\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d', re.ASCII)
 
 
 class RecordLine(NamedTuple):
@@ -62,25 +66,28 @@ class RecordReader:
         return current
 
     def _continues(self, current: RecordLine, line: ParsedLine) -> bool:
-        if line.time is None and current.time is not None:
-            return True
+        if line.time is None:
+            if _UNREAD_TIME.match(line.body):
+                return False
+            if current.time is not None:
+                return True
         after_header = self._number == current.record + 1
         if after_header and line.format == _MESSAGE_FORMAT.get(current.format):
-            return self._same_write(line)
+            return self._is_near(line, _SAME_WRITE)
         if line.format != TEXT:
             return False
-        if self._in_traceback and (
+        in_traceback = self._in_traceback and (
             line.body.startswith((" ", "\t")) or _TRACEBACK_END.match(line.body)
-        ):
-            return True
-        if _FRAME.match(line.body):
-            return True
+        )
+        if in_traceback or _FRAME.match(line.body):
+            return self._is_near(line, _SAME_TRACE)
         if line.body.startswith(_TRACEBACK) or _EXCEPTION.match(line.body):
             # A line with no level is not from a logger, so the exception is not a part of it.
-            return current.level is not None and self._same_write(line)
+            return current.level is not None and self._is_near(line, _SAME_WRITE)
         return False
 
-    def _same_write(self, line: ParsedLine) -> bool:
+    def _is_near(self, line: ParsedLine, limit: timedelta) -> bool:
+        """Compare the time of the line with the time of the line before it."""
         if line.time is None or self._last_time is None:
             return True
-        return abs(line.time.utc - self._last_time) <= _SAME_WRITE
+        return abs(line.time.utc - self._last_time) <= limit

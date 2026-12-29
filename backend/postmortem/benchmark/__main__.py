@@ -67,20 +67,18 @@ def _convert(options: argparse.Namespace) -> int:
 
 
 def _intake(options: argparse.Namespace) -> int:
-    reports = {}
+    cases, warnings = {}, []
     for scenario_id in _selection(options).scenario_ids:
         _, logs = _load_case(options.scenarios, scenario_id)
         with open_store(logs) as (_, summaries):
-            reports[scenario_id] = summaries
-    if len(reports) == 1:
-        # One case has a row for each source. A set has a row for each case.
-        reports = {each.source: [each] for each in summaries}
-    print(intake_table(reports))
-    for name, summaries in reports.items():
+            cases[scenario_id] = summaries
         for each in summaries:
-            place = each.source if name == each.source else f"{name} {each.source}"
-            for warning in each.warnings:
-                print(f"warning: {place}: {warning}")
+            warnings += [f"warning: {scenario_id} {each.source}: {text}" for text in each.warnings]
+    if len(cases) == 1:
+        print(intake_table("source", {each.source: [each] for each in summaries}))
+    else:
+        print(intake_table("scenario", cases))
+    print(*warnings, sep="\n", end="\n" if warnings else "")
     return 0
 
 

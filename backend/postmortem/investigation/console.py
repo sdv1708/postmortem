@@ -14,6 +14,8 @@ from .tools import EVIDENCE_TAGS, InvestigationTools
 
 _SHORT_LINES = 3
 _SHORT_CHARS = 160
+# One log with more names than this has request ids or threads, not services.
+_MAX_COMPONENTS = 50
 
 
 @contextmanager
@@ -35,7 +37,10 @@ def open_store(logs: Sequence[Path]) -> Iterator[tuple[EvidenceStore, list[Sourc
 def open_tools(logs: Sequence[Path]) -> Iterator[InvestigationTools]:
     with open_store(logs) as (store, summaries):
         # The name of a log file is a component too, because many formats do not name one.
-        components = {log.stem for log in logs}.union(*(each.components for each in summaries))
+        components = {log.stem for log in logs}
+        for each in summaries:
+            if len(each.components) <= _MAX_COMPONENTS:
+                components.update(each.components)
         yield InvestigationTools(store, components=sorted(components))
 
 

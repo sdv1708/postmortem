@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from typing import NamedTuple
 
 from .line_time import LineTime, line_time, split_time
 
 TEXT = "text"
+DOTNET = "dotnet"
 JAVA_LOGGING = "java-logging"
 RABBITMQ = "rabbitmq"
 
@@ -19,8 +21,8 @@ _LEVELS = {
         "DEBUG": "DEBUG DBUG FINER FINE D .",
         "INFO": "INFO NOTICE CONFIG I - *",
         "WARN": "WARN WARNING W #",
-        "ERROR": "ERROR SEVERE FAIL E",
-        "FATAL": "FATAL CRITICAL CRIT F",
+        "ERROR": "ERROR ERR SEVERE FAIL E",
+        "FATAL": "FATAL CRITICAL CRIT PANIC F",
     }.items()
     for name in names.split()
 }
@@ -42,7 +44,7 @@ _FORMATS = tuple(
         "redis": r"\d+:[A-Z] (?P<day>\d\d?) (?P<month>[A-Z][a-z]{2}) (?P<year>\d{4})"
         r" (?P<clock>[\d:.]+) (?P<level>[.*#-]) ",
         JAVA_LOGGING: r"(?P<month>[A-Z][a-z]{2}) (?P<day>\d\d?), (?P<year>\d{4})"
-        r" (?P<clock>\d\d?:\d\d:\d\d) (?P<half>[AP])M \S+ \S+$",
+        r" (?P<clock>(?:1[0-2]|[1-9]):\d\d:\d\d) (?P<half>[AP])M \S+ \S+$",
         "opentelemetry": r"\[otel\.javaagent (?P<year>\d{4})-(?P<month>\d\d)-(?P<day>\d\d)"
         r" (?P<clock>[\d:]{8}):(?P<fraction>\d{3}) (?P<offset>[+-]\d{4})\] \[[^\]]*\]"
         r" (?P<level>[A-Z]+) ",
@@ -50,16 +52,17 @@ _FORMATS = tuple(
         r"-(?P<year>\d{4})::(?P<clock>[\d:]+)",
         "access-log": r"\S+ \S+ \S+ \[(?P<day>\d\d)/(?P<month>[A-Z][a-z]{2})/(?P<year>\d{4})"
         r":(?P<clock>[\d:]{8}) (?P<offset>[+-]\d{4})\] \"",
-        "dotnet": r"(?P<level>trce|dbug|info|warn|fail|crit): \S+\[\d+\]$",
-        # A bracketed name that ends in a digit is a thread, such as [exec-7].
+        "express": r"[A-Z]+ /\S* \d{3} (?:[\d.]+|-) ms - ",
+        DOTNET: r"(?P<level>trce|dbug|info|warn|fail|crit): \S+\[\d+\]$",
+        # A bracketed name with a digit or a capital is a thread, a request id, or a method.
         "level": rf"\s*\[?(?P<level>{_WORD})\]?(?::|\s|$)"
-        rf"(?:\s*\[(?!main\]|[^\]]*\d\])(?P<component>{_NAME})\])?",
+        rf"(?:\s*\[(?!main\])(?P<component>[a-z][a-z._-]{{0,99}})\])?",
     }.items()
 )
-_FIELD = r'(?:^|\s){}="?([^"\s]+)'
-_FIELD_TIME = re.compile(_FIELD.format("(?:ts|time)"))
-_FIELD_LEVEL = re.compile(_FIELD.format("(?:level|lvl)"))
-_FIELD_COMPONENT = re.compile(rf'(?:^|\s)(?:component|service)="?({_NAME})(?=["\s]|$)', re.ASCII)
+_LOGFMT_FIELD = re.compile(r'([\w.]+)=(?:"((?:[^"\\]|\\.)*)"|([^\s"]*))', re.ASCII)
+_COMPONENT = re.compile(_NAME, re.ASCII)
+# A clock with no zone is 14 hours or less from UTC.
+_ZONE_LIMIT = timedelta(hours=14)
 
 
 class ParsedLine(NamedTuple):
@@ -84,27 +87,32 @@ def parse_line(text: str) -> ParsedLine:
     else:
         return ParsedLine(time, body, TEXT, None, None)
 
-    if name == "logfmt":
-        if time is None or time.uncertain:
-            time = _best(time, split_time(_field(_FIELD_TIME, rest) or "")[0])
-        level, component = _field(_FIELD_LEVEL, rest), _field(_FIELD_COMPONENT, rest)
-    else:
-        parts = match.groupdict()
-        if time is None or time.uncertain:
-            time = _best(time, _format_time(parts))
-        level, component = parts.get("level"), parts.get("component")
+    parts = _logfmt_parts(rest) if name == "logfmt" else match.groupdict()
+    if time is None or time.uncertain:
+        time = _best(time, _format_time(parts))
+    level, component = parts.get("level"), parts.get("component")
     # Spring Cloud logs under this name before it reads the name of the service.
     component = None if component == "bootstrap" else component
     return ParsedLine(time, body, name, level and _LEVELS.get(level.upper()), component)
 
 
 def _best(first: LineTime | None, second: LineTime | None) -> LineTime | None:
-    return second if second and (first is None or first.uncertain > second.uncertain) else first
+    """Prefer a certain time. A certain time far from the first one is a part of the message."""
+    if first is None or second is None:
+        return first or second
+    replaces = first.uncertain and not second.uncertain
+    return second if replaces and abs(second.utc - first.utc) <= _ZONE_LIMIT else first
 
 
-def _field(pattern: re.Pattern, text: str) -> str | None:
-    match = pattern.search(text)
-    return match and match[1]
+def _logfmt_parts(text: str) -> dict[str, str | None]:
+    fields = {name: quoted or bare for name, quoted, bare in _LOGFMT_FIELD.findall(text)}
+    component = fields.get("component") or fields.get("service") or ""
+    times = (fields.get("ts"), fields.get("time"))
+    return {
+        "iso": next((time for time in times if time and split_time(time)[0]), None),
+        "level": fields.get("level") or fields.get("lvl"),
+        "component": component if _COMPONENT.fullmatch(component) else None,
+    }
 
 
 def _format_time(parts: dict[str, str | None]) -> LineTime | None:
