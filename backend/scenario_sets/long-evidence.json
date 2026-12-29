@@ -1,0 +1,26 @@
+{
+  "name": "long-evidence",
+  "description": "3 incidents, each at 10,000, 100,000, and 1,000,000 lines. docs/benchmark.md states the rules.",
+  "scenario_ids": [
+    "long-1-10000",
+    "long-2-10000",
+    "long-3-10000",
+    "long-1-100000",
+    "long-2-100000",
+    "long-3-100000",
+    "long-1-1000000",
+    "long-2-1000000",
+    "long-3-1000000"
+  ],
+  "evidence_sha256": {
+    "long-1-10000": "a8429cd9d788749788c49fad33f97a63c1b20a9ca21379487430b7f143565cb2",
+    "long-2-10000": "c6ab55ece528de7a03f242ea4262a0a3ce9ef9ea188e14ac5c783fe83af0cbc2",
+    "long-3-10000": "9af760c7b43a44825f013b81be1e6224818b9e94e1b329c2e638cec4e221182f",
+    "long-1-100000": "4b4c64ba9a87f284d786c565ec8be49b6e03da4ac69e0e0d199f36e67781e6e4",
+    "long-2-100000": "bdef25a2ff14d57639a146bd0b291059785388177cf5758317d0be56a67d4e51",
+    "long-3-100000": "bcfa50de24c70c66029e4b6571bb485a97550d0b11035d7194a1c82af3c87c58",
+    "long-1-1000000": "7f84f8358b371b3eccbafd3f6751067c311a5ec21c58a21c78623e9488817292",
+    "long-2-1000000": "2f7facf6e799acf9906cd3655ebc42d4600e245994ef1496438812fcfb62977a",
+    "long-3-1000000": "0f30804627288eae3514451794f0e9895ee56f1f5a27d3feac6268d31877c66f"
+  }
+}

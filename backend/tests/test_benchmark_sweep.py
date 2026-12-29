@@ -133,6 +133,7 @@ def test_a_sweep_stores_each_result_and_prints_the_table(sweep, folder):
         "strict_match": True,
         "component_match_at_1": True,
         "component_match_at_3": True,
+        "gold_line_recall": None,
         "problem": None,
         "cost_usd": "0.00015",
         "steps": 1,
@@ -441,7 +442,9 @@ def test_a_sweep_compared_with_itself_shows_no_difference(sweep, compare):
 
     assert code == 0
     table = rows(out)
-    assert len(table) == 9
+    assert len(table) == 10
+    # RE3 has no gold lines yet (#100).
+    assert table.pop("gold line recall")[2] == "not scored"
     for name, (_, _, difference, interval) in list(table.items())[1:]:
         assert set(re.findall(r"\d", difference + interval.replace("95%", ""))) == {"0"}, name
 
@@ -543,3 +546,89 @@ def test_a_folder_with_no_git_history_is_an_error(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="git cannot read the commit"):
         code_state(tmp_path)
+
+
+S, M = "long-1-10000", "long-1-100000"
+
+
+@pytest.fixture
+def sized(folder):
+    """The same incident at 2 sizes, with 4 gold lines in each."""
+    for scenario_id, line_count in ((S, 10_000), (M, 100_000)):
+        gold = [{"source": "cartservice.log", "line": line} for line in (1, 2, 3, 4)]
+        fields = {"tier": "long_evidence", "line_count": line_count, "gold_lines": gold}
+        scenario = make_scenario(scenario_id, ("cartservice", "emailservice"), **fields)
+        scenario.save(folder / f"scenarios/ground_truth/{scenario_id}.json")
+        evidence = folder / "scenarios/evidence" / scenario_id
+        evidence.mkdir()
+        for name in scenario.components:
+            (evidence / f"{name}.log").write_text(LOG * 4)
+    return folder
+
+
+def cite(*lines, component="cartservice"):
+    """Propose a cause with these lines. The second value of each pair is the source."""
+    cited = [{"source": f"{source}.log", "line": line} for line, source in lines]
+    fields = {
+        "component": component,
+        "fault_category": "code_defect",
+        "onset_time": "2024-01-15T21:24:20Z",
+        "statement": "The service rejects each request.",
+        "cited_lines": cited,
+    }
+    return reply(("hypothesis_propose", fields))
+
+
+def test_the_table_shows_each_size(sweep, sized):
+    # 2 of the 4 gold lines, one of them cited twice, with 2 lines that are not gold.
+    half = cite(
+        (1, "cartservice"),
+        (2, "cartservice"),
+        (2, "cartservice"),
+        (1, "emailservice"),
+        (7, "cartservice"),
+    )
+    quarter = cite((3, "cartservice"), component="emailservice")
+
+    # The order of work is the order of the names: 10,000 lines, then 100,000.
+    code, out, _ = sweep(half, quarter, ids=(M, S))
+
+    assert code == 0
+    table = rows(out)
+    assert table["metric"][::2] == ["10,000 lines", "100,000 lines", "all"]
+    assert table["strict match"][::2] == ["100.0%", "0.0%", "50.0%"]
+    assert table["gold line recall"][::2] == ["50.0%", "25.0%", "37.5%"]
+    assert table["cost"][::2] == ["USD 0.00013", "USD 0.00013", "USD 0.00013"]
+    assert all(cell.endswith(" s") for cell in table["latency"][::2])
+    assert "10,000 lines: Scenarios: 1. Repeats: 1. Clusters: 1. Outcomes: 1 answered" in out
+    assert "all: Scenarios: 2. Repeats: 1. Clusters: 1. Outcomes: 2 answered" in out
+
+
+def test_an_investigation_with_no_answer_cites_no_gold_line(sweep, sized):
+    rejected = Http(400, error("The input is too long."))
+    search = reply(("lines_search", SEARCH))
+
+    _, out, _ = sweep(
+        cite((1, "cartservice")), reply(text="?"), search, rejected, ids=(S,), repeats=3
+    )
+
+    # 1 of 4 in 1 of 3 Investigations.
+    assert rows(out)["gold line recall"][0] == "8.3%"
+    assert rows(out)["metric"][0] == "10,000 lines"
+
+
+def test_a_changed_log_stops_a_sweep_of_a_set_with_checksums(sweep, sized, provider):
+    fields = {"name": "sized", "description": "1 size.", "scenario_ids": [S]}
+    (sized / "sized.json").write_text(json.dumps({**fields, "evidence_sha256": {S: "0" * 64}}))
+
+    code, _, err = sweep(cite((1, "cartservice")), set_file="sized.json")
+
+    assert (code, provider.requests) == (2, [])
+    assert f"The evidence of {S} does not match" in err
+
+
+def test_the_plan_of_a_generated_scenario_keeps_its_gold_lines(sweep, sized):
+    sweep(cite((1, "cartservice")), ids=(S,))
+
+    (scenario,) = json.loads((sized / "sweep/sweep.json").read_bytes())["scenarios"]
+    assert len(scenario["gold_lines"]) == 4

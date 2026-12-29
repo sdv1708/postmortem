@@ -47,6 +47,9 @@ class Score(Record):
     strict_match: bool = False
     component_match_at_1: bool = False
     component_match_at_3: bool = False
+    # The share of the gold lines that the first hypothesis cites. None if there are no gold lines
+    # or no hypothesis to score.
+    gold_line_recall: float | None = None
     problem: str | None = None
 
     @property
@@ -78,6 +81,7 @@ def score(answer: Answer, scenario: Scenario) -> Score:
     component_matches = [
         each.component == scenario.root_cause_component for each in answer.hypotheses
     ]
+    gold = set(scenario.gold_lines or ())
     onset_error = abs(top.onset_time - scenario.onset_time)
     return Score(
         outcome=Outcome.ANSWERED,
@@ -86,6 +90,7 @@ def score(answer: Answer, scenario: Scenario) -> Score:
         and onset_error <= timedelta(seconds=scenario.onset_tolerance_s),
         component_match_at_1=component_matches[0],
         component_match_at_3=any(component_matches[:3]),
+        gold_line_recall=len(gold.intersection(top.cited_lines)) / len(gold) if gold else None,
     )
 
 

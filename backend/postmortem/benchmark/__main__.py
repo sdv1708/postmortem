@@ -14,10 +14,10 @@ from ..evidence import intake_table
 from ..investigation import Failed, Trajectory, investigate
 from ..investigation.console import open_store, open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
-from . import restart_rule
+from . import long_evidence, restart_rule
 from .baseline_chain import ChainRun, run_chain
 from .rcaeval import open_archive
-from .scenario import Scenario, ScenarioSet
+from .scenario import Scenario, ScenarioSet, Tier, evidence_sha256
 from .scorer import Answer, Outcome, ScoreReport, score, score_files, total_scores
 from .sweep import Sweep, SweepPlan, SweepStoppedError, Version, code_state
 from .sweep_report import comparison_report, sweep_report, table_report
@@ -72,6 +72,20 @@ def _convert(options: argparse.Namespace) -> int:
     return 0
 
 
+def _generate(options: argparse.Namespace) -> int:
+    selection = _selection(options)
+    for scenario_id in selection.scenario_ids:
+        scenario, logs = long_evidence.generate(scenario_id, options.out)
+        selection.check_evidence(scenario_id, logs)
+        print(
+            f"{scenario_id}  {scenario.line_count:,} lines  sha256 {evidence_sha256(logs)}",
+            flush=True,
+        )
+    proof = "Each checksum matches the set." if selection.evidence_sha256 else ""
+    print(f"{len(selection.scenario_ids)} scenarios generated. {proof}".rstrip())
+    return 0
+
+
 def _intake(options: argparse.Namespace) -> int:
     cases, warnings = {}, []
     for scenario_id in _selection(options).scenario_ids:
@@ -114,8 +128,13 @@ def _sweep(options: argparse.Namespace) -> int:
     version = Version.load(options.version)
     selection = _selection(options)
     cases = {name: _load_case(options.scenarios, name) for name in sorted(selection.scenario_ids)}
-    # The score does not read the gold lines, so a later selection must not make a new plan.
-    scenarios = tuple(case.model_copy(update={"gold_lines": None}) for case, _ in cases.values())
+    for name, (_, logs) in cases.items():
+        selection.check_evidence(name, logs)
+    # A person can select the gold lines of a real case later, and that must not make a new plan.
+    scenarios = tuple(
+        case.model_copy(update={"gold_lines": None}) if case.tier is Tier.REAL_TELEMETRY else case
+        for case, _ in cases.values()
+    )
     plan = SweepPlan(
         version=version,
         repeats=options.repeats,
@@ -230,11 +249,13 @@ def _positive(text: str) -> int:
     return number
 
 
-def _add_selection(command: argparse.ArgumentParser, required: bool) -> None:
+def _add_selection(
+    command: argparse.ArgumentParser,
+    required: bool,
+    id_help: str = "scenario id; repeat for more",
+) -> None:
     choice = command.add_mutually_exclusive_group(required=required)
-    choice.add_argument(
-        "--id", dest="ids", action="append", metavar="ID", help="scenario id; repeat for more"
-    )
+    choice.add_argument("--id", dest="ids", action="append", metavar="ID", help=id_help)
     choice.add_argument("--set", type=Path, help="scenario set file")
 
 
@@ -265,6 +286,15 @@ def _parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
     )
     convert.set_defaults(command=_convert)
+
+    generate = commands.add_parser(
+        "generate", help="generate long-evidence scenarios, and compare them with their checksums"
+    )
+    _add_selection(generate, required=True, id_help="long-SEED-LINES; repeat for more")
+    generate.add_argument(
+        "--out", type=Path, default=Path(".benchmark"), help="output folder (.benchmark)"
+    )
+    generate.set_defaults(command=_generate)
 
     intake = commands.add_parser(
         "intake", parents=[converted], help="print the intake report of scenarios, with no model"

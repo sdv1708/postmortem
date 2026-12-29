@@ -385,6 +385,14 @@ _Avoid_: Inconclusive Investigation (that one read the evidence and reached a li
 One failure case of the benchmark: its evidence, which the **Investigator** reads, and its ground truth, which only the scorer reads. A **Scenario Set** is a file that names the Scenarios of one **Sweep**.
 _Avoid_: Incident Scenario (that term describes the demo cases of the **Baseline Chain**)
 
+### Gold Line
+An evidence line that a correct **Answer** should cite, stored in the ground truth of a **Scenario**. A person selects it, or a generator writes it.
+_Avoid_: golden line, key line
+
+### Gold Line Recall
+The share of the **Gold Lines** of a **Scenario** that the first RCA Hypothesis of an **Answer** cites.
+_Avoid_: citation recall
+
 ### Held-out Split
 The Scenarios of RE3 whose single results nobody reads, so that tuning cannot fit to them. The other Scenarios are the **Development Split**.
 _Avoid_: test set

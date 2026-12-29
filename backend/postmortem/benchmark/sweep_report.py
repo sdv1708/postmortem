@@ -28,11 +28,14 @@ class _Metric:
     is_share: bool = True
     # The Baseline Chain has no typed fields, so code cannot score a strict match.
     needs_typed_fields: bool = False
+    needs_gold_lines: bool = False
     # The table of versions is too wide to show each interval.
     interval_in_table: bool = False
 
     def scores(self, sweep: Sweep) -> bool:
-        return not (self.needs_typed_fields and sweep.plan.version.baseline_chain)
+        if self.needs_typed_fields and sweep.plan.version.baseline_chain:
+            return False
+        return not self.needs_gold_lines or all(each.gold_lines for each in sweep.plan.scenarios)
 
     def values(self, sweep: Sweep) -> list[float]:
         """Return 1 value for each Scenario."""
@@ -61,6 +64,13 @@ _METRICS = (
     _Metric(
         "consistency", lambda result: result.strict_match, combine=min, needs_typed_fields=True
     ),
+    _Metric(
+        "gold line recall",
+        # An Investigation with no hypothesis cites no gold line.
+        lambda result: result.gold_line_recall or 0.0,
+        needs_typed_fields=True,
+        needs_gold_lines=True,
+    ),
     _Metric("inconclusive", lambda result: result.outcome is Outcome.INCONCLUSIVE),
     _Metric("failed", lambda result: result.outcome is Outcome.FAILED),
     _Metric("rejected", lambda result: result.outcome is Outcome.REJECTED),
@@ -73,12 +83,15 @@ _SIGN = "+z"
 
 
 def sweep_report(sweeps: Sequence[Sweep]) -> str:
-    """Show each Sweep in its own columns. With 2 Sweeps or more, the last columns show all."""
+    """Show each Sweep in its own columns, or each size of one Sweep. The last columns show all."""
     names = [sweep.folder.resolve().name for sweep in sweeps]
     if len({*names, _ALL}) <= len(names):
         raise ValueError(f"Each Sweep folder needs its own name, and not {_ALL!r}.")
     joined = Sweep.join(sweeps)
-    columns = dict(zip(names, sweeps)) | ({_ALL: joined} if len(sweeps) > 1 else {})
+    sizes = sweeps[0].by_size() if len(sweeps) == 1 else {}
+    columns = {f"{size:,} lines": part for size, part in sizes.items()} or dict(zip(names, sweeps))
+    if len(columns) > 1:
+        columns[_ALL] = joined
     rows = [("metric", *(cell for name in columns for cell in (name, "95% interval")))]
     for metric in _METRICS:
         cells = (cell for sweep in columns.values() for cell in _cells(metric, sweep))

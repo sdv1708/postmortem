@@ -18,6 +18,8 @@ Run each command from `backend/`.
 python -m postmortem.benchmark cases D:/postmortem-data/rcaeval/RE3-OB.zip
 python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
     --out D:/postmortem-data/scenarios
+python -m postmortem.benchmark generate --set scenario_sets/long-evidence.json \
+    --out D:/postmortem-data/scenarios
 python -m postmortem.benchmark intake --id ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark investigate ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/ID.json \
@@ -35,6 +37,7 @@ python -m postmortem.benchmark table D:/postmortem-data/sweeps/luna/dev \
 - `cases` and `convert` compare the md5 of the archive with the md5 that Zenodo publishes, and stop if they differ.
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
 - `convert` converts each case of the archive. To select cases, give `--set FILE`, or `--id ID` one or more times. A set file can name cases of all 3 archives: run the command one time for each archive. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
+- `generate` makes the scenarios of [the long-evidence set](#the-long-evidence-set). With `--set FILE`, it compares each one with its checksum and stops if they differ. With `--id long-SEED-LINES`, it makes one scenario from a seed and a size of 1,000 lines or more, such as `--id long-7-50000`.
 - `intake` prints the Intake Report of scenarios: the formats, the time range, the components, the parse rate, and the warnings. One case has a row for each source, and a set has a row for each case. It calls no model. See [Intake](evidence-store.md#intake).
 - `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
@@ -67,6 +70,7 @@ python -m postmortem.benchmark table D:/postmortem-data/sweeps/luna/dev \
 | `onset_tolerance_s` | 60. In 26 of the 30 RE3-OB cases a new error message appears, 7 to 42 s after the injection. The other 4 show none. In each of the 42 development cases of RE3-SS and RE3-TT, a new error message appears 4 to 24 s after the injection. |
 | `components` | Each container that has a log |
 | `gold_lines` | Null until a person selects them (#100) |
+| `line_count` | Null. Only a set with more than one size uses it. |
 | `tier` | `real_telemetry` |
 | `provenance` | The dataset, the archive, the original case name, and the RE3 fault type |
 
@@ -111,7 +115,7 @@ An answer file holds what one system concludes about one scenario. The best hypo
 }
 ```
 
-For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields, but the score does not use `statement` or `cited_lines`.
+For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields. The matches do not use `statement` or `cited_lines`. The gold line recall uses `cited_lines`.
 
 | Column | Name in the JSON file | An answer counts when |
 | --- | --- | --- |
@@ -122,7 +126,7 @@ For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The li
 | `inconclusive` | `inconclusive` | It is an Inconclusive Investigation, also when its best hypothesis is correct |
 | `invalid` | `invalid` | A hypothesis at any rank names a component that is not in the scenario, or the file does not have the format above |
 
-- In the JSON file, `totals` holds each count. Each entry of `scores` holds the 3 matches and an `outcome`: `answered`, `empty`, `inconclusive`, or `invalid`.
+- In the JSON file, `totals` holds each count. Each entry of `scores` holds the 3 matches, the `gold_line_recall`, and an `outcome`: `answered`, `empty`, `inconclusive`, or `invalid`.
 - An answer in one of the last 3 columns is not correct, and it stays in the total. If more than one applies, the command uses the first one in this order: invalid, inconclusive, empty.
 - The output gives the reason for each invalid answer.
 - The output for an RE3 scenario states that the Fault Category does not separate answers.
@@ -181,10 +185,13 @@ Run the same command again. It keeps each stored result and runs only the Invest
 | `strict match` | The share of Investigations with a strict match. This is the headline. |
 | `component@1` | The share with the correct component in the first hypothesis |
 | `consistency` | The share of scenarios where all repeats are a strict match |
+| `gold line recall` | The share of the gold lines that the first hypothesis cites. An Investigation with no hypothesis counts as 0%. The cell says `not scored` if a scenario has no gold lines, and for the Baseline Chain. |
 | `inconclusive`, `failed` | The share of Inconclusive and of Failed Investigations |
 | `rejected` | The share that the Baseline Chain did not accept, because the evidence is above its limit |
 | `cost` | The mean cost of one Investigation. The line below the table has the total. |
 | `latency` | The mean time of one Investigation. It includes the waits before retries, so a high `--parallel` can increase it. |
+
+If each scenario has a `line_count`, the table has 2 columns for each size and 2 columns for all sizes together.
 
 **How the interval works.** Cases of one service with one fault type repeat the same fault, so they are not independent. A cluster is all cases with the same component and the same fault type. The command draws clusters with replacement 10,000 times, calculates the mean each time, and takes the limits of the middle 95%. The random seed is fixed, so the same results give the same interval.
 
@@ -263,6 +270,32 @@ A split of single cases would put repeats of one fault on both sides, and tuning
 ## First Development Scenario Set
 
 `scenario_sets/re3-ob-dev.json` names 5 cases. We selected them before any score existed. They are the first repetition of `cartservice_f1`, `currencyservice_f1`, `emailservice_f2`, `adservice_f4`, and `emailservice_f5`. This set has all 4 faulty services of RE3-OB. It has 4 of the 5 fault types: `f3` is absent. The held-out split does not contain these cases.
+
+## The long-evidence set
+
+RE3 cases stop at 87,396 lines. `scenario_sets/long-evidence.json` measures the same Investigator at 10,000, 100,000, and 1,000,000 lines. The logs are generated, so each gold line is known by construction.
+
+| Seed | Faulty component | Fault Category | What happens |
+| --- | --- | --- | --- |
+| 1 | `inventory-service` | `configuration_error` | A new setting lowers the connection pool from 40 to 4 |
+| 2 | `order-db` | `resource_exhaustion` | The disk of the database is full |
+| 3 | `payment-service` | `code_defect` | A release has a rounding function that fails for one currency |
+
+- **One incident for each seed.** The seed selects the incident and the traffic. The size changes only the amount of traffic and the position of the onset. Each size covers the same hour.
+- **6 components, 5 log formats.** Each component has its own log and writes its own format. The healthy traffic also has errors, stack traces, restarts, releases, and changes of the settings.
+- **4 gold lines in 3 logs:** the cause, its first effect, and the reactions of `order-service` and `api-gateway`. No other line has the message of a gold line. The Onset Time is the time of the cause, and the tolerance is 60 s.
+- **The position changes.** The onset is near 20%, 50%, or 80% of the hour. Each size and each incident has each position one time. So a difference between the sizes does not come from the position.
+- **Files.** The 9 scenarios need 370 MB, and Git does not hold them. The set file holds the SHA-256 of the logs of each scenario. `generate --set` and `sweep --set` compare the logs with it.
+- **No shortcut that we know.** [The restart rule](#known-limit-the-restart-shortcut) gets the correct component in 0 of the 9 scenarios (2026-12-29). The component with the most errors is never the faulty one.
+
+**Known limits:**
+
+- The logs are synthetic. A score on this set shows the effect of the size, not the quality on real incidents.
+- There are only 3 incidents, so 3 clusters. The intervals are very wide.
+- Recall does not punish an answer that cites many lines. #100 adds precision.
+- An Investigation on 1,000,000 lines first stores them, which takes about 20 s on the development machine. The latency does not include that time.
+
+To change a message or a rule of the generator, generate the 9 scenarios again and put the new checksums, which the command prints, in the set file. A Sweep on the old evidence is then not comparable.
 
 ## Known limit: the restart shortcut
 
