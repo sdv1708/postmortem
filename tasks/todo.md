@@ -120,15 +120,18 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] The owner approves the paid run of the cut row.
 - [ ] Run it, and write the results page with the table.
 
-## Estimate for the paid run
-We counted the prompt tokens of all 90 cases with the code of the chain, a stub model, and the tokenizer `o200k_base`. Each case has 5 hypotheses and 12 calls. The provider cache serves the last 4 of the 5 challenges.
+## Test of 3 cases, and the estimate for the full run
+The owner approved 3 cases with the cut at 300,000 characters: the first development case of each system by id. Cost: USD 0.525, and the estimate was USD 0.35. Time: 53 s for each case. No call failed.
 
-| Limit of the cut | Largest prompt | Development split (63) | Held-out split (27) | All 90 |
+- **Cost:** the first estimate was wrong. It assumed that the provider cache serves the repeated challenges. In the test, none of the challenge calls read a token from the cache.
+- **Score:** 0 of 3 correct. In 1 case the title says "Ad service", which is the faulty `adservice`, but the exact match found only `frontend` in the summary. In 1 case it found the common words `orders` and `user`. In 1 case the lead hypothesis named no component.
+
+The new estimate has no cache and 4 hypotheses. It gives USD 0.18 for each case at 300,000 characters, and the test measured USD 0.175. We counted every third case.
+
+| Limit of the cut | Development split (63) | Held-out split (27) | All 90 | The log of the faulty component goes back to the fault time (development split) |
 | --- | ---: | ---: | ---: | ---: |
-| 950,000 characters | 806,000 tokens | USD 36.51 | USD 15.92 | USD 52.43 |
-| 300,000 characters | 255,000 tokens | USD 6.61 | USD 2.84 | USD 9.45 |
-
-A repeated stage adds up to 6 large calls to a case, so the real cost can be higher. Above 272,000 input tokens, the price of a request is 2 times higher.
+| 300,000 characters | USD 11 | USD 5 | USD 16 | 12 of 63 |
+| 950,000 characters | USD 62 | USD 29 | USD 91 | 15 of 63 |
 
 ## Review
 - "As it is", the chain rejects all 90 RE3 cases. The smallest case has more than 200 chunks.
