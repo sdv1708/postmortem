@@ -40,4 +40,4 @@ The first version reads uploaded text files only: service logs, change notes, an
 - The 90 cases come from 9 services with repeats, so cases are not independent. Confidence intervals are clustered by service and fault type.
 - Fixed on 2026-12-26 (#87): 27 cases are held out, 9 for each system. The split holds out all cases of a fault, and its rule reads only the case names (`docs/benchmark.md`). Tuning reads the other 63 cases.
 - Measured on 2026-12-28 (#87): the first Investigator gets a strict match on 15.2% of the Investigations (interval 4.4% to 28.7%), and the restart rule gets 72.2% (`docs/benchmarks/re3-gpt-6-luna.md`).
-- Synthetic scenario sets cover what RE3 cannot: logs of 1,000,000 lines, and adversarial evidence. Added on 2026-12-29 (#98): 3 incidents at 3 sizes, generated from a seed (`docs/benchmark.md`).
+- Synthetic scenario sets cover what RE3 cannot: logs of 1,000,000 lines, and adversarial evidence. Added on 2026-12-29 (#98): 3 incidents at 3 sizes, generated from a seed (`docs/benchmark.md`). The strict match of the first Investigator falls from 88.9% at 10,000 lines to 0.0% at 1,000,000 (`docs/benchmarks/long-evidence-gpt-6-luna.md`).
