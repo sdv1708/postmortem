@@ -78,7 +78,7 @@ A malformed call has arguments that are not a JSON object. It returns a tool err
 | `POSTMORTEM_LLM_MODEL` | A model name that has an entry in `backend/models.json` |
 
 - `backend/models.json` holds the price of each model in USD for 1,000,000 tokens, and the `reasoning_effort` that a model needs. To use another model, add an entry. A model with no entry stops the command before a call.
-- We read the prices from the [OpenAI pricing page](https://developers.openai.com/api/docs/pricing) on 2026-12-26. The table does not have the higher price of the Luna and Terra models for a prompt of more than 272,000 tokens.
+- We read the prices from the [OpenAI pricing page](https://developers.openai.com/api/docs/pricing) on 2026-12-26. `long_prompt` holds the higher price of the Luna and Terra models: for a prompt of more than 272,000 tokens, the full request costs 2 times the input price and 1.5 times the output price.
 - `gpt-6-luna` calls tools in this format only with `reasoning_effort` set to `none`. `gpt-6.1-terra` cannot call tools in this format, so it has no entry. OpenAI stops `gpt-4o-mini` on 2027-01-14.
 - Evidence text goes to the model only as tool output. The other parts of a request are the system text, the tool definitions, and the turns of the model. The tool definitions name the sources and the components.
 - Each request starts with the full content of the last one, so the provider cache can serve that part.
@@ -101,6 +101,7 @@ An attempt that fails does not end the Investigation. The loop sends the same re
 | `output_truncated` | The output stopped at the token limit. The loop does not use a part of it. | Yes |
 | `reply_unusable` | The reply does not have the Chat Completions format, or it has no token usage, so its cost is not known | Yes |
 | `quota_spent` | The account has no credit left | No |
+| `input_too_long` | The prompt is larger than the context window of the model | No |
 | `request_rejected` | Each other HTTP error, such as a wrong key | No |
 | `malformed_tool_calls` | The limit of malformed calls. This is the code of a result, not of an attempt. | No |
 

@@ -86,6 +86,7 @@ class ErrorCode(StrEnum):
     TIMEOUT = "timeout"
     CONNECTION_FAILED = "connection_failed"
     PROVIDER_ERROR = "provider_error"
+    INPUT_TOO_LONG = "input_too_long"
     REQUEST_REJECTED = "request_rejected"
     OUTPUT_TRUNCATED = "output_truncated"
     REPLY_UNUSABLE = "reply_unusable"

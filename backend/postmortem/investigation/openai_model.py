@@ -28,6 +28,8 @@ from .records import ErrorCode, ModelCall, ModelTurn, Step, ToolCall
 
 # The longest wait for data, and the time after which an attempt accepts no more data.
 _TIMEOUT_S = 60
+# A JSON reply can follow a prompt of 800,000 tokens, and no data arrives before it is complete.
+_JSON_TIMEOUT_S = 300
 _MAX_OUTPUT_TOKENS = 8_000
 # Some endpoints reject a request with no user message.
 _START = "Start the Investigation."
@@ -47,14 +49,44 @@ class OpenAIModel:
         self._model = model
         self._entry = load_model_entry(model)
         # A retry inside the package would have no record.
-        self._client = OpenAI(
-            base_url=base_url, api_key=self._api_key, max_retries=0, timeout=_TIMEOUT_S
-        )
+        self._client = OpenAI(base_url=base_url, api_key=self._api_key, max_retries=0)
 
     def next_turn(self, prefix: StaticPrefix, steps: Sequence[Step]) -> ModelTurn:
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "strict": True,
+                    "parameters": tool.input_schema,
+                },
+            }
+            for tool in prefix.tools
+        ]
+        return self._attempt(
+            messages=list(_messages(prefix, steps)),
+            tools=tools,
+            tool_choice="auto",
+            max_completion_tokens=_MAX_OUTPUT_TOKENS,
+        )
+
+    def json_reply(self, system: str, user: str, max_output_tokens: int | None) -> ModelTurn:
+        """Make one attempt at a JSON reply with no tools. The text can stop at the token limit."""
+        return self._attempt(
+            timeout_s=_JSON_TIMEOUT_S,
+            accept_truncated=True,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            response_format={"type": "json_object"},
+            max_completion_tokens=max_output_tokens or _MAX_OUTPUT_TOKENS,
+        )
+
+    def _attempt(
+        self, *, timeout_s: float | None = None, accept_truncated: bool = False, **request: Any
+    ) -> ModelTurn:
         started = time.monotonic()
         try:
-            body = self._send(prefix, steps, started)
+            body = self._send(request, started, timeout_s or _TIMEOUT_S)
         except (OpenAIError, httpx2.HTTPError, ValueError) as error:
             call = ModelCall(model=self._model, latency_s=_since(started))
             if isinstance(error, APIStatusError):
@@ -62,38 +94,25 @@ class OpenAIModel:
             else:
                 message, retry_after_s = error.__cause__ or error, None
             raise self._error(call, _error_code(error), message, retry_after_s) from error
-        return self._read(body, _since(started))
+        return self._read(body, _since(started), accept_truncated)
 
-    def _send(self, prefix: StaticPrefix, steps: Sequence[Step], started: float) -> bytes:
+    def _send(self, request: dict[str, Any], started: float, timeout_s: float) -> bytes:
         with self._client.chat.completions.with_streaming_response.create(
             model=self._model,
-            messages=list(_messages(prefix, steps)),
-            tools=[
-                {
-                    "type": "function",
-                    "function": {
-                        "name": tool.name,
-                        "description": tool.description,
-                        "strict": True,
-                        "parameters": tool.input_schema,
-                    },
-                }
-                for tool in prefix.tools
-            ],
-            tool_choice="auto",
-            max_completion_tokens=_MAX_OUTPUT_TOKENS,
             reasoning_effort=self._entry.reasoning_effort or omit,
+            timeout=timeout_s,
+            **request,
         ) as response:
             body = bytearray()
             # Some providers send blank characters until the reply is ready. The timeout of the
             # package starts again at each one.
             for data in response.iter_bytes():
                 body += data
-                if time.monotonic() - started > _TIMEOUT_S:
-                    raise httpx2.ReadTimeout(f"The reply took more than {_TIMEOUT_S} s.")
+                if time.monotonic() - started > timeout_s:
+                    raise httpx2.ReadTimeout(f"The reply took more than {timeout_s} s.")
         return bytes(body)
 
-    def _read(self, body: bytes, latency_s: float) -> ModelTurn:
+    def _read(self, body: bytes, latency_s: float, accept_truncated: bool) -> ModelTurn:
         """Return the turn of a reply. The record keeps the usage also if the reply has no turn."""
         call = ModelCall(model=self._model, latency_s=latency_s)
         try:
@@ -109,7 +128,7 @@ class OpenAIModel:
                 stop_reason=(choice.finish_reason or "unknown") if choice else None,
                 **self._usage(completion.usage),
             )
-            if call.stop_reason == "length":
+            if call.stop_reason == "length" and not accept_truncated:
                 message = f"The output stopped at a token limit: {call.output_tokens:,} tokens."
                 raise self._error(call, ErrorCode.OUTPUT_TRUNCATED, message)
             return ModelTurn(
@@ -171,6 +190,8 @@ def _error_code(error: Exception) -> ErrorCode:
             return ErrorCode.CONNECTION_FAILED
         case APIStatusError(code="insufficient_quota"):
             return ErrorCode.QUOTA_SPENT
+        case APIStatusError(code="context_length_exceeded"):
+            return ErrorCode.INPUT_TOO_LONG
         case APIStatusError(status_code=429):
             return ErrorCode.RATE_LIMITED
         case APIStatusError(status_code=status) if status >= 500:

@@ -31,6 +31,7 @@ Measured on commit `bb978a6`, recorded in `tasks/architecture-review.md`:
 
 ## Consequences
 
+- Exception (#88): the Baseline Chain has no typed fields. Code searches for one component name in the title of its lead hypothesis, or in the summary if the title names none, and its rows report component match at rank 1 only.
 - The output contract is stricter: a hypothesis with no component, category, or time is invalid.
 - Honest scores will be low at first. Published strict scores for strong models on hard public RCA benchmarks are 10% to 35%.
 - Citation quality needs gold evidence lines, and RCAEval supplies almost none. The owner approves gold lines for 15 cases. Until then, the real-data proxy is the share of cited lines that come from the faulty component after the fault time. Synthetic scenarios have gold lines by construction.

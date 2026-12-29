@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -10,15 +11,20 @@ from pathlib import Path
 
 from ..config import Settings
 from ..evidence import intake_table
-from ..investigation import Failed, ModelClient, Trajectory, investigate
+from ..investigation import Failed, Trajectory, investigate
 from ..investigation.console import open_store, open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
 from . import restart_rule
+from .baseline_chain import ChainRun, run_chain
 from .rcaeval import open_archive
 from .scenario import Scenario, ScenarioSet
 from .scorer import Answer, Outcome, ScoreReport, score, score_files, total_scores
 from .sweep import Sweep, SweepPlan, SweepStoppedError, Version, code_state
-from .sweep_report import comparison_report, sweep_report
+from .sweep_report import comparison_report, sweep_report, table_report
+
+# With no handler, Python prints the warnings of the Baseline Chain. They can name the result of a
+# held-out case.
+logging.getLogger("postmortem").addHandler(logging.NullHandler())
 
 _HEADERS = {
     "strict_match": "strict",
@@ -120,9 +126,11 @@ def _sweep(options: argparse.Namespace) -> int:
     if sweep.results:
         print(f"Stored results: {len(sweep.results)} of {len(plan.keys)}. They do not run again.")
     if sweep.pending:
-        model = _model(version.models.investigator, Settings.from_env())
+        model = _model(version, Settings.from_env())
 
-        def investigate_case(scenario_id: str) -> Trajectory:
+        def investigate_case(scenario_id: str) -> Trajectory | ChainRun:
+            if version.baseline_chain:
+                return run_chain(model, cases[scenario_id][1], version.baseline_chain)
             # A new evidence store for each Investigation, so none can see the state of another.
             with open_tools(cases[scenario_id][1]) as tools:
                 return investigate(model, tools)
@@ -132,9 +140,10 @@ def _sweep(options: argparse.Namespace) -> int:
                 if plan.held_out:
                     print(f"{len(sweep.results)} of {len(plan.keys)} done", flush=True)
                     continue
+                match = ", correct component" if result.component_match_at_1 else ""
+                match = ", strict match" if result.strict_match else match
                 print(
-                    f"{result.scenario_id}  repeat {result.repeat}  {result.outcome}"
-                    f"{', strict match' if result.strict_match else ''}  Steps {result.steps}"
+                    f"{result.scenario_id}  repeat {result.repeat}  {result.outcome}{match}  Steps {result.steps}"
                     f"  USD {result.cost_usd:f}  {result.latency_s:.1f} s",
                     flush=True,
                 )
@@ -146,6 +155,11 @@ def _sweep(options: argparse.Namespace) -> int:
 
 def _report(options: argparse.Namespace) -> int:
     print(sweep_report([Sweep.load(folder) for folder in options.folders]))
+    return 0
+
+
+def _table(options: argparse.Namespace) -> int:
+    print(table_report([Sweep.load(folder) for folder in options.folders]))
     return 0
 
 
@@ -173,8 +187,9 @@ def _load_case(folder: Path, scenario_id: str) -> tuple[Scenario, list[Path]]:
     return scenario, logs
 
 
-def _model(name: str, settings: Settings) -> ModelClient:
-    if name == restart_rule.NAME:
+def _model(version: Version, settings: Settings) -> restart_rule.RestartRule | OpenAIModel:
+    name = version.models.investigator
+    if name == restart_rule.NAME and not version.baseline_chain:
         return restart_rule.RestartRule()
     return OpenAIModel(settings.llm_base_url, settings.llm_api_key, name)
 
@@ -288,6 +303,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     report.add_argument("folders", type=Path, nargs="+", metavar="FOLDER", help="Sweep folder")
     report.set_defaults(command=_report)
+
+    table = commands.add_parser(
+        "table", help="show one row for each version on the same scenarios, with no model"
+    )
+    table.add_argument("folders", type=Path, nargs="+", metavar="FOLDER", help="Sweep folder")
+    table.set_defaults(command=_table)
 
     compare = commands.add_parser(
         "compare", help="compare 2 Sweeps with paired differences, with no model"

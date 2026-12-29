@@ -1,0 +1,5 @@
+{
+  "name": "baseline-chain",
+  "models": { "investigator": "gpt-6-luna" },
+  "baseline_chain": {}
+}

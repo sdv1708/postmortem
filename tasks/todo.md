@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #87 and #89 are implemented.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #89 are implemented.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,40 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Baseline Chain in the Sweep (#88, branch `feature/88-baseline-chain`)
+
+## Plan
+- [x] Run the chain on a Scenario in a database in memory, as a version of a Sweep.
+- [x] Record a scenario above the limit as `rejected`. Cut the evidence for the second row.
+- [x] Score the component from the text of the lead hypothesis.
+- [x] Show the versions in one table (`table`).
+- [x] The owner approves the paid run of the cut row: 63 development cases, 300,000 characters, about USD 11. The held-out split does not run.
+- [x] The owner approves a change of the name match, after the test of 3 cases: the title first, with no effect of capitals and spaces.
+- [x] Run it, and write the results page with the table: `docs/benchmarks/re3-baseline-chain.md`. Cost: USD 10.62.
+
+## Test of 3 cases, and the estimate for the full run
+The owner approved 3 cases with the cut at 300,000 characters: the first development case of each system by id. Cost: USD 0.525, and the estimate was USD 0.35. Time: 53 s for each case. No call failed.
+
+- **Cost:** the first estimate was wrong. It assumed that the provider cache serves the repeated challenges. In the test, none of the challenge calls read a token from the cache.
+- **Score:** 0 of 3 correct. In 1 case the title says "Ad service", which is the faulty `adservice`, but the exact match found only `frontend` in the summary. In 1 case it found the common words `orders` and `user`. In 1 case the lead hypothesis named no component.
+
+The new estimate has no cache and 4 hypotheses. It gives USD 0.18 for each case at 300,000 characters, and the test measured USD 0.175. We counted every third case.
+
+| Limit of the cut | Development split (63) | Held-out split (27) | All 90 | The log of the faulty component goes back to the fault time (development split) |
+| --- | ---: | ---: | ---: | ---: |
+| 300,000 characters | USD 11 | USD 5 | USD 16 | 12 of 63 |
+| 950,000 characters | USD 62 | USD 29 | USD 91 | 15 of 63 |
+
+## Review
+- "As it is", the chain rejects all 90 RE3 cases. The smallest case has more than 200 chunks.
+- The limit of the chain is not enough for the cut: with 200 chunks, a prompt can have 2,056,000 tokens, and `gpt-6-luna` accepts 922,000. So the cut also has a limit in characters. The ticket did not have this limit.
+- Three reviews (standards, spec, correctness) checked the first commit. The later commit fixes their findings. The most important: a reply cut at its token limit made up to 10 paid calls, and a large prompt had only 60 s.
+- Not fixed: a timestamp near the year 1 with a time zone stops the command. No RE3 case has one.
+- Measured: with cut evidence, the chain names the correct component in 31.7% of the 63 development cases, and the Investigator in 49.2%. The interval of the difference contains 0.
+- For #111: the component score of the chain depends on the name match. Show its upper limit, 49.2%, next to it.
 
 ---
 
