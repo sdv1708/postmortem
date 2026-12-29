@@ -175,6 +175,7 @@ def test_the_output_states_the_cut_rule_and_the_missing_fields(sweep):
 
     assert "the latest lines of each container, in equal shares" in cut
     assert "200 chunks" in cut and "100,000 characters" in cut
+    assert "in the title" in cut and "in the title" in full
     assert "in equal shares" not in full
     for out in (cut, full):
         assert "no Onset Time" in out
@@ -190,10 +191,17 @@ def test_the_output_states_the_cut_rule_and_the_missing_fields(sweep):
         ("cartservice", "The cartservice returns errors.", "answered", True),
         ("Bad deploy of emailservice", "It returns errors.", "answered", False),
         ("Bad deploy", "It returns errors.", "invalid", False),
-        ("cartservice fails", "The emailservice gets no reply.", "invalid", False),
+        # The title decides, so a second component in the summary has no effect.
+        ("cartservice fails", "The emailservice gets no reply.", "answered", True),
+        ("emailservice fails", "The cartservice gets no reply.", "answered", False),
+        ("cartservice and emailservice fail", "It is cartservice.", "invalid", False),
+        ("Bad deploy", "cartservice gets no reply of emailservice.", "invalid", False),
+        # Capitals and spaces have no effect.
+        ("Cart service returns null", "It returns errors.", "answered", True),
+        ("A null in CartService.get", "It returns errors.", "answered", True),
         # Other names that contain the name of the component.
         ("cartservice-db fails", "The mycartservice waits.", "invalid", False),
-        ("Cartservice fails", "The match is exact.", "invalid", False),
+        ("The mycart service fails", "A cart is empty.", "invalid", False),
     ],
 )
 def test_the_lead_hypothesis_must_name_one_component(

@@ -214,12 +214,14 @@ The old six-stage chain is the "before" row of each Sweep. `baseline_chain` in t
 
 **The cut rule.** Keep the latest lines of each container. Each container has the same share of lines, and a shorter log stays complete. The share is the largest one that gives at most 200 chunks and at most N characters. The rule does not read the ground truth, and the output states it.
 
-**Why there are 2 limits.** The chain counts lines and not tokens, and it sends the evidence twice in a prompt: as numbered lines and as a timeline. With 200 chunks, many RE3 prompts are larger than the 922,000 input tokens that `gpt-6-luna` accepts.
+**Why there are 2 limits.** The chain counts lines and not tokens, and it sends the evidence twice in a prompt: as numbered lines and as a timeline. With 200 chunks, many RE3 prompts are larger than the 922,000 input tokens that `gpt-6-luna` accepts. The version file has 300,000 characters. Then no RE3 prompt is above 272,000 tokens, where the price of a request is 2 times higher.
 
-**The score.** The chain writes free text, with no Fault Category and no Onset Time. So its rows have the component match at rank 1 only, and the other score cells say `not scored`. Code searches for the component names in the title and the summary of the lead hypothesis:
+**The score.** The chain writes free text, with no Fault Category and no Onset Time. So its rows have the component match at rank 1 only, and the other score cells say `not scored`. Code searches for a component name in the lead hypothesis:
 
-- The match is exact, also for upper case and lower case. A hyphen is part of a name, so `carts-db` does not name `carts`.
-- A text that names no component, or more than one, is `invalid`.
+- Code reads the title first. It reads the summary only if the title names no component.
+- Capitals and spaces have no effect, so "Ad service" names `adservice`. A hyphen is part of a name, so `carts-db` does not name `carts`.
+- A title or a summary that names more than one component is `invalid`. So is a hypothesis that names none.
+- The first rule was an exact match in the title and the summary together. We changed it after a test of 3 cases, before the other cases ran. The change helps the chain and not the Investigator.
 - Known limit: some Sock Shop components are common words, such as `user` and `orders`. A text can name such a component by chance.
 
 **What we did not change.** Each run uses the services of the product, in a new database in memory that ends with the run. The prompts, the output limits, and the one retry of a stage stay the same. The chain gets the model client of the Investigator. So both have the same model settings, the same retries of provider errors, and the same cost records. There are 3 differences:

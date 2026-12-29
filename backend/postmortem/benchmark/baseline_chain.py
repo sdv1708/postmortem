@@ -45,7 +45,8 @@ class ChainOptions(Record):
         """What a reader must know about the scores of this version."""
         fields = (
             "The Baseline Chain has no Onset Time and no Fault Category, so its rows report"
-            " component match at rank 1 only."
+            " component match at rank 1 only. Code finds the component name in the title of the lead"
+            " hypothesis, or in its summary if the title names none."
         )
         if self.cut_to_chars is None:
             return (fields,)
@@ -119,13 +120,13 @@ def run_chain(model: OpenAIModel, logs: Sequence[Path], options: ChainOptions) -
 
 
 def score_run(run: ChainRun, scenario: Scenario) -> Score:
-    """Score the lead hypothesis: its text must name one component, and it must be the correct one."""
+    """Score the lead hypothesis: it must name one component, and it must be the correct one."""
     if run.status is not ChainStatus.SUCCEEDED:
         return Score(outcome=Outcome(run.status), problem=run.reason)
     if not run.hypotheses:
         return Score(outcome=Outcome.EMPTY)
     lead = run.hypotheses[0]
-    named = [name for name in scenario.components if _names(f"{lead.title}\n{lead.summary}", name)]
+    named = _named(lead.title, scenario.components) or _named(lead.summary, scenario.components)
     if len(named) != 1:
         found = f"{len(named)} components: {', '.join(named)}" if named else "no component"
         return Score(outcome=Outcome.INVALID, problem=f"The lead hypothesis names {found}.")
@@ -135,9 +136,15 @@ def score_run(run: ChainRun, scenario: Scenario) -> Score:
     )
 
 
-def _names(text: str, component: str) -> bool:
-    # A hyphen is part of a name: "carts-db" does not name "carts".
-    return re.search(rf"(?<![\w-]){re.escape(component)}(?![\w-])", text) is not None
+def _named(text: str, components: Sequence[str]) -> list[str]:
+    """Return the components that a text names. Capitals and spaces have no effect."""
+
+    def is_named(component: str) -> bool:
+        name = r"\s*".join(map(re.escape, component))
+        # A hyphen is part of a name: "carts-db" does not name "carts".
+        return re.search(rf"(?<![\w-]){name}(?![\w-])", text, re.IGNORECASE) is not None
+
+    return list(filter(is_named, components))
 
 
 def _latest(evidence: Mapping[str, list[str]], share: int) -> dict[str, list[str]]:

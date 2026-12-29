@@ -117,7 +117,8 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] Record a scenario above the limit as `rejected`. Cut the evidence for the second row.
 - [x] Score the component from the text of the lead hypothesis.
 - [x] Show the versions in one table (`table`).
-- [ ] The owner approves the paid run of the cut row.
+- [x] The owner approves the paid run of the cut row: 63 development cases, 300,000 characters, about USD 11. The held-out split does not run.
+- [x] The owner approves a change of the name match, after the test of 3 cases: the title first, with no effect of capitals and spaces.
 - [ ] Run it, and write the results page with the table.
 
 ## Test of 3 cases, and the estimate for the full run
