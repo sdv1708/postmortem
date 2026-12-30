@@ -540,7 +540,7 @@ export interface CitedLine {
   line: number;
 }
 
-// A cited observation that passed the checks of the Finding Gate.
+// A cited observation that passed the code checks of the Finding Gate.
 export interface Finding {
   id: string;
   statement: string;

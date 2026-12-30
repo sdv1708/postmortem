@@ -60,7 +60,7 @@ class CitedLine(Record):
 
 
 class Finding(Record):
-    """A cited observation that passed the Finding Gate."""
+    """A cited observation that passed the code checks of the Finding Gate."""
 
     id: str
     statement: str
@@ -83,6 +83,13 @@ class CausalChain(Record):
     amplifying_conditions: tuple[CausalFactor, ...]
     # The ids of the Findings that show the effect.
     symptoms: tuple[str, ...]
+
+    @property
+    def factors(self) -> list[tuple[str, CausalFactor]]:
+        """The role and the content of each part that has a statement."""
+        amplifying = (("amplifying", each) for each in self.amplifying_conditions)
+        parts = (("mechanism", self.mechanism), ("trigger", self.trigger), *amplifying)
+        return [(role, factor) for role, factor in parts if factor]
 
 
 class Hypothesis(Record):

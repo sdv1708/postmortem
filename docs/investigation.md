@@ -81,7 +81,7 @@ A switch adds a tool, so that a [Sweep](benchmark.md#run-a-sweep) can measure it
 
 ## Findings
 
-With the switch `findings`, a hypothesis rests on Findings, and code checks each one before it is recorded. This is 2 of the 3 checks of the Finding Gate ([ADR 0046](adr/0046-investigator-loop-replaces-fixed-prompt-chain.md)). No check reads the statement yet, so a Finding can still cite real lines that do not support it.
+With the switch `findings`, a hypothesis rests on Findings, and code checks each one before the Investigation records it. This is 2 of the 3 checks of the Finding Gate ([ADR 0046](adr/0046-investigator-loop-replaces-fixed-prompt-chain.md)). No check reads the statement yet, so a Finding can still cite real lines that do not support it.
 
 ```sh
 python -m postmortem.investigation run tests/fixtures/findings_script.json --findings \
@@ -107,12 +107,14 @@ The first 3 parts each have a statement and 1 Finding or more. Code takes the ci
 | Finding check | A hypothesis that names a Finding which is not recorded |
 | Order check | A hypothesis whose mechanism or trigger begins more than 1 s after a symptom |
 
-- A rejection names the check and says what to fix. A rejected Finding can be sent again 2 times with the same id. After that, the gate rejects each Finding with this id. A new id is a new Finding, and the limit of 40 calls still applies.
-- An input with a wrong field, such as a time that is not valid, is not a sent Finding. It counts as a call only.
+- A rejection names the check and says what to fix. It shows no example of a valid input. The Investigator can send a rejected Finding again 2 times with the same id. After that, the gate rejects each Finding with this id. A new id is a new Finding, and the limit of 40 calls still applies.
+- An input with a wrong field, such as a source or a time that is not valid, is not a sent Finding. It counts as a call only.
 - A recorded Finding does not change.
 - The order check uses the times of the cited lines, not the times that the model states. A mechanism or trigger with more than 1 Finding begins at its earliest one, so later evidence of the same cause is allowed.
+- One Finding can show both the mechanism and the symptom, for example an exception that is the only sign of the fault. The order check then proves nothing.
 - An amplifying condition can begin at any time, so the order check does not read it.
-- The order check does not compare 2 Findings if one has no time, or if they are in different logs and the time zone of one is not known.
+- Each log with no known time zone has its own clock, and all known times share one clock. The order check rejects a cause only if it is later on each clock that the cause and the symptoms share. It skips a line with no time.
+- If they share no clock, the order is not known, and the check accepts it.
 - The Trajectory holds the recorded Findings, also when the Investigation has no hypothesis.
 
 ## Fault Categories

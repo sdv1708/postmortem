@@ -150,7 +150,7 @@ function Chain({ chain }: { chain: CausalChain }) {
     { role: "Failure mechanism", ...chain.mechanism },
     ...(chain.trigger ? [{ role: "Trigger", ...chain.trigger }] : []),
     ...chain.amplifying_conditions.map((factor) => ({ role: "Amplifying condition", ...factor })),
-    { role: "Symptoms", statement: "", findings: chain.symptoms },
+    { role: "Symptoms", statement: null, findings: chain.symptoms },
   ];
   return (
     <dl aria-label="Causal chain" className="space-y-4 border-t border-stone-200 pt-5">
@@ -194,7 +194,8 @@ function Findings({ findings }: { findings: Finding[] }) {
           the times agree with the lines. No check reads the statement.
         </p>
       </div>
-      <ol className="card divide-y divide-stone-200 overflow-hidden">
+      {/* overflow-hidden would cancel the scroll margin of the first Finding. */}
+      <ol className="card divide-y divide-stone-200 overflow-clip">
         {findings.map(({ id, statement, start, end, cited_lines }) => (
           <li
             key={id}

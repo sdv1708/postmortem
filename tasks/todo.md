@@ -118,7 +118,17 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] The Findings in the Trajectory, the replay, the printed output, the API, and the trace page.
 - [x] The switch `findings` in the version file. With the switch off, the static prefix is byte-identical to the one before this ticket.
 - [x] Click-through: a click in the causal chain shows the Finding, and the rejected calls show the check that failed.
-- [ ] The owner approves a paid run on the development subset, estimate under USD 1.
+- [ ] The owner approves a paid run on the development subset, estimate USD 0.55 to 0.85.
+
+## Review
+- Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
+- The most important defect: one cause Finding with no comparable time turned off the order check for its whole role. The first fix then rejected an order that known zones prove, which only a second attack found. Each log with no known zone now has its own clock.
+- A rejection by the gate shows no example of a valid input. The example had the id `F1`, which can be the id that the gate rejects.
+- On a small screen, the header hid the heading of the first Finding after a click. The end-to-end test now checks this.
+- The gate needs 7 ms for 1 cited line and 146 ms for 20, on the scenario with 1,000,000 lines.
+- For #94: the gate does not read the statement. `FindingGate.record` is the place for the entailment check.
+- For #95: the order check compares the cause with the symptoms. It does not compare the trigger with the mechanism.
+- For #96: `Trajectory.findings` holds the recorded Findings in order.
 
 ---
 

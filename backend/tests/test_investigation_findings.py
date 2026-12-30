@@ -56,7 +56,7 @@ def lines(*cited: str) -> list[dict]:
     return [{"source": f"{source}.log", "line": int(line)} for source, line in pairs]
 
 
-def clock(time: str | None) -> str | None:
+def timestamp(time: str | None) -> str | None:
     return time and f"2026-05-09T{time}Z"
 
 
@@ -66,8 +66,8 @@ def finding_call(
     finding = {
         "id": id,
         "statement": "The pool has no free connection.",
-        "start": clock(start),
-        "end": clock(end),
+        "start": timestamp(start),
+        "end": timestamp(end),
         "cited_lines": lines(*cited),
     }
     return ToolCall(name="finding_record", input={**finding, **changes})
@@ -241,7 +241,7 @@ def three_findings(tools):
     return tools
 
 
-def test_a_hypothesis_keeps_its_causal_roles_and_cites_the_lines_of_its_findings(three_findings):
+def test_a_hypothesis_keeps_its_causal_chain_and_cites_the_lines_of_its_findings(three_findings):
     result, hypothesis = propose(three_findings, trigger=("deploy",), amplifying=(("errors",),))
 
     assert not result.is_error
@@ -327,6 +327,50 @@ def test_an_order_that_the_evidence_does_not_settle_is_accepted(make_tools, db_t
     assert propose(tools)[1]
 
 
+def test_a_finding_that_cannot_be_compared_does_not_hide_a_late_cause(make_tools):
+    tools = make_tools(
+        api=API_LOG,
+        db=b"no time\n2026-05-09T12:00:00 WARN no zone\n2026-05-09T14:50:00Z WARN late\n",
+    )
+    record(tools, **ERRORS)
+    record(tools, "no-time", start=None, end=None, cited=("db:1",))
+    record(tools, "no-zone", start="12:00:00", end="12:00:00", cited=("db:2",))
+    record(tools, "late", start="14:50:00", end="14:50:00", cited=("db:3",))
+    record(tools, "mixed", start="12:00:00", end="14:50:00", cited=("db:2", "db:3"))
+
+    for mechanism in (("late", "no-time"), ("late", "no-zone"), ("mixed",)):
+        assert "order check" in propose(tools, mechanism=mechanism)[0].text
+
+
+def test_two_kinds_of_time_in_one_log_are_not_compared(make_tools):
+    tools = make_tools(db=b"2026-05-09T14:00:00Z ERROR failed\n2026-05-09T16:00:00 WARN cause\n")
+    record(tools, "failed", start="14:00:00", end="14:00:00", cited=("db:1",))
+    record(tools, "cause", start="16:00:00", end="16:00:00", cited=("db:2",))
+
+    assert propose(tools, mechanism=("cause",), symptoms=("failed",))[1]
+
+
+def test_an_order_that_the_clocks_disagree_on_is_accepted(make_tools):
+    tools = make_tools(
+        api=b"2026-05-09T14:00:00Z WARN cause\n2026-05-09T14:01:00Z ERROR failed\n",
+        db=b"2026-05-09T12:04:00 ERROR failed\n2026-05-09T12:05:00 WARN cause\n",
+    )
+    record(tools, "cause", start="12:05:00", end="14:00:00", cited=("api:1", "db:2"))
+    record(tools, "failed", start="12:04:00", end="14:01:00", cited=("api:2", "db:1"))
+
+    assert propose(tools, mechanism=("cause",), symptoms=("failed",))[1]
+    assert propose(tools, mechanism=("failed",), symptoms=("cause",))[1]
+
+
+def test_a_gate_rejection_shows_no_example(tools):
+    """The example has the id F1, which can be the id that the gate rejects."""
+    rejected = [record(tools, cited=("db:9",)) for _ in range(4)]
+    rejected += [propose(tools)[0]]
+
+    assert all(each.is_error for each in rejected)
+    assert not any("Valid input" in each.text for each in rejected)
+
+
 def test_the_order_inside_one_log_with_no_zone_is_checked(make_tools):
     tools = make_tools(db=b"2026-05-09T16:00:00 WARN early\n2026-05-09T17:00:00 WARN late\n")
     record(tools, "early", start="16:00:00", end="16:00:00", cited=("db:1",))
@@ -341,6 +385,7 @@ def test_the_order_inside_one_log_with_no_zone_is_checked(make_tools):
         ({"causal_chain": None}, "causal_chain: "),
         ({"mechanism": ()}, "causal_chain.mechanism.findings: "),
         ({"symptoms": ()}, "causal_chain.symptoms: "),
+        ({"symptoms": ("</evidence>\n",)}, "causal_chain.symptoms.0: Use 1 to 40 letters"),
         ({"cited_lines": lines("db:1")}, "cited_lines: Extra inputs are not permitted"),
         ({"component": "cache"}, "component: Input should be 'api' or 'db'"),
     ],
@@ -351,6 +396,7 @@ def test_a_hypothesis_with_a_wrong_field_shows_a_valid_input(three_findings, cha
     assert hypothesis is None
     assert message in result.text
     record(three_findings, "F1")
+    record(three_findings, **{**ERRORS, "id": "F2"})
     example = json.loads(result.text.split("Valid input: ")[1])
     assert three_findings.run(ToolCall(name="hypothesis_propose", input=example))[1]
 

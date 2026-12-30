@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 
 from ..evidence import EvidenceLine, EvidenceStore, format_time
@@ -12,17 +12,23 @@ from .records import CausalChain, CitedLine, Finding
 _SENDS = 3
 # Many logs have whole seconds, and a model can round a time.
 _TOLERANCE = timedelta(seconds=1)
+# An amplifying condition can begin after the symptoms.
+_CAUSES = ("mechanism", "trigger")
+
+
+class GateError(ValueError):
+    """A check failed. The message names the check and says what to fix."""
 
 
 class FindingGate:
-    """Records the Findings of one Investigation. A failed check raises ValueError."""
+    """Records the Findings of one Investigation."""
 
     def __init__(self, store: EvidenceStore, line_counts: Mapping[str, int]) -> None:
         self._store = store
         self._line_counts = line_counts
         self._recorded: dict[str, Finding] = {}
-        # The earliest cited line of each recorded Finding that has a time.
-        self._first_lines: dict[str, EvidenceLine] = {}
+        # The cited lines of each recorded Finding that have a time.
+        self._timed: dict[str, list[EvidenceLine]] = {}
         self._rejections: Counter[str] = Counter()
 
     @property
@@ -31,81 +37,83 @@ class FindingGate:
 
     def record(self, finding: Finding) -> None:
         if finding.id in self._recorded:
-            raise ValueError(f"Finding {finding.id} is already recorded. Select another id.")
+            raise GateError(f"Finding {finding.id} is already recorded. Select another id.")
         closed = f"Do not send {finding.id} again. Continue without it."
         if self._rejections[finding.id] == _SENDS:
-            raise ValueError(f"The gate rejected Finding {finding.id} {_SENDS} times. {closed}")
-        problem, timed = self._citation_problem(finding.cited_lines), []
-        if not problem:
-            timed = self._timed_lines(finding.cited_lines)
-            problem = _time_problem(finding, timed)
+            raise GateError(f"The gate rejected Finding {finding.id} {_SENDS} times. {closed}")
+        problem = self._citation_problem(finding.cited_lines)
+        timed = [] if problem else self._timed_lines(finding.cited_lines)
+        problem = problem or _time_problem(finding, timed)
         if problem:
             self._rejections[finding.id] += 1
             left = _SENDS - self._rejections[finding.id]
             times = f"{left} time{'' if left == 1 else 's'}"
             rest = f"You can send {finding.id} again {times}." if left else closed
-            raise ValueError(f"Finding {finding.id} is not recorded. {problem} {rest}")
+            raise GateError(f"Finding {finding.id} is not recorded. {problem} {rest}")
         self._recorded[finding.id] = finding
-        if timed:
-            self._first_lines[finding.id] = timed[0]
+        self._timed[finding.id] = timed
 
     def check(self, chain: CausalChain) -> tuple[CitedLine, ...]:
         """Check that the Findings and their order support the chain. Return their cited lines."""
-        causes = {"mechanism": chain.mechanism, "trigger": chain.trigger}
-        factors = [factor for factor in (*causes.values(), *chain.amplifying_conditions) if factor]
-        used = dict.fromkeys(id for factor in factors for id in factor.findings)
-        used |= dict.fromkeys(chain.symptoms)
+        causes = (id for _, factor in chain.factors for id in factor.findings)
+        used = dict.fromkeys((*causes, *chain.symptoms))
         unknown = [id for id in used if id not in self._recorded]
         if unknown:
-            raise ValueError(
+            raise GateError(
                 f"The finding check failed: no Finding {' or '.join(unknown)} is recorded."
                 f" Recorded Findings: {', '.join(self._recorded) or 'none'}. Use these ids, or"
                 " record the Finding first."
             )
-        for role, factor in causes.items():
-            if factor:
+        for role, factor in chain.factors:
+            if role in _CAUSES:
                 self._check_order(role, factor.findings, chain.symptoms)
         cited = (line for id in used for line in self._recorded[id].cited_lines)
         return tuple(dict.fromkeys(cited))
 
     def _check_order(self, role: str, causes: Sequence[str], symptoms: Sequence[str]) -> None:
-        """Reject a cause if each of its Findings begins after one symptom."""
-        for symptom in symptoms:
-            if all(self._begins_after(cause, symptom) for cause in causes):
-                time = min(self._first_lines[cause].time for cause in causes)
-                raise ValueError(
-                    f"The order check failed: the {role} begins at {format_time(time)}, after the"
-                    f" symptom {symptom} at {format_time(self._first_lines[symptom].time)}. Record"
-                    " an earlier sign of the cause, or correct the roles."
-                )
+        """Reject a cause that begins after the symptoms on each clock that both have."""
+        cause, effect = self._starts(causes), self._starts(symptoms)
+        shared = [clock for clock in cause if clock in effect]
+        if shared and all(cause[clock] - effect[clock] > _TOLERANCE for clock in shared):
+            begins, fails = format_time(cause[shared[0]]), format_time(effect[shared[0]])
+            raise GateError(
+                f"The order check failed: the {role} begins at {begins}, after the first symptom"
+                f" at {fails}. Record an earlier sign of the cause, or correct the Findings of"
+                " each role."
+            )
 
-    def _begins_after(self, cause: str, symptom: str) -> bool:
-        first, second = self._first_lines.get(cause), self._first_lines.get(symptom)
-        if not first or not second:
-            return False
-        # Times with an unknown zone can be compared in one log only.
-        if first.source != second.source and (first.time_uncertain or second.time_uncertain):
-            return False
-        return first.time - second.time > _TOLERANCE
+    def _starts(self, ids: Sequence[str]) -> dict[str | None, datetime]:
+        """The earliest time on each clock. A log with no known zone has its own clock."""
+        starts: dict[str | None, datetime] = {}
+        for line in (line for id in ids for line in self._timed[id]):
+            clock = line.source if line.time_uncertain else None
+            starts[clock] = min(line.time, starts.get(clock, line.time))
+        return starts
 
-    def _citation_problem(self, cited_lines: Sequence[CitedLine]) -> str | None:
-        missing = [
+    def _citation_problem(self, cited_lines: Iterable[CitedLine]) -> str | None:
+        found = (
             missing_line(cited.source, cited.line, self._line_counts[cited.source])
             for cited in cited_lines
-            if not 1 <= cited.line <= self._line_counts[cited.source]
-        ]
+        )
+        missing = " ".join(filter(None, found))
         if not missing:
             return None
-        return f"The citation check failed: {' '.join(missing)} Cite lines that you read."
+        return f"The citation check failed: {missing} Cite lines that you read."
 
-    def _timed_lines(self, cited_lines: Sequence[CitedLine]) -> list[EvidenceLine]:
-        """Return the cited lines that have a time, with the earliest one first."""
+    def _timed_lines(self, cited_lines: Iterable[CitedLine]) -> list[EvidenceLine]:
         lines = (
             line
-            for cited in cited_lines
+            for cited in dict.fromkeys(cited_lines)
             for line in self._store.fetch(cited.source, cited.line, cited.line)
         )
         return sorted((line for line in lines if line.time), key=lambda line: line.time)
+
+
+def missing_line(source: str, number: int, count: int) -> str | None:
+    """Return the problem if the source has no line with this number."""
+    if 1 <= number <= count:
+        return None
+    return f"{source} has {count} lines, so line {number} does not exist."
 
 
 def _time_problem(finding: Finding, timed: Sequence[EvidenceLine]) -> str | None:
@@ -125,7 +133,3 @@ def _time_problem(finding: Finding, timed: Sequence[EvidenceLine]) -> str | None
 
 def _agree(stated: datetime | None, actual: datetime) -> bool:
     return stated is not None and abs(stated - actual) <= _TOLERANCE
-
-
-def missing_line(source: str, number: int, count: int) -> str:
-    return f"{source} has {count} lines, so line {number} does not exist."

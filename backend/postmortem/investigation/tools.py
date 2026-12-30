@@ -28,7 +28,7 @@ from ..evidence import (
     format_time,
     template_cells,
 )
-from .finding_gate import FindingGate, missing_line
+from .finding_gate import FindingGate, GateError, missing_line
 from .model_client import ToolDefinition
 from .records import (
     CausalChain,
@@ -119,7 +119,8 @@ _Cursor = Annotated[
 ]
 
 _FindingIds = Annotated[
-    list[str], Field(min_length=1, description="The ids of recorded Findings.")
+    list[Annotated[str, AfterValidator(_check_id)]],
+    Field(min_length=1, description="The ids of recorded Findings.")
 ]
 
 
@@ -212,10 +213,10 @@ class InvestigationTools:
                 ),
             )
         finding_tools, roles = (), ""
-        evidence = {"cited_lines": [{"source": source, "line": 1}]}
+        evidence = cited = {"cited_lines": [{"source": source, "line": 1}]}
         if features.findings:
-            time = store.fetch(source, 1, 1)[0].time
-            time = time and format_time(time)
+            first = store.fetch(source, 1, 1)[0].time
+            time = first and format_time(first)
             finding_tools = (
                 _Tool(
                     "finding_record",
@@ -229,7 +230,7 @@ class InvestigationTools:
                         "statement": "One sentence.",
                         "start": time,
                         "end": time,
-                        "cited_lines": [{"source": source, "line": 1}],
+                        **cited,
                     },
                     self._record,
                 ),
@@ -241,7 +242,7 @@ class InvestigationTools:
                     "mechanism": factor,
                     "trigger": None,
                     "amplifying_conditions": [],
-                    "symptoms": ["F1"],
+                    "symptoms": ["F2"],
                 }
             }
         tools = (
@@ -310,6 +311,9 @@ class InvestigationTools:
             return _error(message, tool.example), None
         try:
             output = tool.run(tool.input_model.model_validate(call.input))
+        except GateError as error:
+            # The input is valid, and the message says what to fix, so an example can only mislead.
+            return ToolResult(text=_cut_error(str(error)), is_error=True), None
         except ValidationError as error:
             return _error(validation_problems(error), tool.example), None
         except ValueError as error:
@@ -415,9 +419,8 @@ class InvestigationTools:
         return Hypothesis.model_validate(values)
 
     def _check_line(self, source: str, number: int) -> None:
-        count = self._line_counts[source]
-        if not 1 <= number <= count:
-            raise ValueError(missing_line(source, number, count))
+        if problem := missing_line(source, number, self._line_counts[source]):
+            raise ValueError(problem)
 
 
 def _template_models(
@@ -548,10 +551,12 @@ def _next_page(cursor: str) -> str:
 
 
 def _error(message: str, example: dict[str, Any]) -> ToolResult:
-    if len(message) > _ERROR_CHARS:
-        message = f"{message[:_ERROR_CHARS]}... (cut)"
-    text = f"{message}\nValid input: {_json(example)}"
+    text = f"{_cut_error(message)}\nValid input: {_json(example)}"
     return ToolResult(text=text, is_error=True)
+
+
+def _cut_error(message: str) -> str:
+    return message if len(message) <= _ERROR_CHARS else f"{message[:_ERROR_CHARS]}... (cut)"
 
 
 def _json(value: Any) -> str:

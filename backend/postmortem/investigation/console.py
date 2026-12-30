@@ -34,7 +34,7 @@ def add_switches(parser: argparse.ArgumentParser) -> None:
 
 
 def features_of(options: argparse.Namespace) -> Features:
-    return Features(**{name: getattr(options, name) for name in Features.model_fields})
+    return Features.model_validate(options, from_attributes=True)
 
 
 @contextmanager
@@ -85,14 +85,8 @@ def print_trajectory(trajectory: Trajectory) -> None:
         print(f"  statement       {result.statement}")
         print(f"  cited lines     {_cited(result.cited_lines)}")
         if chain := result.causal_chain:
-            amplifying = [("amplifying", factor) for factor in chain.amplifying_conditions]
-            for role, factor in (
-                ("mechanism", chain.mechanism),
-                ("trigger", chain.trigger),
-                *amplifying,
-            ):
-                if factor:
-                    print(f"  {role:<14}  {factor.statement} ({', '.join(factor.findings)})")
+            for role, factor in chain.factors:
+                print(f"  {role:<14}  {factor.statement} ({', '.join(factor.findings)})")
             print(f"  symptoms        {', '.join(chain.symptoms)}")
     else:
         failed = isinstance(result, Failed)

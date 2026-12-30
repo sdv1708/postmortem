@@ -84,7 +84,7 @@
       },
       "results": [
         {
-          "text": "Finding F1 is not recorded. The citation check failed: db-pool.log has 6 lines, so line 7 does not exist. Cite lines that you read. You can send F1 again 2 times.\nValid input: {\"id\": \"F1\", \"statement\": \"One sentence.\", \"start\": \"2026-05-09T14:28:31Z\", \"end\": \"2026-05-09T14:28:31Z\", \"cited_lines\": [{\"source\": \"api-gateway.log\", \"line\": 1}]}",
+          "text": "Finding F1 is not recorded. The citation check failed: db-pool.log has 6 lines, so line 7 does not exist. Cite lines that you read. You can send F1 again 2 times.",
           "is_error": true
         },
         {
@@ -95,7 +95,7 @@
       "times_s": [
         0.009,
         0.01,
-        0.017
+        0.018
       ]
     },
     {
@@ -126,13 +126,13 @@
       },
       "results": [
         {
-          "text": "Finding F1 is not recorded. The time check failed: the cited lines are from 2026-05-09T14:31:08Z to 2026-05-09T14:34:05Z. Correct start and end, or cite the first line and the last line of the period that you state. You can send F1 again 1 time.\nValid input: {\"id\": \"F1\", \"statement\": \"One sentence.\", \"start\": \"2026-05-09T14:28:31Z\", \"end\": \"2026-05-09T14:28:31Z\", \"cited_lines\": [{\"source\": \"api-gateway.log\", \"line\": 1}]}",
+          "text": "Finding F1 is not recorded. The time check failed: the cited lines are from 2026-05-09T14:31:08Z to 2026-05-09T14:34:05Z. Correct start and end, or cite the first line and the last line of the period that you state. You can send F1 again 1 time.",
           "is_error": true
         }
       ],
       "times_s": [
         0.018,
-        0.025
+        0.026
       ]
     },
     {
@@ -191,9 +191,9 @@
         }
       ],
       "times_s": [
-        0.025,
-        0.033,
-        0.041
+        0.026,
+        0.034,
+        0.042
       ]
     },
     {
@@ -227,13 +227,13 @@
       },
       "results": [
         {
-          "text": "The order check failed: the mechanism begins at 2026-05-09T14:33:40Z, after the symptom F2 at 2026-05-09T14:32:02Z. Record an earlier sign of the cause, or correct the roles.\nValid input: {\"component\": \"api-gateway\", \"fault_category\": \"code_defect\", \"onset_time\": \"2026-05-09T14:00:00Z\", \"statement\": \"One to three sentences.\", \"causal_chain\": {\"mechanism\": {\"statement\": \"One sentence.\", \"findings\": [\"F1\"]}, \"trigger\": null, \"amplifying_conditions\": [], \"symptoms\": [\"F1\"]}}",
+          "text": "The order check failed: the mechanism begins at 2026-05-09T14:33:40Z, after the first symptom at 2026-05-09T14:32:02Z. Record an earlier sign of the cause, or correct the Findings of each role.",
           "is_error": true
         }
       ],
       "times_s": [
-        0.041,
-        0.041
+        0.042,
+        0.042
       ]
     },
     {
@@ -279,8 +279,8 @@
         }
       ],
       "times_s": [
-        0.041,
-        0.041
+        0.042,
+        0.042
       ]
     }
   ],

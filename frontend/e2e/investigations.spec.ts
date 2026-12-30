@@ -72,6 +72,16 @@ test("follows a causal chain to its findings", async ({ page }) => {
   await expect(pool).toContainText("2026-05-09T14:31:08Z to 2026-05-09T14:34:05Z");
   await expect(pool.getByText("db-pool.log:4", { exact: true })).toBeVisible();
 
+  // The header of a small screen must not cover the heading of the first Finding.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await result.getByRole("link", { name: "F2" }).click();
+  const heading = page.locator("#finding-F2").getByRole("heading");
+  await expect(heading).toBeInViewport();
+  const header = await page.getByRole("banner").first().boundingBox();
+  await expect
+    .poll(async () => (await heading.boundingBox())!.y)
+    .toBeGreaterThan(header!.y + header!.height);
+
   const checks = { 2: "The citation check failed", 3: "The time check failed", 5: "The order check failed" };
   for (const [number, message] of Object.entries(checks)) {
     const rejected = step(page, Number(number));
