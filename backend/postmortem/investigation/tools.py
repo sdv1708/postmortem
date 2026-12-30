@@ -106,7 +106,8 @@ _ROLES = (
     " The causal_chain gives each Finding its role. mechanism: how the fault causes the failure."
     " trigger: the event that started the mechanism, or null if the evidence shows none."
     " amplifying_conditions: what made the failure worse or longer, or an empty list."
-    " symptoms: the Findings that show the failure. A cause cannot begin after its symptom."
+    " symptoms: the Findings that show the failure. The mechanism or the trigger must begin"
+    " before the first symptom, or at the same time."
 )
 _UNCERTAIN = "Some lines have no known time zone. Their times are read as UTC."
 _Start = Annotated[

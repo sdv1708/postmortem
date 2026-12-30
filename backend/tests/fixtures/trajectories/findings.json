@@ -94,8 +94,8 @@
       ],
       "times_s": [
         0.009,
-        0.01,
-        0.018
+        0.009,
+        0.017
       ]
     },
     {
@@ -131,8 +131,8 @@
         }
       ],
       "times_s": [
-        0.018,
-        0.026
+        0.017,
+        0.025
       ]
     },
     {
@@ -191,9 +191,9 @@
         }
       ],
       "times_s": [
-        0.026,
-        0.034,
-        0.042
+        0.025,
+        0.033,
+        0.04
       ]
     },
     {
@@ -227,13 +227,13 @@
       },
       "results": [
         {
-          "text": "The order check failed: the mechanism begins at 2026-05-09T14:33:40Z, after the first symptom at 2026-05-09T14:32:02Z. Record an earlier sign of the cause, or correct the Findings of each role.",
+          "text": "The order check failed: the first cause line with a comparable time is at 2026-05-09T14:33:40Z, after the first symptom at 2026-05-09T14:32:02Z. The mechanism and the trigger are the cause. Record an earlier sign of it, or correct the Findings of each role.",
           "is_error": true
         }
       ],
       "times_s": [
-        0.042,
-        0.042
+        0.04,
+        0.04
       ]
     },
     {
@@ -279,8 +279,8 @@
         }
       ],
       "times_s": [
-        0.042,
-        0.042
+        0.04,
+        0.041
       ]
     }
   ],

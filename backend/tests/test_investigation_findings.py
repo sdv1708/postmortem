@@ -278,30 +278,69 @@ def test_a_hypothesis_that_names_a_finding_with_no_record_is_rejected(three_find
 
 
 @pytest.mark.parametrize(
-    ("chain", "role"),
+    "chain",
     [
-        ({"mechanism": ("errors",), "symptoms": ("pool",)}, "mechanism"),
-        ({"trigger": ("errors",), "symptoms": ("pool",)}, "trigger"),
+        {"mechanism": ("errors",), "symptoms": ("pool",)},
+        {"mechanism": ("errors",), "trigger": ("errors",), "symptoms": ("pool",)},
         # The first symptom decides, also when a later one is after the cause.
-        ({"symptoms": ("errors", "deploy")}, "mechanism"),
+        {"symptoms": ("errors", "deploy")},
     ],
 )
-def test_a_cause_that_begins_after_its_symptom_is_rejected(three_findings, chain, role):
+def test_a_cause_that_begins_after_its_symptom_is_rejected(three_findings, chain):
     result, hypothesis = propose(three_findings, **chain)
 
     assert hypothesis is None
     assert result.is_error
     assert "order check" in result.text
-    assert f"the {role} begins at" in result.text
     # The Investigator can correct the roles.
     assert propose(three_findings)[1]
+
+
+SHUTDOWN = {"id": "shutdown", "start": "04:51:53", "end": "04:51:53", "cited": ("db:1",)}
+AD_ERRORS = {"id": "ad-errors", "start": "04:51:54", "end": "04:51:54", "cited": ("api:1",)}
+EXCEPTION = {"id": "exception", "start": "04:51:58", "end": "04:52:01", "cited": ("db:2", "db:3")}
+
+
+@pytest.fixture
+def restart(make_tools):
+    """A service stops, its caller fails, and the service logs the reason after its restart."""
+    tools = make_tools(
+        api=b"2026-05-09T04:51:54.861Z WARN failed to retrieve ads\n",
+        db=b"2026-05-09T04:51:53.686Z INFO shutting down\n"
+        b"2026-05-09T04:51:58.140Z INFO started\n"
+        b"2026-05-09T04:52:01.005Z ERROR NullPointerException\n",
+    )
+    for finding in (SHUTDOWN, AD_ERRORS, EXCEPTION):
+        assert not record(tools, **finding).is_error
+    return tools
+
+
+@pytest.mark.parametrize(
+    ("mechanism", "trigger"), [("exception", "shutdown"), ("shutdown", "exception")]
+)
+def test_a_cause_with_one_part_before_the_symptom_is_accepted(restart, mechanism, trigger):
+    assert propose(restart, mechanism=(mechanism,), trigger=(trigger,), symptoms=("ad-errors",))[1]
+
+
+@pytest.mark.parametrize("trigger", [None, ("exception",)])
+def test_a_cause_with_no_part_before_the_symptom_is_rejected(restart, trigger):
+    result, hypothesis = propose(
+        restart,
+        mechanism=("exception",),
+        trigger=trigger,
+        amplifying=(("shutdown",),),
+        symptoms=("ad-errors",),
+    )
+
+    assert hypothesis is None
+    assert "at 2026-05-09T04:51:58Z, after the first symptom at 2026-05-09T04:51:54Z" in result.text
 
 
 def test_later_evidence_of_a_cause_and_a_late_amplifying_condition_are_accepted(three_findings):
     record(three_findings, "still-empty", start="14:34:05", cited=("db:2",))
 
     _, hypothesis = propose(
-        three_findings, mechanism=("pool", "still-empty"), amplifying=(("still-empty",),)
+        three_findings, mechanism=("still-empty", "pool"), amplifying=(("still-empty",),)
     )
 
     assert hypothesis
@@ -310,8 +349,9 @@ def test_later_evidence_of_a_cause_and_a_late_amplifying_condition_are_accepted(
 @pytest.mark.parametrize(
     "db_time",
     [
-        # 0.6 s after the symptom, which is less than the 1 s of a log with whole seconds.
+        # 0.6 s and 1 s after the symptom. A log with whole seconds can hide 1 s.
         b"2026-05-09T14:32:03Z",
+        b"2026-05-09T14:32:03.400Z",
         # The zone is not known, so the order of events is not known.
         b"2026-05-09T16:31:08",
         b"no time",
@@ -362,6 +402,28 @@ def test_an_order_that_the_clocks_disagree_on_is_accepted(make_tools):
     assert propose(tools, mechanism=("failed",), symptoms=("cause",))[1]
 
 
+def test_two_logs_with_no_zone_are_not_compared(make_tools):
+    tools = make_tools(
+        api=b"2026-05-09T14:00:00 ERROR failed\n", db=b"2026-05-09T16:00:00 WARN cause\n"
+    )
+    record(tools, "failed", start="14:00:00", end="14:00:00", cited=("api:1",))
+    record(tools, "cause", start="16:00:00", end="16:00:00", cited=("db:1",))
+
+    assert propose(tools, mechanism=("cause",), symptoms=("failed",))[1]
+
+
+def test_a_rejection_shows_two_times_of_the_same_clock(make_tools):
+    tools = make_tools(
+        api=b"2026-05-09T14:00:00Z ERROR failed\n2026-05-09T14:01:00Z WARN cause\n",
+        db=b"2026-05-09T12:04:00 ERROR failed\n2026-05-09T12:05:00 WARN cause\n",
+    )
+    record(tools, "failed", start="12:04:00", end="14:00:00", cited=("api:1", "db:1"))
+    record(tools, "cause", start="12:05:00", end="14:01:00", cited=("api:2", "db:2"))
+
+    text = propose(tools, mechanism=("cause",), symptoms=("failed",))[0].text
+    assert "at 2026-05-09T12:05:00Z, after the first symptom at 2026-05-09T12:04:00Z" in text
+
+
 def test_a_gate_rejection_shows_no_example(tools):
     """The example has the id F1, which can be the id that the gate rejects."""
     rejected = [record(tools, cited=("db:9",)) for _ in range(4)]
@@ -372,9 +434,9 @@ def test_a_gate_rejection_shows_no_example(tools):
 
 
 def test_the_order_inside_one_log_with_no_zone_is_checked(make_tools):
-    tools = make_tools(db=b"2026-05-09T16:00:00 WARN early\n2026-05-09T17:00:00 WARN late\n")
+    tools = make_tools(db=b"2026-05-09T16:00:00 WARN early\n2026-05-09T16:00:02 WARN late\n")
     record(tools, "early", start="16:00:00", end="16:00:00", cited=("db:1",))
-    record(tools, "late", start="17:00:00", end="17:00:00", cited=("db:2",))
+    record(tools, "late", start="16:00:02", end="16:00:02", cited=("db:2",))
 
     assert "order check" in propose(tools, mechanism=("late",), symptoms=("early",))[0].text
 

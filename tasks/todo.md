@@ -118,7 +118,10 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] The Findings in the Trajectory, the replay, the printed output, the API, and the trace page.
 - [x] The switch `findings` in the version file. With the switch off, the static prefix is byte-identical to the one before this ticket.
 - [x] Click-through: a click in the causal chain shows the Finding, and the rejected calls show the check that failed.
-- [ ] The owner approves a paid run on the development subset, estimate USD 0.55 to 0.85.
+- [x] A paid test of 3 cases on commit `b72b897`: USD 0.057. It found a defect in the order check.
+- [x] The order check compares the mechanism and the trigger together with the first symptom.
+- [ ] The owner approves a second paid test of the same 3 cases, estimate about USD 0.06.
+- [ ] The owner approves a paid run on the 63 development cases. Make a new estimate after the second test.
 
 ## Review
 - Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
@@ -126,9 +129,31 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - A rejection by the gate shows no example of a valid input. The example had the id `F1`, which can be the id that the gate rejects.
 - On a small screen, the header hid the heading of the first Finding after a click. The end-to-end test now checks this.
 - The gate needs 7 ms for 1 cited line and 146 ms for 20, on the scenario with 1,000,000 lines.
+- A review attacked the new order rule with 45,000 random chains and found no difference from the rule text. It found 2 defects, which are now fixed: the message was false for a null trigger or a trigger with no comparable time, and no test covered 2 logs with no zone.
+- Known limits of the order rule:
+  - A late mechanism passes with any early line as its trigger. The old rule rejected this. #94 must judge if the lines support the statement.
+  - A late mechanism fails if its true trigger has no time, or has no known zone. The code cannot compare such a line.
+  - A cause that a log writes only when it ends, such as a slow query, can fail.
 - For #94: the gate does not read the statement. `FindingGate.record` is the place for the entailment check.
-- For #95: the order check compares the cause with the symptoms. It does not compare the trigger with the mechanism.
+- For #95: the order check compares the cause with the symptoms. It does not compare the trigger with the mechanism, so a trigger after the symptoms passes if the mechanism is early.
 - For #96: `Trajectory.findings` holds the recorded Findings in order.
+
+### The 3-case test (`gpt-6-luna`, 1 repeat, commit `b72b897`)
+
+Two runs from before Findings have the same 3 cases: `90-templates-test` (run A) and the Sweep `90-gpt-6-luna-templates/dev` (run B). Each cell shows Steps, tool calls, and USD.
+
+| Case | Run A | Run B | With Findings |
+| --- | --- | --- | --- |
+| `re3-0102058886` | 4, 7, 0.0016 | 5, 11, 0.0020 | 17, 17, 0.0048 |
+| `re3-0972449767` | 9, 14, 0.0089 | 9, 15, 0.0068 | 18, 23, 0.0142 |
+| `re3-0874835358` | 4, 7, 0.0026 | 20, 27, 0.0142 | 40, 40, 0.0382 |
+| Total USD | 0.0131 | 0.0230 | 0.0572 |
+
+- The order check rejected a correct hypothesis 2 times in `re3-0102058886`. The proof of the mechanism came after the symptom, but the trigger came before it. To pass, the model put the shutdown line in a new Finding for the mechanism. With the new rule, the recorded call of Step 11 passes on the real evidence. Steps 12 to 17 cost USD 0.0016 of 0.0048.
+- `re3-0874835358` is 67% of the cost. It read until the limit of 40 calls and made no gate call, so no check caused its cost. Before Findings, the same case varied from 4 to 20 Steps.
+- The model recorded each of its 8 Findings in a turn of its own, although the tool text permits more than 1 in a turn. 3 of these turns could join the turn before. They cost USD 0.0017, which is 3% of the total.
+- One call in a turn is usual for this model: 590 of 692 turns in run B, and 14 of 63 cases had only such turns. In these 3 cases, 2 of 75 turns had more than 1 call. Turns in one case are not independent, so 3 cases do not prove an effect.
+- Not proven: the text of `_FINDINGS` asks for the first sign, the cause, and the failure, so the model can search longer for the cause. The text stays the same, because a second change would hide the effect of the new order rule in the next test.
 
 ---
 

@@ -12,7 +12,8 @@ from .records import CausalChain, CitedLine, Finding
 _SENDS = 3
 # Many logs have whole seconds, and a model can round a time.
 _TOLERANCE = timedelta(seconds=1)
-# An amplifying condition can begin after the symptoms.
+# The proof of a mechanism can come after the symptoms, so its trigger counts too. An
+# amplifying condition can begin at any time.
 _CAUSES = ("mechanism", "trigger")
 
 
@@ -64,22 +65,21 @@ class FindingGate:
                 f" Recorded Findings: {', '.join(self._recorded) or 'none'}. Use these ids, or"
                 " record the Finding first."
             )
-        for role, factor in chain.factors:
-            if role in _CAUSES:
-                self._check_order(role, factor.findings, chain.symptoms)
+        parts = (factor.findings for role, factor in chain.factors if role in _CAUSES)
+        self._check_order([id for part in parts for id in part], chain.symptoms)
         cited = (line for id in used for line in self._recorded[id].cited_lines)
         return tuple(dict.fromkeys(cited))
 
-    def _check_order(self, role: str, causes: Sequence[str], symptoms: Sequence[str]) -> None:
+    def _check_order(self, causes: Sequence[str], symptoms: Sequence[str]) -> None:
         """Reject a cause that begins after the symptoms on each clock that both have."""
         cause, effect = self._starts(causes), self._starts(symptoms)
         shared = [clock for clock in cause if clock in effect]
         if shared and all(cause[clock] - effect[clock] > _TOLERANCE for clock in shared):
             begins, fails = format_time(cause[shared[0]]), format_time(effect[shared[0]])
             raise GateError(
-                f"The order check failed: the {role} begins at {begins}, after the first symptom"
-                f" at {fails}. Record an earlier sign of the cause, or correct the Findings of"
-                " each role."
+                "The order check failed: the first cause line with a comparable time is at"
+                f" {begins}, after the first symptom at {fails}. The mechanism and the trigger are"
+                " the cause. Record an earlier sign of it, or correct the Findings of each role."
             )
 
     def _starts(self, ids: Sequence[str]) -> dict[str | None, datetime]:
