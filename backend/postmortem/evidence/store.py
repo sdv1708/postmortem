@@ -121,7 +121,7 @@ class LogTemplate:
 class TemplateOrder(StrEnum):
     COUNT = "count"
     RARITY = "rarity"
-    # The template that appeared last is the first one.
+    # The latest first time comes first.
     FIRST_TIME = "first_time"
 
 
@@ -295,7 +295,7 @@ class EvidenceStore:
     def templates(
         self,
         *,
-        order: TemplateOrder | str = TemplateOrder.COUNT,
+        order: TemplateOrder = TemplateOrder.COUNT,
         component: str | None = None,
         start: datetime | None = None,
         end: datetime | None = None,
@@ -326,7 +326,7 @@ class EvidenceStore:
                 f" any_value(coalesce(component, {_LOG_NAME})), any_value(level),"
                 " count(*) AS lines, min(time) AS first, max(time), bool_or(time_uncertain),"
                 f" min(number, {_SAMPLE_LINES}) FROM {_FILES} WHERE {where} GROUP BY template"
-                f" ORDER BY {_SORT[TemplateOrder(order)]} NULLS LAST, log, min(number)"
+                f" ORDER BY {_SORT[order]} NULLS LAST, log, min(number)"
                 " LIMIT $limit OFFSET $offset",
                 values,
             ).fetchall()

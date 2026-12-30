@@ -68,8 +68,14 @@ A switch adds a tool, so that a [Sweep](benchmark.md#run-a-sweep) can measure it
 
 - The `features` field of a version file sets the switches. The `run` command, and `benchmark investigate`, take `--log-templates`.
 - The Trajectory records the switches, so a replay gets the same tools.
-- `templates_list` shows each kind of message one time ([Log Templates](evidence-store.md#log-templates)). It has 3 orders: `count` (the most lines first), `rarity` (the fewest lines first), and `first_time` (the template that appeared last first, so that a new message is at the top).
+- `templates_list` shows each kind of message one time ([Log Templates](evidence-store.md#log-templates)). Each row has the numbers of the first 3 lines, so that `lines_fetch` can read them.
 - The counts and the times of a template are those of its lines in the time range.
+
+| Order of `templates_list` | First row |
+| --- | --- |
+| `count` | The template with the most lines |
+| `rarity` | The template with the fewest lines |
+| `first_time` | The template with the latest first time. With no start of the time range, this is the newest message. |
 
 ## Fault Categories
 

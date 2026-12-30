@@ -76,12 +76,14 @@ def test_the_template_table_of_a_case_has_the_line_count_next_to_the_template_co
     lines = capsys.readouterr().out.splitlines()
     assert code == 0
     assert re.split(r"  +", lines[0]) == [
-        "id", "lines", "first time", "last time", "component", "pattern",
+        "id", "lines", "first time", "last time", "component", "level", "sample lines", "pattern",
     ]  # fmt: skip
     # The stack trace has the time and the component of its record.
     assert [re.split(r"  +", line)[1:] for line in lines[1:3]] == [
-        ["1", *["2024-01-15T21:23:00Z"] * 2, "cart", "INFO [cart] request"],
-        ["1", *["2024-01-15T21:23:00Z"] * 2, "cart", "(stack frame)"],
+        ["1", *["2024-01-15T21:23:00Z"] * 2, "cart", "INFO", "cartservice.log:1"]
+        + ["INFO [cart] request"],
+        ["1", *["2024-01-15T21:23:00Z"] * 2, "cart", "INFO", "cartservice.log:2"]
+        + ["(stack frame)"],
     ]
     assert lines[-2] == "The first 2 of 2 Log Templates."
     assert lines[-1] == f"{A} has 5 lines and 5 Log Templates."

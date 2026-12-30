@@ -1,40 +1,53 @@
-"""Log Templates: the pattern that a group of log lines shares.
+"""Log Templates. Intake masks the parts of a line that look variable, such as numbers and ids.
 
-Intake masks the parts of a line that look variable, such as numbers and ids, and keeps one copy of
-each masked line. Then it compares the copies with the same punctuation, word by word: a word with
-many different values is variable too, and a word with few values is a part of the message.
+Then it compares the masked lines word by word, and masks each word that has many values.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
+from typing import NamedTuple
 
 import duckdb
 
+from .line_format import LEVEL_WORDS
+
 MASK = "<*>"
+_FRAME = "(stack frame)"
 # The text after these words does not change the template of a line. The limit in characters only
 # bounds the work.
 _FIRST_WORDS = r"^(?:\W*?(?:<\*>|\w+)){0,100}(?:[^\w<]|<[^\w*]|<$)*"
 _MAX_CHARS = 10_000
-# A word with more different values than this is variable.
-_MAX_VALUES = 8
+# A word with this number of values or fewer is a part of the message.
+_FEW_VALUES = 8
+# A word with more values than this is variable, although each value comes back.
+_MANY_VALUES = 100
 # Without a limit, 10 words with 2 values each would give 1,024 templates.
 _MAX_SPLITS = 3
-_FRAME = "(stack frame)"
+# Texts that still differ after so many splits stay apart. The limit bounds the time.
+_MAX_FORCED_SPLITS = 10
 
 # RE2 patterns, which DuckDB runs on all lines in parallel.
+_COLOR = r"\x1b\[[0-9;]*[A-Za-z]"
 _TIME = (
     r"^(?:[\[(]?\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d[\d:.,]*"
     r"(?: ?(?:Z|UTC|GMT|[+-]\d\d:?\d\d))?[\])]?(?:\s+|$))+"
 )
-_FRAME_LINE = r"^\s*(?:at \S|\.\.\. \d+ |--->? |--- End of |[)\]}]+[;,]?\s*$)"
-# An HTTP status separates a failure from a success, so marks protect it from the mask.
+# klog writes the level as a letter before the date.
+_KLOG = r"^([IWEF])\d{4}(\s+\d\d:)"
+_FRAME_LINE = (
+    r"^\s*(?:at (?:\S*[.(/:<]|.*\()|\.\.\. \d+ (?:more|common)|--- End of |[)\]}]+[;,]?\s*$)"
+)
+# A status separates a failure from a success, so marks protect it from the mask.
 _STATUS = (
-    r'((?i:status|code)\W{1,6}|\bHTTP(?:/[\d.]+"?)? |\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) /\S* )'
-    r"([1-5]\d\d)\b"
+    r"((?i:status(?:[ _-]?code)?|\b(?:(?:error|exit|return|response)[ _-]?)?code|\brc|\berrno"
+    r"|\breturned|\breplied|\bresponded with|exception|error)\W{1,6}"
+    r'|\bHTTP(?:/[\d.]+"?)? |\| *'
+    r"|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) (?:https?:/)?/\S* )"
+    r"(\d{1,3})\b"
 )
 _VARIABLE = (
     r"(^|[^\w‹])(?:--- \[[^\]]*\]|(?:"  # the thread name of Spring
@@ -47,14 +60,30 @@ _VARIABLE = (
             r"[+-]?\d[\w-]*(?:[.:,]\d[\w-]*)*",
             r"[A-Z_]*\d[A-Z0-9_]*",
             r"[A-Za-z_]+\d+(?:[.:]\d[\w-]*)*",
-            r"[a-z]+\d+[a-z]+\d\w*",
+            r"[A-Za-z_]+\d+[A-Za-z_]+\d[\w-]*",
         )
     )
     + r")\b)"
 )
 # A list of values can have any length.
 _MASK_LIST = r"""<\*>(?:[\s'"\\,;:+/|-]*<\*>)+"""
-_WORD = re.compile(r"<\*>|[^\W_]+(?:[_.$-][^\W_]+)*")
+
+_WORD = re.compile(r"<\*>|‹\d+›|[^\W_]+(?:[_.$-][^\W_]+)*")
+# Lines with a different status, level, or failure never share a template.
+_KEPT = re.compile(
+    rf"‹\d+›|\b(?:{LEVEL_WORDS}|errors?|fail(?:ed|ure|ures|s)?|exception|time(?:d ?)?out|refused"
+    r"|denied|rejected|unavailable|crash(?:ed)?|killed|lost)\b",
+    re.IGNORECASE,
+)
+# These characters join words to a phrase. Others, such as = or a quote, start a new phrase.
+_JOIN = re.compile(r"[\s/.,_+-]*")
+_AFTER_KEY = re.compile(r"[=:]\W*$")
+
+
+class _Row(NamedTuple):
+    text: str
+    words: tuple[str, ...]
+    lines: int
 
 
 def add_templates(db: duckdb.DuckDBPyConnection, source: str) -> None:
@@ -62,10 +91,11 @@ def add_templates(db: duckdb.DuckDBPyConnection, source: str) -> None:
     db.execute(
         "CREATE TEMP TABLE masked AS SELECT number, component, level,"
         " CASE WHEN number > record AND regexp_matches(body, $frame_line) THEN $frame"
-        " ELSE trim(regexp_extract(regexp_replace(regexp_replace(regexp_replace(regexp_replace("
-        " body, $status, '\\1‹\\2›', 'g'), $variable, '\\1<*>', 'g'), $list, '<*>', 'g'),"
-        " '‹(\\d+)›', '\\1', 'g'), $first_words)) END AS text"
-        " FROM (SELECT *, regexp_replace(left(text, $chars), $time, '') AS body FROM lines)",
+        " ELSE trim(regexp_extract(regexp_replace(regexp_replace(regexp_replace(body,"
+        " $status, '\\1‹\\2›', 'g'), $variable, '\\1<*>', 'g'), $list, '<*>', 'g'),"
+        " $first_words)) END AS text"
+        " FROM (SELECT *, regexp_replace(regexp_replace(regexp_replace(left(text, $chars),"
+        " $color, '', 'g'), $time, ''), $klog, '\\1\\2') AS body FROM lines)",
         {
             "frame_line": _FRAME_LINE,
             "frame": _FRAME,
@@ -74,63 +104,103 @@ def add_templates(db: duckdb.DuckDBPyConnection, source: str) -> None:
             "list": _MASK_LIST,
             "first_words": _FIRST_WORDS,
             "chars": _MAX_CHARS,
+            "color": _COLOR,
             "time": _TIME,
+            "klog": _KLOG,
         },
     )
-    rows = db.execute("SELECT DISTINCT component, level, text FROM masked ORDER BY ALL").fetchall()
-    # Only lines with the same component, level, and punctuation can share a template.
+    rows = db.execute(
+        "SELECT component, level, text, count(*) FROM masked GROUP BY ALL ORDER BY ALL"
+    ).fetchall()
     groups = defaultdict(list)
-    for component, level, text in rows:
-        groups[component, level, _WORD.sub("\0", text)].append(text)
+    for component, level, text, lines in rows:
+        # The punctuation around the words, and the words that show a failure.
+        shape = tuple(_WORD.split(text)), tuple(_KEPT.findall(text))
+        groups[component, level, shape].append(_Row(text, tuple(_WORD.findall(text)), lines))
     members = []
-    for (component, level, _), texts in groups.items():
-        for group, pattern in _cluster(texts):
+    for (component, level, (punctuation, _)), group in groups.items():
+        for part, words in _split(group, punctuation):
+            pattern = re.sub(r"‹(\d+)›", r"\1", _join(punctuation, words))
             template = _template_id(source, component, level, pattern)
-            members += [(component, level, text, template, pattern) for text in group]
-    component, level, text, template, pattern = zip(*members) if members else ((),) * 5
+            members += [(component, level, row.text, template, pattern) for row in part]
+    columns = zip(*members) if members else ((),) * 5
+    names = ("component", "level", "text", "template", "pattern")
     db.execute(
-        "CREATE TEMP TABLE templates AS SELECT unnest($component::VARCHAR[]) AS component,"
-        " unnest($level::VARCHAR[]) AS level, unnest($text::VARCHAR[]) AS text,"
-        " unnest($template::VARCHAR[]) AS template, unnest($pattern::VARCHAR[]) AS pattern",
-        {
-            "component": list(component),
-            "level": list(level),
-            "text": list(text),
-            "template": list(template),
-            "pattern": list(pattern),
-        },
+        "CREATE TEMP TABLE templates AS SELECT "
+        + ", ".join(f"unnest(${name}::VARCHAR[]) AS {name}" for name in names),
+        dict(zip(names, map(list, columns))),
     )
 
 
-def _cluster(texts: Sequence[str]) -> list[tuple[list[str], str]]:
-    """Split texts with the same punctuation into groups, and return each with its pattern."""
+def _split(
+    rows: list[_Row], punctuation: Sequence[str]
+) -> list[tuple[list[_Row], tuple[str, ...]]]:
+    """Split rows with the same punctuation into templates, and return the words of each."""
+    phrases = _phrases(punctuation)
     found = []
-    waiting = [([(tuple(_WORD.findall(text)), text) for text in texts], 0)]
+    waiting = [(rows, 0, 0)]
     while waiting:
-        group, splits = waiting.pop()
-        if len(group) == 1:
-            found.append(([group[0][1]], group[0][1]))
+        group, splits, forced = waiting.pop()
+        if len(group) == 1 or forced > _MAX_FORCED_SPLITS:
+            found += [([row], row.words) for row in group]
             continue
-        values = [set(column) for column in zip(*(words for words, _ in group))]
+        columns = list(zip(*(row.words for row in group)))
+        values = [set(column) for column in columns]
         varying = [place for place, each in enumerate(values) if len(each) > 1]
-        fixed = sum(len(each) == 1 and MASK not in each for each in values)
-        fewest = min(varying, key=lambda place: len(values[place]))
-        is_one_message = fixed >= len(varying)
-        if is_one_message and (len(values[fewest]) > _MAX_VALUES or splits == _MAX_SPLITS):
-            words = iter(
-                MASK if len(each) > 1 else word for each, word in zip(values, group[0][0])
-            )
-            pattern = _WORD.sub(lambda _: next(words), group[0][1])
-            found.append(([text for _, text in group], pattern))
-            continue
+        candidates = varying
+        is_one_message = _is_one_message(values, phrases)
+        if is_one_message:
+            candidates = [p for p in varying if not _is_variable(columns[p], values[p], group)]
+            if not candidates or splits == _MAX_SPLITS:
+                words = (MASK if len(each) > 1 else next(iter(each)) for each in values)
+                found.append((group, tuple(words)))
+                continue
+        place = min(candidates, key=lambda place: len(values[place]))
         parts = defaultdict(list)
         for row in group:
-            parts[row[0][fewest]].append(row)
-        waiting += [(part, splits + is_one_message) for part in parts.values()]
+            parts[row.words[place]].append(row)
+        counts = splits + is_one_message, forced + (not is_one_message)
+        waiting += [(part, *counts) for part in parts.values()]
     return found
 
 
+def _phrases(punctuation: Sequence[str]) -> list[tuple[range, bool]]:
+    """Return the places of the words of each phrase, and whether it is one word after a key."""
+    last = len(punctuation) - 1
+    starts = [p for p in range(last) if p == 0 or not _JOIN.fullmatch(punctuation[p])]
+    return [
+        (range(start, end), end == start + 1 and bool(_AFTER_KEY.search(punctuation[start])))
+        for start, end in zip(starts, [*starts[1:], last])
+    ]
+
+
+def _is_one_message(values: Sequence[set[str]], phrases: Sequence[tuple[range, bool]]) -> bool:
+    """Half of the words of each phrase are equal. The value of a field has no other words."""
+    for places, is_field in phrases:
+        varying = sum(len(values[place]) > 1 for place in places)
+        if not varying or is_field:
+            continue
+        equal = (next(iter(values[place])) for place in places if len(values[place]) == 1)
+        if sum(MASK != word and not _KEPT.fullmatch(word) for word in equal) < varying:
+            return False
+    return True
+
+
+def _is_variable(column: Sequence[str], values: set[str], group: Sequence[_Row]) -> bool:
+    """A name of a user is variable. A name of an event has few values, or each one comes back."""
+    if not _FEW_VALUES < len(values) <= _MANY_VALUES:
+        return len(values) > _MANY_VALUES
+    lines = Counter()
+    for word, row in zip(column, group):
+        lines[word] += row.lines
+    return sum(count <= 2 for count in lines.values()) > len(values) / 2
+
+
+def _join(punctuation: Sequence[str], words: Sequence[str]) -> str:
+    return "".join(part for pair in zip(punctuation, (*words, "")) for part in pair)
+
+
 def _template_id(source: str, component: str | None, level: str | None, pattern: str) -> str:
-    """The same evidence gives the same id in each store."""
+    """Return a hash id, which is the same in each store for the same evidence."""
     key = "\0".join((source, component or "", level or "", pattern))
-    return f"T{hashlib.sha256(key.encode()).hexdigest()[:10]}"
+    return f"T{hashlib.sha256(key.encode()).hexdigest()[:12]}"

@@ -405,20 +405,22 @@ def test_the_template_list_shows_each_kind_of_message_with_its_count_times_and_l
 
     summary, header, start, *rows, end = result.text.splitlines()
     assert summary == "2 of 2 Log Templates."
-    assert header == "id | lines | first time | last time | component | sample lines | pattern"
+    assert header == (
+        "id | lines | first time | last time | component | level | sample lines | pattern"
+    )
     assert (start, end) == ("<evidence>", "</evidence>")
     cells = [row.split(" | ") for row in rows]
     assert [row[1:] for row in cells] == [
-        ["2", "2026-05-09T14:00:00Z", "2026-05-09T14:00:02Z", "api", "api.log:1,3"]
+        ["2", "2026-05-09T14:00:00Z", "2026-05-09T14:00:02Z", "api", "INFO", "api.log:1,3"]
         + ["INFO order <*> ok"],
-        ["1", "2026-05-09T14:00:01Z", "2026-05-09T14:00:01Z", "api", "api.log:2"]
+        ["1", "2026-05-09T14:00:01Z", "2026-05-09T14:00:01Z", "api", "ERROR", "api.log:2"]
         + ["ERROR pool exhausted"],
     ]
-    assert all(re.fullmatch(r"T[0-9a-f]{10}", row[0]) for row in cells)
+    assert all(re.fullmatch(r"T[0-9a-f]{12}", row[0]) for row in cells)
 
 
 def template_ids(result) -> list[str]:
-    return re.findall(r"^(T[0-9a-f]{10}) \| ", result.text, re.M)
+    return re.findall(r"^(T[0-9a-f]{12}) \| ", result.text, re.M)
 
 
 def test_the_template_list_filters_by_component_and_time(template_tools):
@@ -450,6 +452,7 @@ def test_template_pages_cover_each_template_and_stay_small(tmp_path):
             page = list_templates(tools, order="rarity", cursor=cursor)
             assert len(page.text) < 20_000
             assert "[+" in page.text
+            assert "lines_fetch shows a full line" in page.text
             seen += template_ids(page)
             cursor = cursor_in(page.text)
             assert ("Cheaper: templates_list with" in page.text) == (cursor is not None)
@@ -464,7 +467,7 @@ def test_a_template_with_no_known_time_or_zone_says_so(tmp_path):
         store.ingest("api.log", io.BytesIO(b"no time\n2026-05-09 14:00:03 no zone\n"))
         text = list_templates(InvestigationTools(store, ["api"], TEMPLATES)).text
 
-    assert " | 1 | - | - | api | api.log:1 | no time" in text
+    assert " | 1 | - | - | api | - | api.log:1 | no time" in text
     assert "time zone" in text.splitlines()[-1]
 
 

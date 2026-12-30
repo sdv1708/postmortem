@@ -28,6 +28,9 @@ python -m postmortem.evidence bench
 - **zstd** is the compression method of the files. In our measurement the file was 25 MB in place of 42 MB with the DuckDB default, and a search took about 20 ms longer.
 - **Key-value metadata** is a set of named values stored in a Parquet file next to its rows. Ours holds the content hash.
 - **`unnest`** turns a list into rows. Ingest passes each column of about 4 MB of lines to DuckDB as a list, which is much faster than one `INSERT` for each line.
+- **`any_value`** returns the value of one row of a group. All lines of a template have the same pattern, so each row is correct.
+- **`count(*) OVER ()`** adds the total number of rows to each row of one page. So one query gives the page and the total.
+- **`IS NOT DISTINCT FROM`** is an `=` that also accepts 2 empty values. Many lines have no component.
 - **`min(row, n)`** returns the `n` lowest rows. A search uses it with `count(*)`, so one scan of the file gives the page and the total count.
 
 ## What the store guarantees
@@ -101,29 +104,38 @@ The parse rate is the share of lines that have a time or belong to the record of
 
 ## Log Templates
 
-A Log Template is the pattern that a group of log lines shares, such as `order <*> took <*> ms`. **The method:** intake replaces the parts of a line that look variable, such as numbers and ids, with `<*>`, and keeps one copy of each masked line. Then it compares the copies with the same punctuation word by word, and a word with more than 8 different values also becomes `<*>`.
+A Log Template is the pattern that a group of log lines shares, such as `order <*> took <*> ms`. **The method:** intake replaces the parts of a line that look variable, such as numbers and ids, with `<*>`, and keeps one copy of each masked line. Then it compares the copies word by word, and a word that has many different values also becomes `<*>`.
 
 `python -m postmortem.benchmark templates ID` prints the templates of a scenario. Measured on 2026-12-29:
 
 | Evidence | Lines in one case | Templates in one case (median) |
 | --- | ---: | ---: |
-| RE3-OB, 21 development cases | 61,839 to 97,016 | 58 to 70 (62) |
-| RE3-SS, 21 development cases | 41,888 to 141,575 | 148 to 404 (273) |
-| RE3-TT, 21 development cases | 17,250 to 95,916 | 196 to 469 (436) |
+| RE3-OB, 21 development cases | 61,839 to 97,016 | 58 to 84 (62) |
+| RE3-SS, 21 development cases | 41,888 to 141,575 | 150 to 416 (275) |
+| RE3-TT, 21 development cases | 17,250 to 95,916 | 206 to 478 (451) |
 | Long evidence, incident 3 | 1,000,000 | 58 |
 
 ### Rules for templates
 
-- **Each line has exactly one template,** so the counts add up to the line count. A line of a stack trace is a line too. All stack frames of one component and level share the template `(stack frame)`, but an exception line has its own template.
+- **Each line has exactly one template,** so the counts add up to the line count.
 - **A template has one source, one component, and one level.** A line that names no component has the name of its log file.
 - **The id is stable.** It is a hash of the source, the component, the level, and the pattern. The store writes it with the lines, in a file that does not change. The same log under the same name gives the same ids in each store.
-- **The time at the start of a line** is not a part of the pattern.
-- **An HTTP status stays,** as in `status=503`, because it separates a failure from a success.
-- **A word with 8 values or fewer stays,** so `currency=EUR` and `currency=JPY` are 2 templates. Lines become one template only if half of their words or more are equal. After 3 splits on such words, the other words that vary also become `<*>`, or a line with 10 flags would give 1,024 templates.
-- **Only the first 100 words count.**
+- **A pattern has no color codes, and no time at its start.** It has the first 100 words of the line.
+- **Java, .NET, and Node.js stack frames share the template `(stack frame)`,** one for each component and level. An exception line has its own template. So has each line of a Python traceback.
+
+### Which lines share a template
+
+Lines share a template only if they have the same punctuation and the same failure words. These rules prefer 2 templates to 1, because a rare failure must not hide in a frequent message.
+
+- **A failure word never becomes `<*>`.** These are the level names, and words such as `failed`, `timeout`, and `refused`.
+- **A status never becomes `<*>`.** It is a number of 1 to 3 digits after a request line, or after a word such as `status`, `code`, `rc`, or `returned`.
+- **A word is variable if it has more than 100 values.** With 9 to 100 values, it is variable if most values are on 1 or 2 lines. So the names of users become `<*>`, and the names of events that come back do not.
+- **Half of the words of a phrase must be equal.** A phrase is a run of words with no quote, bracket, colon, or `=` between them. So `"msg":"cache cleared"` and `"msg":"payment refused"` stay apart, although their JSON keys are equal. One word after a key, such as `user=ada`, does not need equal words.
+- **After 3 splits on words with few values, the other words that vary become `<*>`.** Without this limit, a line with 10 flags would give 1,024 templates.
 
 ### Known limits of templates
 
-- A field with more than 8 values becomes `<*>`, also if it is the name of the event, such as `event=order_placed`. The sample lines still show the names.
-- A log of free text has almost no repeated lines, so it gets almost as many templates as lines. Intake stays linear: 200,000 lines of random words took 9.3 s.
+- These pairs share a template: `0 errors` and `812 errors`, `3/3` and `0/3`, `ORA-00000` and `ORA-01555`.
+- One word after a key that has more than 8 values, each on 1 or 2 lines, becomes `<*>`. This can hide the name of a rare event.
+- Messages with few fixed words, such as `login ada bob`, get almost as many templates as lines. Intake then takes longer: 200,000 lines of 12 random words took 14.4 s.
 - The method finds values by their form. A name such as `Travel2` looks like an id, so its pattern has `<*>`.

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from postmortem.evidence import EvidenceStore, UnknownTemplateError
+from postmortem.evidence import EvidenceStore, TemplateOrder, UnknownTemplateError
 
 
 @pytest.fixture
@@ -64,6 +64,7 @@ def test_lines_that_differ_in_variable_parts_share_a_template(store):
         "deadbeef",
         "L9ECAV7KIM",
         "conn92",
+        "WNvu5m5aabiUcap8N8mgb-CiJRjkFi",
         "jo.reed+x@example.net",
         "eyJhbGciOi.eyJzdWIiOi.SflKxw_adQ-ss",
         "1, 2, 3",
@@ -164,6 +165,116 @@ def test_the_frames_of_stack_traces_share_a_template_and_the_causes_do_not(store
     }
 
 
+@pytest.mark.parametrize(
+    ("ok", "failed"),
+    [
+        ("upstream returned 200", "upstream returned 503"),
+        ("GET http://cart/x 200 4 ms", "GET http://cart/x 500 4 ms"),
+        ("[GIN] | 200 | 5ms | GET /x", "[GIN] | 500 | 5ms | GET /x"),
+        ("Response(status=1, msg=done)", "Response(status=0, msg=done)"),
+        ("job exited with code 0", "job exited with code 1"),
+        ("sync rc=0 done", "sync rc=-1 done"),
+        ("\x1b[32mOK\x1b[0m saved", "\x1b[31mFAILED\x1b[0m saved"),
+    ],
+)
+def test_a_success_and_a_failure_have_different_templates(store, ok, failed):
+    ingest(store, ok, failed, ok)
+
+    assert sorted(patterns(store).values()) == [1, 2]
+
+
+def test_the_letter_of_klog_that_shows_the_level_stays(store):
+    store.ingest(
+        "api.log",
+        io.BytesIO(
+            b"I0509 14:00:00.1 1 a.go:2] synced\nE0509 14:00:01.1 1 a.go:2] synced\n"
+        ),
+    )
+
+    assert set(patterns(store)) == {"I <*> a.go:<*>] synced", "E <*> a.go:<*>] synced"}
+
+
+def test_an_http_status_and_a_level_stay_among_many_other_values(store):
+    statuses = [200, 201, 204, 301, 302, 400, 404, 500, 502, 503]
+    fields = [
+        f"method={method} cache={cache} tls={tls} level={level} status={status}"
+        for method in ("GET", "POST")
+        for cache in ("hit", "miss")
+        for tls in ("on", "off")
+        for level, status in [("info", 200), ("error", 500)]
+    ]
+    ingest(store, *(f'"GET /cart HTTP/1.1" {status} 12' for status in statuses), source="web.log")
+    ingest(store, *fields, source="app.log")
+
+    assert set(patterns(store, component="web")) == {
+        f'"GET /cart HTTP/<*>" {status} <*>' for status in statuses
+    }
+    for pattern in patterns(store, component="app"):
+        assert "level=info status=200" in pattern or "level=error status=500" in pattern
+
+
+MESSAGES = [
+    "cache warmed up", "worker pool resized", "session store ready", "feature flags loaded",
+    "metrics push done", "image cache cleared", "leader lock renewed", "queue drain finished",
+    "price list imported", "payment gateway timeout", "database connection refused",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("repeats", [1, 20])
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{{"level":"info","logger":"app","env":"prod","host":"web","msg":"{0}","id":{1}}}',
+        "INFO [shop] {0}",
+        "ts={1} level=info service=shop region=eu msg='{0}'",
+    ],
+)
+def test_messages_with_different_words_stay_apart(store, line, repeats):
+    ingest(store, *(line.format(text, n) for n in range(repeats) for text in MESSAGES))
+
+    found = patterns(store)
+    assert len(found) == len(MESSAGES)
+    assert all(any(text in pattern for pattern in found) for text in MESSAGES)
+
+
+def test_event_names_that_come_back_are_a_part_of_the_message(store):
+    events = [f"{a}_{b}" for a in ("order", "cart", "user") for b in ("made", "sent", "lost", "new")]
+    ingest(store, *(f"event={event} id={n}" for n in range(20) for event in events))
+
+    assert patterns(store) == {f"event={event} id=<*>": 20 for event in events}
+
+
+def test_a_word_with_very_many_values_is_variable_although_they_come_back(store):
+    users = [f"{a}{b}{c}" for a in "ghijk" for b in "mnopq" for c in "rstuv"]
+    ingest(store, *(f"login of user {user} accepted" for user in users * 5))
+
+    assert patterns(store) == {"login of user <*> accepted": 625}
+
+
+def test_a_nul_character_does_not_stop_ingest(store):
+    ingest(store, "name=\0", "name=bob", "\0 a", "a \0")
+
+    assert sum(patterns(store).values()) == 4
+
+
+def test_a_cause_in_a_stack_trace_and_plain_text_are_not_frames(store):
+    body = (
+        "2026-05-09T14:00:00Z ERROR call failed\n"
+        " ---> System.Net.SocketException: Connection refused\n"
+        "   at Shop.Cart.Get(String id) in /src/Cart.cs:line 4\n"
+        "   --- End of inner exception stack trace ---\n"
+        "at least one payment was lost\n"
+    )
+    store.ingest("api.log", io.BytesIO(body.encode()))
+
+    assert patterns(store) == {
+        "(stack frame)": 2,
+        "ERROR call failed": 1,
+        "---> System.Net.SocketException: Connection refused": 1,
+        "at least one payment was lost": 1,
+    }
+
+
 def test_the_counts_add_up_to_the_lines_of_the_store(store):
     summary = ingest(store, "a 1", "", "\u2713 b", "x" * 5_000, "a 2")
     other = ingest(store, "a 1", source="db.log")
@@ -182,15 +293,15 @@ def test_a_template_has_one_component_and_one_level(store):
 def test_the_order_is_by_count_by_rarity_or_by_the_latest_first_time(store):
     ingest(store, "a", "b", "b", "c", "a", "a")
 
-    assert list(patterns(store, order="count")) == ["a", "b", "c"]
-    assert list(patterns(store, order="rarity")) == ["c", "b", "a"]
-    assert list(patterns(store, order="first_time")) == ["c", "b", "a"]
+    assert list(patterns(store, order=TemplateOrder.COUNT)) == ["a", "b", "c"]
+    assert list(patterns(store, order=TemplateOrder.RARITY)) == ["c", "b", "a"]
+    assert list(patterns(store, order=TemplateOrder.FIRST_TIME)) == ["c", "b", "a"]
 
 
 def test_a_template_with_no_time_is_last_in_the_order_of_first_time(store):
     store.ingest("api.log", io.BytesIO(b"no time\n2026-05-09T14:00:00Z timed\n"))
 
-    assert list(patterns(store, order="first_time")) == ["timed", "no time"]
+    assert list(patterns(store, order=TemplateOrder.FIRST_TIME)) == ["timed", "no time"]
 
 
 def test_a_time_window_counts_only_its_lines(store):

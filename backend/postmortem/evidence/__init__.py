@@ -11,9 +11,10 @@ from .store import (
     UnknownSourceError,
     UnknownTemplateError,
 )
-from .template_table import template_table
+from .template_table import TEMPLATE_HEADERS, template_cells, template_table
 
 __all__ = [
+    "TEMPLATE_HEADERS",
     "EvidenceLine",
     "EvidenceStore",
     "LogTemplate",
@@ -25,5 +26,6 @@ __all__ = [
     "UnknownSourceError",
     "UnknownTemplateError",
     "intake_table",
+    "template_cells",
     "template_table",
 ]

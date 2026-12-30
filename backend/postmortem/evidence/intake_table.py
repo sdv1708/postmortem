@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from datetime import datetime
 
 from .store import SourceSummary
 
 _HEADERS = (
-    "lines", "records", "templates", "parse rate", "uncertain", "first time", "last time", "formats",
-    "components",
+    "lines", "records", "templates", "parse rate", "uncertain", "first time", "last time",
+    "formats", "components",
 )  # fmt: skip
 
 
@@ -17,10 +17,15 @@ def intake_table(kind: str, groups: Mapping[str, Sequence[SourceSummary]]) -> st
     everything = [summary for group in groups.values() for summary in group]
     rows = [(kind, *_HEADERS)]
     rows += [(name, *_cells(group)) for name, group in (*groups.items(), ("total", everything))]
+    return align(rows, range(1, 6))
+
+
+def align(rows: Sequence[Sequence[str]], right: Container[int]) -> str:
+    """Return the rows as text columns. `right` has the columns that align to the right."""
     widths = [max(map(len, column)) for column in zip(*rows)]
     return "\n".join(
         "  ".join(
-            f"{cell:>{width}}" if 0 < index < 6 else f"{cell:<{width}}"
+            f"{cell:>{width}}" if index in right else f"{cell:<{width}}"
             for index, (cell, width) in enumerate(zip(row, widths))
         ).rstrip()
         for row in rows

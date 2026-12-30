@@ -103,7 +103,7 @@ def _templates(options: argparse.Namespace) -> int:
     _, logs = _load_case(options.scenarios, options.id)
     with open_store(logs) as (store, summaries):
         page = store.templates(
-            order=options.order, component=options.component, limit=options.limit
+            order=TemplateOrder(options.order), component=options.component, limit=options.limit
         )
     print(template_table(page))
     lines = sum(each.line_count for each in summaries)
@@ -323,7 +323,7 @@ def _parser() -> argparse.ArgumentParser:
         "--order",
         choices=[order.value for order in TemplateOrder],
         default=TemplateOrder.COUNT.value,
-        help="first_time shows the template that appeared last first (count)",
+        help="first_time puts the newest template first (count)",
     )
     templates.add_argument("--component", help="show the templates of one component")
     templates.add_argument("--limit", type=_positive, default=50, help="templates (50)")
