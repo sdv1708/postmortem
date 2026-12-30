@@ -32,6 +32,7 @@ def _ingest(options: argparse.Namespace) -> int:
     print(f"source        {summary.source}")
     print(f"lines         {summary.line_count}")
     print(f"records       {summary.record_count}")
+    print(f"templates     {summary.template_count}")
     print(f"parse rate    {summary.parse_rate:.2%}")
     print(f"formats       {format_counts(summary.formats)}")
     print(f"components    {', '.join(summary.components) or '-'}")

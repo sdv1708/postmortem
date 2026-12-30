@@ -269,6 +269,20 @@ def test_the_number_of_investigations_at_one_time_has_a_limit(sweep, provider, p
     assert provider.most_at_one_time == parallel
 
 
+def test_the_version_switches_the_template_tool(sweep, folder, provider):
+    write_version(
+        folder, "on", {"investigator": "gpt-6-luna"}, features={"log_templates": True}
+    )
+    sweep(propose(), out="off")
+    code, _, _ = sweep(propose(), version="on", out="on")
+
+    assert code == 0
+    off, on = ([t["function"]["name"] for t in r["tools"]] for r in provider.requests)
+    assert (len(off), on) == (3, ["templates_list", *off])
+    trajectory = json.loads((folder / f"on/trajectories/{A}-1.json").read_bytes())
+    assert trajectory["features"] == {"log_templates": True}
+
+
 def test_each_investigation_starts_from_a_clean_state(sweep, provider):
     turns = (reply(("lines_search", SEARCH)), propose())
 
@@ -301,6 +315,22 @@ def test_an_investigation_does_not_see_the_evidence_of_another_scenario(sweep, p
                 f, "luna", {"investigator": "gpt-6-luna"}, features={"x": True}
             ),
             "features.x",
+        ),
+        (
+            lambda f: write_version(
+                f, "luna", {"investigator": "restart-rule"}, features={"log_templates": True}
+            ),
+            "no switches",
+        ),
+        (
+            lambda f: write_version(
+                f,
+                "luna",
+                {"investigator": "gpt-6-luna"},
+                features={"log_templates": True},
+                baseline_chain={},
+            ),
+            "no switches",
         ),
         (
             lambda f: (f / f"scenarios/ground_truth/{A}.json").replace(

@@ -26,7 +26,7 @@ _LEVELS = {
     }.items()
     for name in names.split()
 }
-_WORD = "|".join(name for name in _LEVELS if len(name) > 1)
+LEVEL_WORDS = "|".join(name for name in _LEVELS if len(name) > 1)
 _NAME = r"[\w.-]{1,100}"
 _MONTHS = {
     name: f"{number:02}"
@@ -55,7 +55,7 @@ _FORMATS = tuple(
         "express": r"[A-Z]+ /\S* \d{3} (?:[\d.]+|-) ms - ",
         DOTNET: r"(?P<level>trce|dbug|info|warn|fail|crit): \S+\[\d+\]$",
         # A bracketed name with a digit or a capital is a thread, a request id, or a method.
-        "level": rf"\s*\[?(?P<level>{_WORD})\]?(?::|\s|$)"
+        "level": rf"\s*\[?(?P<level>{LEVEL_WORDS})\]?(?::|\s|$)"
         rf"(?:\s*\[(?!main\])(?P<component>[a-z][a-z._-]{{0,99}})\])?",
     }.items()
 )

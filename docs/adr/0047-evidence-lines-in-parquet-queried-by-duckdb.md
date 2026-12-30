@@ -42,6 +42,7 @@ How we measured, with `python -m postmortem.evidence bench`:
 - The CI runner is GitHub Actions `ubuntu-26.04` with Python 3.12, 1 run ([run 51891437143](https://github.com/sdv1708/postmortem/actions/runs/51891437143)). The development machine is an Intel i7-8750H with Python 3.13, and the table shows the slowest of 3 runs. Both use DuckDB 2.0.1.
 - Each CI run repeats the benchmark and fails if a limit is not met.
 - Since 2026-12-28 (#89), ingest also detects the format, groups records, and stores 5 more columns. It takes 16.0 s on the CI runner (1 run) and 21.0 s on the development machine (the slowest of 3 runs). The table shows the times before #89.
+- Since 2026-12-29 (#90), ingest also makes the Log Templates. This takes about 1 s of the 22.4 s on the development machine (1 run).
 
 ## Considered options
 

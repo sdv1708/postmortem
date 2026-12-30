@@ -1,6 +1,6 @@
 # Evidence store
 
-The evidence store holds the log lines of one Incident. It has three operations: ingest a log file, search its lines, and fetch a range of lines. Ingest also parses the lines ([Intake](#intake)). The decision and the measured times are in [ADR 0047](adr/0047-evidence-lines-in-parquet-queried-by-duckdb.md).
+The evidence store holds the log lines of one Incident. It has four operations: ingest a log file, search its lines, fetch a range of lines, and list its [Log Templates](#log-templates). Ingest also parses the lines ([Intake](#intake)). The decision and the measured times are in [ADR 0047](adr/0047-evidence-lines-in-parquet-queried-by-duckdb.md).
 
 ## Commands
 
@@ -28,6 +28,9 @@ python -m postmortem.evidence bench
 - **zstd** is the compression method of the files. In our measurement the file was 25 MB in place of 42 MB with the DuckDB default, and a search took about 20 ms longer.
 - **Key-value metadata** is a set of named values stored in a Parquet file next to its rows. Ours holds the content hash.
 - **`unnest`** turns a list into rows. Ingest passes each column of about 4 MB of lines to DuckDB as a list, which is much faster than one `INSERT` for each line.
+- **`any_value`** returns the value of one row of a group. All lines of a template have the same pattern, so each row is correct.
+- **`count(*) OVER ()`** adds the total number of rows to each row of one page. So one query gives the page and the total.
+- **`IS NOT DISTINCT FROM`** is an `=` that also accepts 2 empty values. Many lines have no component.
 - **`min(row, n)`** returns the `n` lowest rows. A search uses it with `count(*)`, so one scan of the file gives the page and the total count.
 
 ## What the store guarantees
@@ -61,7 +64,7 @@ Intake reads each line one time, in file order. It finds the time, the level, an
 
 - An ISO time can come before each format. In RE3 it is the time of the log collector.
 - A component is a service. The logger name of Spring and the subsystem of MongoDB, such as `STORAGE`, are not components. A bracketed name with a digit or a capital is not a component, because it can be a thread or a request id.
-- If one log names more than 50 components, the Investigator gets none of them. It then has only the log file name.
+- If one log names more than 50 components, the store keeps none of them, because they are probably thread names or request ids. The lines then have only the log file name.
 - The levels are `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, and `FATAL`. Each format maps to these names.
 
 ### Rules for time
@@ -98,3 +101,45 @@ The parse rate is the share of lines that have a time or belong to the record of
 
 - Intake reads the formats of RE3. Other layouts, such as `[main] ERROR`, PostgreSQL logs, and general JSON lines, are `text` with no level. Without an ISO time at the start, they also have no time.
 - A Go panic, or a Python traceback that contains a second traceback, is one record only if its rows have no collector time.
+
+## Log Templates
+
+A Log Template is the pattern that a group of log lines shares, such as `order <*> took <*> ms`. **The method:** intake replaces the parts of a line that look variable, such as numbers and ids, with `<*>`, and keeps one copy of each masked line. Then it compares the copies word by word, and a word that has many different values also becomes `<*>`.
+
+`python -m postmortem.benchmark templates ID` prints the templates of a scenario. Measured on 2026-12-29:
+
+| Evidence | Lines in one case | Templates in one case (median) |
+| --- | ---: | ---: |
+| RE3-OB, 21 development cases | 61,839 to 97,016 | 58 to 70 (62) |
+| RE3-SS, 21 development cases | 41,888 to 141,575 | 150 to 416 (275) |
+| RE3-TT, 21 development cases | 17,250 to 95,916 | 206 to 478 (451) |
+| Long evidence, incident 3 | 1,000,000 | 58 |
+
+### Rules for templates
+
+- **Each line has exactly one template,** so the counts add up to the line count.
+- **A template has one source, one component, and one level.** A line that names no component has the name of its log file.
+- **The id is stable.** It is a hash of the source, the component, the level, and the pattern. The store writes it with the lines, in a file that does not change. The same log under the same name gives the same ids in each store.
+- **A pattern has no color codes, and no time at its start.** It has the first 100 words of the line.
+- **Java, .NET, and Node.js stack frames share the template `(stack frame)`,** one for each component and level. An exception line has its own template. So has each line of a Python traceback.
+
+### Which lines share a template
+
+Lines share a template only if they have the same punctuation, and the same failure words in the same places. These rules prefer 2 templates to 1, because a rare failure must not hide in a frequent message.
+
+- **A failure word never becomes `<*>`.** These are the level names, and words that contain a part such as `fail`, `timeout`, or `refused`. `_KEPT` in `line_templates.py` has the list.
+- **A status never becomes `<*>`.** It is a number of 1 to 3 digits after `status`, `code`, `errno`, or `rc`, or an HTTP status after a request line or a word such as `returned`. A duration or a row count is not a status.
+- **A word is variable if it has more than 100 values.** With 9 to 100 values, it is variable if most values are on 1 or 2 lines. So the names of users become `<*>`, and the names of events that come back do not.
+- **Half of the words of a phrase must be equal.** A phrase is a run of words with no quote, bracket, colon, or `=` between them. So `"msg":"cache cleared"` and `"msg":"payment refused"` stay apart, although their JSON keys are equal. One word after a key, such as `user=ada`, does not need equal words.
+- **After 3 splits on words with few values, the other words that vary become `<*>`.** Without this limit, a line with 10 flags would give 1,024 templates.
+- **Each combination of such words needs 10 lines on average,** and 100 combinations is the limit for one kind of message. If there are more, the last words of the line become `<*>`. So an access log keeps its paths and loses its user agents.
+
+### Known limits of templates
+
+- These pairs share a template: `0 errors` and `812 errors`, `3/3` and `0/3`, `ORA-00000` and `ORA-01555`, `code 1000` and `code 1006`. So do the statuses of HAProxy, IIS, and AWS load balancer logs.
+- A failure word that is not on the list, such as `terminated`, can become `<*>` in a line with more than 3 words that vary.
+- A name with a failure word, such as `job-abc-failed`, gives one template for each name.
+- An opaque id with one group of digits or none, such as `lCaBU`, stays if it comes back in many lines. RE3-SS has such session ids.
+- One word after a key that has more than 8 values, each on 1 or 2 lines, becomes `<*>`. This can hide the name of a rare event.
+- Messages with few fixed words, such as `login ada bob`, get almost as many templates as lines. Intake then takes longer: 200,000 lines of 12 random words took 17.7 s.
+- The method finds values by their form. A name such as `Travel2` looks like an id, so its pattern has `<*>`.

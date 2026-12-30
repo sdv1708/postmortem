@@ -60,7 +60,9 @@ def investigate(
         calls_left -= len(results)
         steps.append(Step(turn=turn, results=tuple(results), times_s=tuple(times)))
         result = result or _stopped(steps[-1], limits, calls_left, malformed_left)
-    return Trajectory(limits=limits, steps=tuple(steps), result=result)
+    return Trajectory(
+        limits=limits, features=tools.features, steps=tuple(steps), result=result
+    )
 
 
 def _stopped(

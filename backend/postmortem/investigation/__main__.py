@@ -13,7 +13,7 @@ from ..config import Settings
 from .console import open_tools, print_trajectory
 from .loop import investigate, replay
 from .model_client import ScriptedModel
-from .records import ModelTurn, Trajectory
+from .records import Features, ModelTurn, Trajectory
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -30,7 +30,8 @@ def _run(options: argparse.Namespace) -> int:
     if path.resolve() == options.script.resolve():
         raise ValueError(f"The Trajectory would replace the script {path}. Use --save.")
     turns = TypeAdapter(list[ModelTurn]).validate_json(options.script.read_bytes())
-    with open_tools(options.logs) as tools:
+    features = Features(log_templates=options.log_templates)
+    with open_tools(options.logs, features) as tools:
         trajectory = investigate(ScriptedModel(turns), tools)
     trajectory.save(path)
     print_trajectory(trajectory)
@@ -39,8 +40,9 @@ def _run(options: argparse.Namespace) -> int:
 
 
 def _replay(options: argparse.Namespace) -> int:
-    with open_tools(options.logs) as tools:
-        trajectory = replay(Trajectory.load(options.trajectory), tools)
+    recorded = Trajectory.load(options.trajectory)
+    with open_tools(options.logs, recorded.features) as tools:
+        trajectory = replay(recorded, tools)
     print_trajectory(trajectory)
     print("The replay gives the recorded Steps and result.")
     return 0
@@ -55,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--save", type=Path, help="file (SCRIPT.json in the folder that the trace page reads)"
     )
+    run.add_argument("--log-templates", action="store_true", help="add the Log Template tool")
     run.set_defaults(command=_run)
 
     again = commands.add_parser("replay", help="replay a saved Trajectory and compare it")

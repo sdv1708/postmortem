@@ -13,9 +13,10 @@ from decimal import Decimal
 from itertools import islice
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from ..investigation import ErrorCode, Failed, FileRecord, Record, Trajectory
+from ..investigation import ErrorCode, Failed, Features, FileRecord, Record, Trajectory
+from . import restart_rule
 from .baseline_chain import ChainOptions, ChainRun, score_run
 from .scenario import Scenario
 from .scorer import Answer, Outcome, Score, score
@@ -37,16 +38,19 @@ class Models(Record):
     investigator: str
 
 
-class Features(Record):
-    """The switches of the optional parts. No part is optional yet, so each switch is an error."""
-
-
 class Version(FileRecord):
     name: str
     models: Models
     features: Features = Features()
     # If set, the version is the Baseline Chain and not the Investigator.
     baseline_chain: ChainOptions | None = None
+
+    @model_validator(mode="after")
+    def _check_features(self) -> Version:
+        has_model = self.models.investigator != restart_rule.NAME and self.baseline_chain is None
+        if self.features != Features() and not has_model:
+            raise ValueError("The restart rule and the Baseline Chain have no switches.")
+        return self
 
 
 class CodeState(Record):

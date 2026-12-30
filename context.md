@@ -349,7 +349,7 @@ One log line together with the lines that belong to it, such as a stack trace. E
 _Avoid_: entry, event
 
 ### Intake Report
-What intake says about the evidence before an **Investigation** starts: the formats, the time range, the components, the line counts, and the warnings.
+What intake says about the evidence before an **Investigation** starts: the formats, the time range, the components, the line counts, the number of **Log Templates**, and the warnings.
 
 ### Log Template
 The pattern that a group of log lines shares after their variable parts are masked, with a count, a first time, and a last time.

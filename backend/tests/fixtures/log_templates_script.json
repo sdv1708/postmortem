@@ -1,0 +1,44 @@
+[
+  {
+    "text": "I list each kind of message, with the most frequent first.",
+    "tool_calls": [
+      {
+        "name": "templates_list",
+        "input": {"order": "count", "component": null, "start": null, "end": null, "cursor": null}
+      }
+    ]
+  },
+  {
+    "text": "The pool has no idle connection. I read the lines of that template.",
+    "tool_calls": [
+      {
+        "name": "lines_search",
+        "input": {
+          "pattern": "",
+          "source": null,
+          "start": null,
+          "end": null,
+          "cursor": null,
+          "template": "T39441a127c09"
+        }
+      }
+    ]
+  },
+  {
+    "tool_calls": [
+      {
+        "name": "hypothesis_propose",
+        "input": {
+          "component": "db-pool",
+          "fault_category": "resource_exhaustion",
+          "onset_time": "2026-05-09T14:31:08Z",
+          "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+          "cited_lines": [
+            {"source": "db-pool.log", "line": 1},
+            {"source": "api-gateway.log", "line": 4}
+          ]
+        }
+      }
+    ]
+  }
+]
