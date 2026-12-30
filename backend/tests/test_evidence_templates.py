@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 from datetime import datetime, timezone
+from random import Random
 
 import pytest
 
@@ -64,6 +65,7 @@ def test_lines_that_differ_in_variable_parts_share_a_template(store):
         "deadbeef",
         "L9ECAV7KIM",
         "conn92",
+        "b82238b",
         "WNvu5m5aabiUcap8N8mgb-CiJRjkFi",
         "jo.reed+x@example.net",
         "eyJhbGciOi.eyJzdWIiOi.SflKxw_adQ-ss",
@@ -174,6 +176,11 @@ def test_the_frames_of_stack_traces_share_a_template_and_the_causes_do_not(store
         ("Response(status=1, msg=done)", "Response(status=0, msg=done)"),
         ("job exited with code 0", "job exited with code 1"),
         ("sync rc=0 done", "sync rc=-1 done"),
+        ("http_code=200 x", "http_code=500 x"),
+        ('{"httpCode":200}', '{"httpCode":500}'),
+        ("GET /cart responded 200 in 5 ms", "GET /cart responded 500 in 5 ms"),
+        ("Completed 200 in 5ms", "Completed 500 in 5ms"),
+        ("#033[32mOK saved", "#033[31mFAILED saved"),
         ("\x1b[32mOK\x1b[0m saved", "\x1b[31mFAILED\x1b[0m saved"),
     ],
 )
@@ -181,6 +188,60 @@ def test_a_success_and_a_failure_have_different_templates(store, ok, failed):
     ingest(store, ok, failed, ok)
 
     assert sorted(patterns(store).values()) == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "[GIN] | 200 | {0}ms | 10.0.{0}.{1} | GET /cart",
+        "worker | {0} | {1} | {0} | idle",
+        "query returned {0} rows",
+        "GET /cart {0} ms",
+    ],
+)
+def test_a_number_that_is_not_a_status_is_variable(store, line):
+    ingest(store, *(line.format(n, n * 7 % 600) for n in range(600)))
+
+    assert len(patterns(store)) == 1
+
+
+def test_a_failure_word_stays_in_its_place(store):
+    usual = [
+        f"region={region} tier={tier} zone={zone} cache=failed db=ok"
+        for region in "gh"
+        for tier in "gh"
+        for zone in "gh"
+    ]
+    events = [f"event={each}" for each in ("made", "sent", "seen", "read", "kept", "held", "sold")]
+    rare = [f"event={name}_done" for name in NAMES]
+    ingest(
+        store,
+        *usual * 20,
+        "region=g tier=h zone=g cache=ok db=failed",
+        *events * 20,
+        *rare,
+        "event=payment_failed",
+        "event=PaymentDeclined",
+    )
+
+    found = patterns(store)
+    assert sum(count for pattern, count in found.items() if "cache=ok db=failed" in pattern) == 1
+    assert found["event=payment_failed"] == found["event=PaymentDeclined"] == 1
+
+
+def test_an_access_log_with_many_paths_and_agents_stays_short(store):
+    rng = Random(90)
+    words = [f"{a}{b}" for a in "ghijklm" for b in "nopqrstu"]
+    lines = [
+        f'"GET /{rng.choice(words)} HTTP/1.1" {rng.choice([200, 200, 200, 500])} 12'
+        f' "http://{rng.choice(words[:9])}/" "{rng.choice(words[:8])} agent"'
+        for _ in range(3_000)
+    ]
+    ingest(store, *lines)
+
+    found = patterns(store)
+    assert len(found) <= 200
+    assert all('" 200 ' in pattern or '" 500 ' in pattern for pattern in found)
 
 
 def test_the_letter_of_klog_that_shows_the_level_stays(store):
@@ -264,6 +325,7 @@ def test_a_cause_in_a_stack_trace_and_plain_text_are_not_frames(store):
         "   at Shop.Cart.Get(String id) in /src/Cart.cs:line 4\n"
         "   --- End of inner exception stack trace ---\n"
         "at least one payment was lost\n"
+        "at 14:05 the disk (primary) is full\n"
     )
     store.ingest("api.log", io.BytesIO(body.encode()))
 
@@ -272,6 +334,7 @@ def test_a_cause_in_a_stack_trace_and_plain_text_are_not_frames(store):
         "ERROR call failed": 1,
         "---> System.Net.SocketException: Connection refused": 1,
         "at least one payment was lost": 1,
+        "at <*> the disk (primary) is full": 1,
     }
 
 

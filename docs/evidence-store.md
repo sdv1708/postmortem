@@ -110,7 +110,7 @@ A Log Template is the pattern that a group of log lines shares, such as `order <
 
 | Evidence | Lines in one case | Templates in one case (median) |
 | --- | ---: | ---: |
-| RE3-OB, 21 development cases | 61,839 to 97,016 | 58 to 84 (62) |
+| RE3-OB, 21 development cases | 61,839 to 97,016 | 58 to 70 (62) |
 | RE3-SS, 21 development cases | 41,888 to 141,575 | 150 to 416 (275) |
 | RE3-TT, 21 development cases | 17,250 to 95,916 | 206 to 478 (451) |
 | Long evidence, incident 3 | 1,000,000 | 58 |
@@ -125,17 +125,21 @@ A Log Template is the pattern that a group of log lines shares, such as `order <
 
 ### Which lines share a template
 
-Lines share a template only if they have the same punctuation and the same failure words. These rules prefer 2 templates to 1, because a rare failure must not hide in a frequent message.
+Lines share a template only if they have the same punctuation, and the same failure words in the same places. These rules prefer 2 templates to 1, because a rare failure must not hide in a frequent message.
 
-- **A failure word never becomes `<*>`.** These are the level names, and words such as `failed`, `timeout`, and `refused`.
-- **A status never becomes `<*>`.** It is a number of 1 to 3 digits after a request line, or after a word such as `status`, `code`, `rc`, or `returned`.
+- **A failure word never becomes `<*>`.** These are the level names, and words that contain a part such as `fail`, `timeout`, or `refused`. `_KEPT` in `line_templates.py` has the list.
+- **A status never becomes `<*>`.** It is a number of 1 to 3 digits after `status`, `code`, `errno`, or `rc`, or an HTTP status after a request line or a word such as `returned`. A duration or a row count is not a status.
 - **A word is variable if it has more than 100 values.** With 9 to 100 values, it is variable if most values are on 1 or 2 lines. So the names of users become `<*>`, and the names of events that come back do not.
 - **Half of the words of a phrase must be equal.** A phrase is a run of words with no quote, bracket, colon, or `=` between them. So `"msg":"cache cleared"` and `"msg":"payment refused"` stay apart, although their JSON keys are equal. One word after a key, such as `user=ada`, does not need equal words.
 - **After 3 splits on words with few values, the other words that vary become `<*>`.** Without this limit, a line with 10 flags would give 1,024 templates.
+- **Each combination of such words needs 10 lines on average,** and 100 combinations is the limit for one kind of message. If there are more, the last words of the line become `<*>`. So an access log keeps its paths and loses its user agents.
 
 ### Known limits of templates
 
-- These pairs share a template: `0 errors` and `812 errors`, `3/3` and `0/3`, `ORA-00000` and `ORA-01555`.
+- These pairs share a template: `0 errors` and `812 errors`, `3/3` and `0/3`, `ORA-00000` and `ORA-01555`, `code 1000` and `code 1006`. So do the statuses of HAProxy, IIS, and AWS load balancer logs.
+- A failure word that is not on the list, such as `terminated`, can become `<*>` in a line with more than 3 words that vary.
+- A name with a failure word, such as `job-abc-failed`, gives one template for each name.
+- An opaque id with one group of digits or none, such as `lCaBU`, stays if it comes back in many lines. RE3-SS has such session ids.
 - One word after a key that has more than 8 values, each on 1 or 2 lines, becomes `<*>`. This can hide the name of a rare event.
-- Messages with few fixed words, such as `login ada bob`, get almost as many templates as lines. Intake then takes longer: 200,000 lines of 12 random words took 14.4 s.
+- Messages with few fixed words, such as `login ada bob`, get almost as many templates as lines. Intake then takes longer: 200,000 lines of 12 random words took 17.7 s.
 - The method finds values by their form. A name such as `Travel2` looks like an id, so its pattern has `<*>`.

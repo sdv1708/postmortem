@@ -29,9 +29,11 @@ _MANY_VALUES = 100
 _MAX_SPLITS = 3
 # Texts that still differ after so many splits stay apart. The limit bounds the time.
 _MAX_FORCED_SPLITS = 10
+# With fewer lines for each combination of words, the last words become variable.
+_MIN_LINES = 10
 
 # RE2 patterns, which DuckDB runs on all lines in parallel.
-_COLOR = r"\x1b\[[0-9;]*[A-Za-z]"
+_COLOR = r"(?:\x1b|#033|\\u001b|\\x1b)\[[0-9;]*[A-Za-z]"
 _TIME = (
     r"^(?:[\[(]?\d{4}[-/]\d\d[-/]\d\d[T ]\d\d:\d\d[\d:.,]*"
     r"(?: ?(?:Z|UTC|GMT|[+-]\d\d:?\d\d))?[\])]?(?:\s+|$))+"
@@ -39,16 +41,19 @@ _TIME = (
 # klog writes the level as a letter before the date.
 _KLOG = r"^([IWEF])\d{4}(\s+\d\d:)"
 _FRAME_LINE = (
-    r"^\s*(?:at (?:\S*[.(/:<]|.*\()|\.\.\. \d+ (?:more|common)|--- End of |[)\]}]+[;,]?\s*$)"
+    r"^\s*(?:at (?:[^\d\s]\S*[.(/:<]|\D*\()|\.\.\. \d+ (?:more|common)|--- End of |[)\]}]+[;,]?\s*$)"
 )
-# A status separates a failure from a success, so marks protect it from the mask.
+# A status separates a failure from a success, so marks protect it from the mask. A number that is
+# a duration or a row count must not match, or each of its values gives a template.
 _STATUS = (
-    r"((?i:status(?:[ _-]?code)?|\b(?:(?:error|exit|return|response)[ _-]?)?code|\brc|\berrno"
-    r"|\breturned|\breplied|\bresponded with|exception|error)\W{1,6}"
-    r'|\bHTTP(?:/[\d.]+"?)? |\| *'
-    r"|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) (?:https?:/)?/\S* )"
-    r"(\d{1,3})\b"
+    r"((?i:status(?:[ _-]?code)?|code|errno|\brc)\W{1,6})(\d{1,3})\b"
+    r"|((?:\bHTTP(?:/[\d.]+\"?)?|\b(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) (?:https?:/)?/\S*"
+    r"|(?i:returned|replied|responded|responded with|completed|exception:|error:)|->) )"
+    r"([1-5]\d\d)($|[^\w\s.]|\s+(?:[^\sa-z]|in |for |from |after |with ))"
+    # Gin writes the status and then the duration.
+    r"|(\| *)([1-5]\d\d)( *\| *[\d.]+\S*s )"
 )
+_PROTECTED = r"\1\3\6‹\2\4\7›\5\8"
 _VARIABLE = (
     r"(^|[^\w‹])(?:--- \[[^\]]*\]|(?:"  # the thread name of Spring
     + "|".join(
@@ -57,6 +62,7 @@ _VARIABLE = (
             r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+",
             r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
             r"[0-9a-f]{8,}",
+            r"[a-f]+\d[0-9a-f]*",
             r"[+-]?\d[\w-]*(?:[.:,]\d[\w-]*)*",
             r"[A-Z_]*\d[A-Z0-9_]*",
             r"[A-Za-z_]+\d+(?:[.:]\d[\w-]*)*",
@@ -69,10 +75,11 @@ _VARIABLE = (
 _MASK_LIST = r"""<\*>(?:[\s'"\\,;:+/|-]*<\*>)+"""
 
 _WORD = re.compile(r"<\*>|‹\d+›|[^\W_]+(?:[_.$-][^\W_]+)*")
-# Lines with a different status, level, or failure never share a template.
+# A word with one of these parts never becomes a mask: a status, a level, or a failure.
 _KEPT = re.compile(
-    rf"‹\d+›|\b(?:{LEVEL_WORDS}|errors?|fail(?:ed|ure|ures|s)?|exception|time(?:d ?)?out|refused"
-    r"|denied|rejected|unavailable|crash(?:ed)?|killed|lost)\b",
+    rf"‹\d+›|\b(?:{LEVEL_WORDS}|timed|lost)\b|error|fail|exception|timeout|refused|denied|declined"
+    r"|reject|unavailable|unreachable|unhealthy|crash|killed|abort|panic|expired|evict|exhaust"
+    r"|deadlock|overflow",
     re.IGNORECASE,
 )
 # These characters join words to a phrase. Others, such as = or a quote, start a new phrase.
@@ -92,7 +99,7 @@ def add_templates(db: duckdb.DuckDBPyConnection, source: str) -> None:
         "CREATE TEMP TABLE masked AS SELECT number, component, level,"
         " CASE WHEN number > record AND regexp_matches(body, $frame_line) THEN $frame"
         " ELSE trim(regexp_extract(regexp_replace(regexp_replace(regexp_replace(body,"
-        " $status, '\\1‹\\2›', 'g'), $variable, '\\1<*>', 'g'), $list, '<*>', 'g'),"
+        f" $status, '{_PROTECTED}', 'g'), $variable, '\\1<*>', 'g'), $list, '<*>', 'g'),"
         " $first_words)) END AS text"
         " FROM (SELECT *, regexp_replace(regexp_replace(regexp_replace(left(text, $chars),"
         " $color, '', 'g'), $time, ''), $klog, '\\1\\2') AS body FROM lines)",
@@ -114,9 +121,13 @@ def add_templates(db: duckdb.DuckDBPyConnection, source: str) -> None:
     ).fetchall()
     groups = defaultdict(list)
     for component, level, text, lines in rows:
-        # The punctuation around the words, and the words that show a failure.
-        shape = tuple(_WORD.split(text)), tuple(_KEPT.findall(text))
-        groups[component, level, shape].append(_Row(text, tuple(_WORD.findall(text)), lines))
+        words = tuple(_WORD.findall(text))
+        kept = ()
+        if _KEPT.search(text):
+            kept = tuple((place, word) for place, word in enumerate(words) if _KEPT.search(word))
+        # The punctuation around the words, and the words that never become a mask.
+        shape = tuple(_WORD.split(text)), kept
+        groups[component, level, shape].append(_Row(text, words, lines))
     members = []
     for (component, level, (punctuation, _)), group in groups.items():
         for part, words in _split(group, punctuation):
@@ -151,6 +162,11 @@ def _split(
         is_one_message = _is_one_message(values, phrases)
         if is_one_message:
             candidates = [p for p in varying if not _is_variable(columns[p], values[p], group)]
+            fewer = _limit_combinations(candidates, group)
+            if fewer != candidates:
+                dropped = set(varying) - set(fewer)
+                waiting.append(([_mask(row, dropped) for row in group], splits, forced))
+                continue
             if not candidates or splits == _MAX_SPLITS:
                 words = (MASK if len(each) > 1 else next(iter(each)) for each in values)
                 found.append((group, tuple(words)))
@@ -181,7 +197,7 @@ def _is_one_message(values: Sequence[set[str]], phrases: Sequence[tuple[range, b
         if not varying or is_field:
             continue
         equal = (next(iter(values[place])) for place in places if len(values[place]) == 1)
-        if sum(MASK != word and not _KEPT.fullmatch(word) for word in equal) < varying:
+        if sum(MASK != word and not _KEPT.search(word) for word in equal) < varying:
             return False
     return True
 
@@ -194,6 +210,20 @@ def _is_variable(column: Sequence[str], values: set[str], group: Sequence[_Row])
     for word, row in zip(column, group):
         lines[word] += row.lines
     return sum(count <= 2 for count in lines.values()) > len(values) / 2
+
+
+def _limit_combinations(places: Sequence[int], group: Sequence[_Row]) -> Sequence[int]:
+    """Remove the last places until the combinations of their words have enough lines."""
+    lines = sum(row.lines for row in group)
+    limit = min(_MANY_VALUES, max(_FEW_VALUES, lines / _MIN_LINES))
+    while len(places) > 1 and len({tuple(row.words[p] for p in places) for row in group}) > limit:
+        places = places[:-1]
+    return places
+
+
+def _mask(row: _Row, places: set[int]) -> _Row:
+    words = tuple(MASK if place in places else word for place, word in enumerate(row.words))
+    return row._replace(words=words)
 
 
 def _join(punctuation: Sequence[str], words: Sequence[str]) -> str:

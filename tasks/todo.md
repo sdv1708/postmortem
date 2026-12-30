@@ -122,10 +122,11 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] The owner approves a paid Sweep of the 63 development cases with the switch on. Report the score, the cost, and the Step count before and after.
 
 ## Review
-- The 63 development cases have 4,759,841 lines and 15,890 templates. One case has 58 to 478.
+- The 63 development cases have 4,759,841 lines and 15,845 templates. One case has 58 to 478.
 - Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
 - The most important defect: a rare failure could share a template with healthy lines. In RE3-TT, 5xx and 200 responses had one template in 20 of 21 cases. In JSON logs, 15 different messages had one template. The rules now compare the words of one phrase, and never mask a status or a failure word.
 - A NUL character in a log stopped ingest. It does not now.
+- The correctness reviewer attacked the new rules again. They kept durations and row counts as statuses, so a Gin log had 19,863 templates. The third commit fixes this. The second click-through found that Java object ids had their own templates, and the same commit fixes this too.
 - Accepted: the known limits in `docs/evidence-store.md`.
 - In the first test, UUIDs, login tokens, and thread names made many false rare templates. A cut at 1,000 characters also did, because it fell at a different word in each line. The cut is now after 100 words.
 - We did not use Drain, the usual method. It joins lines that are similar enough, so 2 rare settings changes with different keys would share one template.
