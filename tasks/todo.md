@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #89 are implemented, and #98. #90 is implemented except for its paid Sweep.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #90 are implemented, and #98.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -119,7 +119,7 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] The switch `log_templates` in the version file. The Trajectory records it, so a replay gets the same tools.
 - [x] The `benchmark templates` command, and a template count in the Intake Report.
 - [x] Click-through: the trace page shows a template list, a search by template id, and a rejected id.
-- [ ] The owner approves a paid Sweep of the 63 development cases with the switch on. Report the score, the cost, and the Step count before and after.
+- [x] The owner approved a paid Sweep of the 63 development cases and the long-evidence set with the switch on. It cost USD 0.54 (`docs/benchmarks/log-templates-gpt-6-luna.md`).
 
 ## Review
 - The 63 development cases have 4,759,841 lines and 15,845 templates. One case has 58 to 478.
@@ -128,6 +128,8 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - A NUL character in a log stopped ingest. It does not now.
 - The correctness reviewer attacked the new rules again. They kept durations and row counts as statuses, so a Gin log had 19,863 templates. The third commit fixes this. The second click-through found that Java object ids had their own templates, and the same commit fixes this too.
 - Accepted: the known limits in `docs/evidence-store.md`.
+- Paid Sweep, long logs: strict match 40.7% before and 92.6% after, at about half the cost.
+- Paid Sweep, RE3: strict match 20.6% before and 19.0% after, component 49.2% and 69.8%, at 1.5 times the cost. Of the 36 answers with the correct component and Onset Time, 24 have a wrong Fault Category.
 - In the first test, UUIDs, login tokens, and thread names made many false rare templates. A cut at 1,000 characters also did, because it fell at a different word in each line. The cut is now after 100 words.
 - We did not use Drain, the usual method. It joins lines that are similar enough, so 2 rare settings changes with different keys would share one template.
 - For #91 and #106: `EvidenceStore.templates` gives the count and the times inside a time range.
