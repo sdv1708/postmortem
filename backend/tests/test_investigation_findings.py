@@ -414,10 +414,10 @@ def test_two_logs_with_no_zone_are_not_compared(make_tools):
 
 def test_a_rejection_shows_two_times_of_the_same_clock(make_tools):
     tools = make_tools(
-        api=b"2026-05-09T14:00:00Z ERROR failed\n2026-05-09T14:01:00Z WARN cause\n",
+        api=b"2026-05-09T12:00:00Z ERROR failed\n2026-05-09T14:01:00Z WARN cause\n",
         db=b"2026-05-09T12:04:00 ERROR failed\n2026-05-09T12:05:00 WARN cause\n",
     )
-    record(tools, "failed", start="12:04:00", end="14:00:00", cited=("api:1", "db:1"))
+    record(tools, "failed", start="12:00:00", end="12:04:00", cited=("api:1", "db:1"))
     record(tools, "cause", start="12:05:00", end="14:01:00", cited=("api:2", "db:2"))
 
     text = propose(tools, mechanism=("cause",), symptoms=("failed",))[0].text
