@@ -20,12 +20,21 @@ from pydantic import (
     model_validator,
 )
 
-from ..evidence import EvidenceLine, EvidenceStore
+from ..evidence import EvidenceLine, EvidenceStore, LogTemplate, TemplateOrder
 from .model_client import ToolDefinition
-from .records import FaultCategory, Hypothesis, ToolCall, ToolResult, validation_problems
+from .records import (
+    FaultCategory,
+    Features,
+    Hypothesis,
+    ToolCall,
+    ToolResult,
+    validation_problems,
+)
 
 _SEARCH_LINES = 50
 _SEARCH_LINE_CHARS = 300
+_TEMPLATES = 50
+_PATTERN_CHARS = 200
 _FETCH_LINES = 200
 _FETCH_CHARS = 16_000
 _ERROR_CHARS = 2_000
@@ -71,6 +80,7 @@ _CATEGORIES = {
     FaultCategory.DEPENDENCY_FAILURE: "a service outside the system fails",
 }
 _UNCERTAIN = "Some lines have no known time zone. Their times are read as UTC."
+_TEMPLATE_COLUMNS = "id | lines | first time | last time | component | sample lines | pattern"
 _CURSOR = "The cursor from the last page of this same input. Null gets the first page."
 
 
@@ -90,8 +100,11 @@ class _Tool:
 class InvestigationTools:
     """The fixed tool set of one Investigation, on the evidence of one Incident."""
 
-    def __init__(self, store: EvidenceStore, components: Sequence[str]) -> None:
+    def __init__(
+        self, store: EvidenceStore, components: Sequence[str], features: Features = Features()
+    ) -> None:
         self._store = store
+        self.features = features
         self._line_counts = store.line_counts()
         if not self._line_counts:
             raise ValueError("The evidence store has no lines to investigate.")
@@ -104,7 +117,38 @@ class InvestigationTools:
                 )
         source = next(iter(self._line_counts))
         search, fetch, propose = _input_models(tuple(self._line_counts), tuple(components))
+        search_example = {
+            "pattern": "(?i)error",
+            "source": source,
+            "start": None,
+            "end": None,
+            "cursor": None,
+        }
+        template_tools = ()
+        if features.log_templates:
+            list_templates, search = _template_models(tuple(components), search)
+            search_example["template"] = None
+            template_tools = (
+                _Tool(
+                    "templates_list",
+                    "List the Log Templates of the evidence. A Log Template is the pattern that a"
+                    " group of lines shares, with <*> for each part that varies. The list shows"
+                    " each kind of message one time, so it is much shorter than the logs."
+                    f" A page has {_TEMPLATES} templates or fewer. The counts and the times are"
+                    " those of the lines in the time range.",
+                    list_templates,
+                    {
+                        "order": TemplateOrder.COUNT.value,
+                        "component": None,
+                        "start": None,
+                        "end": None,
+                        "cursor": None,
+                    },
+                    self._list_templates,
+                ),
+            )
         tools = (
+            *template_tools,
             _Tool(
                 "lines_search",
                 f"Find evidence lines that match a pattern. A page has {_SEARCH_LINES} lines or"
@@ -112,13 +156,7 @@ class InvestigationTools:
                 " A stack trace line has the time of its log record. A record with no time is"
                 " outside each time range.",
                 search,
-                {
-                    "pattern": "(?i)error",
-                    "source": source,
-                    "start": None,
-                    "end": None,
-                    "cursor": None,
-                },
+                search_example,
                 self._search,
             ),
             _Tool(
@@ -177,6 +215,23 @@ class InvestigationTools:
             return ToolResult(text="The hypothesis is recorded. The Investigation ends."), output
         return ToolResult(text=output), None
 
+    def _list_templates(self, query: Any) -> str:
+        page = self._store.templates(**dict(query), limit=_TEMPLATES)
+        within = " in the time range" if query.start or query.end else ""
+        notices = []
+        if page.next_cursor:
+            notices.append(
+                f"{_next_page(page.next_cursor)} Cheaper: templates_list with one component or a"
+                " shorter time range."
+            )
+        if any(each.time_uncertain for each in page.templates):
+            notices.append(_UNCERTAIN)
+        return _page(
+            f"{len(page.templates)} of {page.total:,} Log Templates{within}.\n{_TEMPLATE_COLUMNS}",
+            [_template_row(each) for each in page.templates],
+            notices,
+        )
+
     def _search(self, query: Any) -> str:
         page = self._store.search(**dict(query), limit=_SEARCH_LINES)
         if query.cursor and not page.lines:
@@ -188,6 +243,8 @@ class InvestigationTools:
                 f"{_next_page(page.next_cursor)} Cheaper: lines_search with a narrower pattern,"
                 " one source, or a shorter time range."
             )
+            if self.features.log_templates:
+                notices.append("templates_list shows each kind of message one time.")
         if any(len(line.text) > _SEARCH_LINE_CHARS for line in lines):
             notices.append("A [+N characters] mark shows a cut line. lines_fetch shows the rest.")
         if any(line.time_uncertain for line in lines):
@@ -244,6 +301,40 @@ class InvestigationTools:
             raise ValueError(f"{source} has {count} lines, so line {number} does not exist.")
 
 
+def _check_range(query: Any) -> Any:
+    if query.start and query.end and query.start >= query.end:
+        raise ValueError("start must be before end.")
+    return query
+
+
+def _template_models(
+    components: tuple[str, ...], search: type[_Input]
+) -> tuple[type[_Input], type[_Input]]:
+    """Return the input of templates_list, and the search input with a template filter."""
+
+    class TemplatesInput(_Input):
+        order: Literal[tuple(order.value for order in TemplateOrder)] = Field(
+            description="count: the most lines first. rarity: the fewest lines first."
+            " first_time: the template that appeared last first, so new messages are at the top."
+        )
+        component: Literal[components] | None = Field(
+            description="The templates of one component. Null lists all."
+        )
+        start: _Time | None = Field(description=f"First time, included. {_TIME_FORMAT}.")
+        end: _Time | None = Field(description=f"Last time, excluded. {_TIME_FORMAT}.")
+        cursor: str | None = Field(description=_CURSOR)
+
+        _check_range = model_validator(mode="after")(_check_range)
+
+    class TemplateSearchInput(search):
+        template: str | None = Field(
+            description="Search the lines of one Log Template, by its id from templates_list."
+            " Null searches all."
+        )
+
+    return TemplatesInput, TemplateSearchInput
+
+
 def _input_models(
     sources: tuple[str, ...], components: tuple[str, ...]
 ) -> tuple[type[_Input], type[_Input], type[_Input]]:
@@ -256,11 +347,7 @@ def _input_models(
         end: _Time | None = Field(description=f"Last time, excluded. {_TIME_FORMAT}.")
         cursor: str | None = Field(description=_CURSOR)
 
-        @model_validator(mode="after")
-        def _check_range(self):
-            if self.start and self.end and self.start >= self.end:
-                raise ValueError("start must be before end.")
-            return self
+        _check_range = model_validator(mode="after")(_check_range)
 
     class FetchInput(_Input):
         source: Source
@@ -290,19 +377,40 @@ def _input_models(
     return SearchInput, FetchInput, HypothesisInput
 
 
-def _printable(line: EvidenceLine) -> EvidenceLine:
+def _escape(text: str) -> str:
     def escape(match: re.Match) -> str:
         code = ord(match[0])
         return f"\\x{code:02x}" if code < 256 else f"\\u{code:04x}"
 
-    return replace(line, text=_UNSAFE.sub(escape, line.text))
+    return _UNSAFE.sub(escape, text)
+
+
+def _printable(line: EvidenceLine) -> EvidenceLine:
+    return replace(line, text=_escape(line.text))
+
+
+def _cut(text: str, limit: int, offset: int = 0) -> str:
+    omitted = len(text) - offset - limit
+    mark = f" [+{omitted:,} characters]" if omitted > 0 else ""
+    return f"{text[offset : offset + limit]}{mark}"
 
 
 def _row(line: EvidenceLine, limit: int, offset: int = 0) -> str:
     start = f"[from character {offset + 1:,}] " if offset else ""
-    omitted = len(line.text) - offset - limit
-    mark = f" [+{omitted:,} characters]" if omitted > 0 else ""
-    return f"{line.source}:{line.number}: {start}{line.text[offset : offset + limit]}{mark}"
+    return f"{line.source}:{line.number}: {start}{_cut(line.text, limit, offset)}"
+
+
+def _template_row(template: LogTemplate) -> str:
+    times = (template.first_time, template.last_time)
+    cells = (
+        template.id,
+        f"{template.count:,}",
+        *(f"{time:%Y-%m-%dT%H:%M:%SZ}" if time else "-" for time in times),
+        template.component,
+        f"{template.source}:{','.join(map(str, template.sample_lines))}",
+        _cut(_escape(template.pattern), _PATTERN_CHARS),
+    )
+    return " | ".join(cells)
 
 
 def _page(summary: str, rows: list[str], notices: list[str]) -> str:

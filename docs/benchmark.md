@@ -21,6 +21,7 @@ python -m postmortem.benchmark convert D:/postmortem-data/rcaeval/RE3-OB.zip \
 python -m postmortem.benchmark generate --set scenario_sets/long-evidence.json \
     --out D:/postmortem-data/scenarios
 python -m postmortem.benchmark intake --id ID --scenarios D:/postmortem-data/scenarios
+python -m postmortem.benchmark templates ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark investigate ID --scenarios D:/postmortem-data/scenarios
 python -m postmortem.benchmark score D:/postmortem-data/scenarios/ground_truth/ID.json \
     answer-1.json answer-2.json --out D:/postmortem-data/score.json
@@ -38,7 +39,8 @@ python -m postmortem.benchmark table D:/postmortem-data/sweeps/luna/dev \
 - `cases` prints the scenario id and the original name of each case. The original name holds the answer.
 - `convert` converts each case of the archive. To select cases, give `--set FILE`, or `--id ID` one or more times. A set file can name cases of all 3 archives: run the command one time for each archive. The default output folder is `.benchmark`. A second conversion keeps the gold lines of a scenario.
 - `generate` makes the scenarios of [the long-evidence set](#the-long-evidence-set). With `--set FILE`, it compares each one with its checksum and stops if they differ. With `--id long-SEED-LINES`, it makes one scenario from a seed and a size of 10,000 lines or more, such as `--id long-7-50000`.
-- `intake` prints the Intake Report of scenarios: the formats, the time range, the components, the parse rate, and the warnings. One case has a row for each source, and a set has a row for each case. It calls no model. See [Intake](evidence-store.md#intake).
+- `intake` prints the Intake Report of scenarios: the formats, the time range, the components, the number of Log Templates, the parse rate, and the warnings. One case has a row for each source, and a set has a row for each case. It calls no model. See [Intake](evidence-store.md#intake).
+- `templates` prints the [Log Templates](evidence-store.md#log-templates) of one scenario, then its line count and its template count. `--order` is `count`, `rarity`, or `first_time`. `--component` and `--limit` (50) make the table shorter. It calls no model.
 - `investigate` runs a live model on one scenario. It costs money. See [Investigate a scenario](#investigate-a-scenario).
 - `score` compares one or more answers with one scenario. It prints a table and writes a JSON file (default `.benchmark/score.json`). See [Score an answer](#score-an-answer).
 - `sweep` runs one version on a set of scenarios and prints its scores with intervals. A version with a live model costs money. See [Run a Sweep](#run-a-sweep).
@@ -147,7 +149,7 @@ A version file names a configuration: the model of each role, and the feature sw
 ```
 
 - `versions/` holds the version files. Each model needs an entry in `backend/models.json`. The endpoint and the key come from the [settings](investigation.md#live-model).
-- `features` holds the switches. No part of the Investigator is optional yet, so the command rejects each switch.
+- `features` holds the [switches of the Investigator](investigation.md#optional-tools), such as `{ "log_templates": true }` in `versions/gpt-6-luna-templates.json`. A switch that is absent is off. The restart rule and the Baseline Chain have no switches.
 - `versions/restart-rule.json` is a baseline with no model. See [the restart shortcut](#known-limit-the-restart-shortcut).
 - `versions/baseline-chain.json` and `versions/baseline-chain-cut.json` run the old chain. See [The Baseline Chain](#the-baseline-chain).
 - The scenarios come from `--set FILE`, or from `--id ID` one or more times. `--repeats` is the number of Investigations for each scenario (default 1).

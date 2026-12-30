@@ -46,12 +46,12 @@ def test_the_report_of_one_case_has_a_row_for_each_source(intake):
     times = ["2024-01-15T21:23:00Z", "2024-01-15T21:23:09Z"]
     assert code == 0
     assert rows["cartservice.log"] == [
-        "3", "2", "100.00%", "0", *times, "level 1, logfmt 1", "cart",
+        "3", "2", "3", "100.00%", "0", *times, "level 1, logfmt 1", "cart",
     ]  # fmt: skip
     assert rows["emailservice.log"] == [
-        "2", "2", "50.00%", "1", "2024-01-15T21:24:00Z", "2024-01-15T21:24:00Z", "text 2", "-",
+        "2", "2", "2", "50.00%", "1", "2024-01-15T21:24:00Z", "2024-01-15T21:24:00Z", "text 2", "-",
     ]  # fmt: skip
-    assert rows["total"][:4] == ["5", "4", "80.00%", "1"]
+    assert rows["total"][:5] == ["5", "4", "5", "80.00%", "1"]
     assert f"warning: {A} emailservice.log: 1 line with no known time zone." in out
     assert f"warning: {A} emailservice.log: 1 line has no time" in out
 
@@ -63,9 +63,28 @@ def test_the_report_of_a_set_has_a_row_for_each_case(intake, tmp_path):
     code, rows, _ = intake("--set", "set.json")
 
     assert code == 0
-    assert rows[A][:4] == rows[B][:4] == ["5", "4", "80.00%", "1"]
+    assert rows[A][:5] == rows[B][:5] == ["5", "4", "5", "80.00%", "1"]
     assert "scenario" in rows
-    assert rows["total"][:4] == ["10", "8", "80.00%", "2"]
+    assert rows["total"][:5] == ["10", "8", "10", "80.00%", "2"]
+
+
+def test_the_template_table_of_a_case_has_the_line_count_next_to_the_template_count(
+    intake, capsys
+):
+    code = main(["templates", A, "--order", "first_time", "--component", "cart", "--limit", "2"])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert re.split(r"  +", lines[0]) == [
+        "id", "lines", "first time", "last time", "component", "pattern",
+    ]  # fmt: skip
+    # The stack trace has the time and the component of its record.
+    assert [re.split(r"  +", line)[1:] for line in lines[1:3]] == [
+        ["1", *["2024-01-15T21:23:00Z"] * 2, "cart", "INFO [cart] request"],
+        ["1", *["2024-01-15T21:23:00Z"] * 2, "cart", "(stack frame)"],
+    ]
+    assert lines[-2] == "The first 2 of 2 Log Templates."
+    assert lines[-1] == f"{A} has 5 lines and 5 Log Templates."
 
 
 def test_an_unknown_case_prints_one_error_line(intake):

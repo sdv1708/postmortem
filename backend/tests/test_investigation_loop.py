@@ -94,7 +94,7 @@ class SlowTools:
 
     def __init__(self, tools: InvestigationTools, model: SlowModel, seconds: float) -> None:
         self.tools, self.model, self.seconds = tools, model, seconds
-        self.definitions = tools.definitions
+        self.definitions, self.features = tools.definitions, tools.features
 
     def run(self, call: ToolCall):
         self.model.now += self.seconds

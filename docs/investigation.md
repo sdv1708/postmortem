@@ -43,7 +43,8 @@ A malformed call has arguments that are not a JSON object. It returns a tool err
 
 | Tool | Input | Limit of one output |
 | --- | --- | --- |
-| `lines_search` | An RE2 pattern, a source, a time range, a cursor | 50 lines of 300 characters |
+| `templates_list` ([optional](#optional-tools)) | An order, a component, a time range, a cursor | 50 Log Templates of 200 characters |
+| `lines_search` | An RE2 pattern, a source, a time range, a cursor. With the template tool, also a template id | 50 lines of 300 characters |
 | `lines_fetch` | A source, the first and the last line number, a cursor | 200 lines and 16,000 characters |
 | `hypothesis_propose` | The hypothesis | 1 sentence |
 
@@ -56,6 +57,19 @@ A malformed call has arguments that are not a JSON object. It returns a tool err
 - Log text is between `<evidence>` tags. A control character appears as an escape such as `\x1b`, so one log line cannot look like two. A `<` that could start an evidence tag appears as `\x3c`.
 - A line of more than 16,000 characters continues on the next page of `lines_fetch`.
 - A source or component name with a control character, with `<`, or with more than 200 characters is rejected before the Investigation starts.
+
+### Optional tools
+
+A switch adds a tool, so that a [Sweep](benchmark.md#run-a-sweep) can measure its effect. With the switch off, the model gets the same tools and the same text as before the tool existed.
+
+| Switch | Effect | Default |
+| --- | --- | --- |
+| `log_templates` | Adds `templates_list`, and a `template` filter to `lines_search` | Off |
+
+- The `features` field of a version file sets the switches. The `run` command, and `benchmark investigate`, take `--log-templates`.
+- The Trajectory records the switches, so a replay gets the same tools.
+- `templates_list` shows each kind of message one time ([Log Templates](evidence-store.md#log-templates)). It has 3 orders: `count` (the most lines first), `rarity` (the fewest lines first), and `first_time` (the template that appeared last first, so that a new message is at the top).
+- The counts and the times of a template are those of its lines in the time range.
 
 ## Fault Categories
 

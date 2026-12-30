@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import Settings
-from ..evidence import intake_table
-from ..investigation import Failed, Trajectory, investigate
+from ..evidence import TemplateOrder, intake_table, template_table
+from ..investigation import Failed, Features, Trajectory, investigate
 from ..investigation.console import open_store, open_tools, print_trajectory
 from ..investigation.openai_model import OpenAIModel
 from . import long_evidence, restart_rule
@@ -99,6 +99,19 @@ def _intake(options: argparse.Namespace) -> int:
     return 0
 
 
+def _templates(options: argparse.Namespace) -> int:
+    _, logs = _load_case(options.scenarios, options.id)
+    with open_store(logs) as (store, summaries):
+        page = store.templates(
+            order=options.order, component=options.component, limit=options.limit
+        )
+    print(template_table(page))
+    lines = sum(each.line_count for each in summaries)
+    templates = sum(each.template_count for each in summaries)
+    print(f"{options.id} has {lines:,} lines and {templates:,} Log Templates.")
+    return 0
+
+
 def _investigate(options: argparse.Namespace) -> int:
     settings = Settings.from_env()
     model = OpenAIModel(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
@@ -107,7 +120,7 @@ def _investigate(options: argparse.Namespace) -> int:
     settings.trajectory_dir.mkdir(parents=True, exist_ok=True)
     time = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
     path = settings.trajectory_dir / f"{scenario.id}-{time}.json"
-    with open_tools(logs) as tools:
+    with open_tools(logs, Features(log_templates=options.log_templates)) as tools:
         trajectory = investigate(model, tools)
         trajectory.save(path)
     print_trajectory(trajectory)
@@ -148,7 +161,7 @@ def _sweep(options: argparse.Namespace) -> int:
             if version.baseline_chain:
                 return run_chain(model, cases[scenario_id][1], version.baseline_chain)
             # A new evidence store for each Investigation, so none can see the state of another.
-            with open_tools(cases[scenario_id][1]) as tools:
+            with open_tools(cases[scenario_id][1], version.features) as tools:
                 return investigate(model, tools)
 
         try:
@@ -300,12 +313,29 @@ def _parser() -> argparse.ArgumentParser:
     _add_selection(intake, required=True)
     intake.set_defaults(command=_intake)
 
+    templates = commands.add_parser(
+        "templates",
+        parents=[converted],
+        help="print the Log Templates of one scenario, with no model",
+    )
+    templates.add_argument("id", metavar="ID", help="scenario id")
+    templates.add_argument(
+        "--order",
+        choices=[order.value for order in TemplateOrder],
+        default=TemplateOrder.COUNT.value,
+        help="first_time shows the template that appeared last first (count)",
+    )
+    templates.add_argument("--component", help="show the templates of one component")
+    templates.add_argument("--limit", type=_positive, default=50, help="templates (50)")
+    templates.set_defaults(command=_templates)
+
     live = commands.add_parser(
         "investigate",
         parents=[converted],
         help="investigate one scenario with the configured model. This costs money",
     )
     live.add_argument("id", metavar="ID", help="scenario id")
+    live.add_argument("--log-templates", action="store_true", help="add the Log Template tool")
     live.set_defaults(command=_investigate)
 
     sweep = commands.add_parser(

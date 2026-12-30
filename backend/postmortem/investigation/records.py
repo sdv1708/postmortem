@@ -155,6 +155,12 @@ class Limits(Record):
         return f"{self.tool_calls} tool calls and {self.seconds / 60:g} minutes"
 
 
+class Features(Record):
+    """The switches of the optional parts of the Investigator."""
+
+    log_templates: bool = False
+
+
 class Inconclusive(Record):
     reason: str
 
@@ -168,6 +174,8 @@ class Failed(Record):
 
 class Trajectory(FileRecord):
     limits: Limits
+    # An older file has no switches.
+    features: Features = Features()
     steps: tuple[Step, ...] = Field(min_length=1)
     result: Hypothesis | Inconclusive | Failed
 

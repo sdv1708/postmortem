@@ -7,7 +7,7 @@ from datetime import datetime
 from .store import SourceSummary
 
 _HEADERS = (
-    "lines", "records", "parse rate", "uncertain", "first time", "last time", "formats",
+    "lines", "records", "templates", "parse rate", "uncertain", "first time", "last time", "formats",
     "components",
 )  # fmt: skip
 
@@ -20,7 +20,7 @@ def intake_table(kind: str, groups: Mapping[str, Sequence[SourceSummary]]) -> st
     widths = [max(map(len, column)) for column in zip(*rows)]
     return "\n".join(
         "  ".join(
-            f"{cell:>{width}}" if 0 < index < 5 else f"{cell:<{width}}"
+            f"{cell:>{width}}" if 0 < index < 6 else f"{cell:<{width}}"
             for index, (cell, width) in enumerate(zip(row, widths))
         ).rstrip()
         for row in rows
@@ -40,14 +40,15 @@ def _cells(group: Sequence[SourceSummary]) -> tuple[str, ...]:
     return (
         f"{lines:,}",
         f"{sum(each.record_count for each in group):,}",
+        f"{sum(each.template_count for each in group):,}",
         f"{placed / lines if lines else 1:.2%}",
         f"{sum(each.uncertain_count for each in group):,}",
-        _time(min((each.first_time for each in group if each.first_time), default=None)),
-        _time(max((each.last_time for each in group if each.last_time), default=None)),
+        format_time(min((each.first_time for each in group if each.first_time), default=None)),
+        format_time(max((each.last_time for each in group if each.last_time), default=None)),
         format_counts(dict(formats.most_common())),
         ", ".join(sorted({name for each in group for name in each.components})) or "-",
     )
 
 
-def _time(time: datetime | None) -> str:
+def format_time(time: datetime | None) -> str:
     return f"{time:%Y-%m-%dT%H:%M:%SZ}" if time else "-"

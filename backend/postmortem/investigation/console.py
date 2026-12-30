@@ -9,13 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..evidence import EvidenceStore, SourceSummary
-from .records import Failed, Hypothesis, ModelCall, ToolResult, Trajectory
+from .records import Failed, Features, Hypothesis, ModelCall, ToolResult, Trajectory
 from .tools import EVIDENCE_TAGS, InvestigationTools
 
 _SHORT_LINES = 3
 _SHORT_CHARS = 160
-# One log with more names than this has request ids or threads, not services.
-_MAX_COMPONENTS = 50
 
 
 @contextmanager
@@ -34,14 +32,15 @@ def open_store(logs: Sequence[Path]) -> Iterator[tuple[EvidenceStore, list[Sourc
 
 
 @contextmanager
-def open_tools(logs: Sequence[Path]) -> Iterator[InvestigationTools]:
+def open_tools(
+    logs: Sequence[Path], features: Features = Features()
+) -> Iterator[InvestigationTools]:
     with open_store(logs) as (store, summaries):
         # The name of a log file is a component too, because many formats do not name one.
         components = {log.stem for log in logs}
         for each in summaries:
-            if len(each.components) <= _MAX_COMPONENTS:
-                components.update(each.components)
-        yield InvestigationTools(store, components=sorted(components))
+            components.update(each.components)
+        yield InvestigationTools(store, sorted(components), features)
 
 
 def print_trajectory(trajectory: Trajectory) -> None:

@@ -1,6 +1,6 @@
 # Evidence store
 
-The evidence store holds the log lines of one Incident. It has three operations: ingest a log file, search its lines, and fetch a range of lines. Ingest also parses the lines ([Intake](#intake)). The decision and the measured times are in [ADR 0047](adr/0047-evidence-lines-in-parquet-queried-by-duckdb.md).
+The evidence store holds the log lines of one Incident. It has four operations: ingest a log file, search its lines, fetch a range of lines, and list its [Log Templates](#log-templates). Ingest also parses the lines ([Intake](#intake)). The decision and the measured times are in [ADR 0047](adr/0047-evidence-lines-in-parquet-queried-by-duckdb.md).
 
 ## Commands
 
@@ -61,7 +61,7 @@ Intake reads each line one time, in file order. It finds the time, the level, an
 
 - An ISO time can come before each format. In RE3 it is the time of the log collector.
 - A component is a service. The logger name of Spring and the subsystem of MongoDB, such as `STORAGE`, are not components. A bracketed name with a digit or a capital is not a component, because it can be a thread or a request id.
-- If one log names more than 50 components, the Investigator gets none of them. It then has only the log file name.
+- If one log names more than 50 components, the store keeps none of them, because they are probably thread names or request ids. The lines then have only the log file name.
 - The levels are `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, and `FATAL`. Each format maps to these names.
 
 ### Rules for time
@@ -98,3 +98,32 @@ The parse rate is the share of lines that have a time or belong to the record of
 
 - Intake reads the formats of RE3. Other layouts, such as `[main] ERROR`, PostgreSQL logs, and general JSON lines, are `text` with no level. Without an ISO time at the start, they also have no time.
 - A Go panic, or a Python traceback that contains a second traceback, is one record only if its rows have no collector time.
+
+## Log Templates
+
+A Log Template is the pattern that a group of log lines shares, such as `order <*> took <*> ms`. **The method:** intake replaces the parts of a line that look variable, such as numbers and ids, with `<*>`, and keeps one copy of each masked line. Then it compares the copies with the same punctuation word by word, and a word with more than 8 different values also becomes `<*>`.
+
+`python -m postmortem.benchmark templates ID` prints the templates of a scenario. Measured on 2026-12-29:
+
+| Evidence | Lines in one case | Templates in one case (median) |
+| --- | ---: | ---: |
+| RE3-OB, 21 development cases | 61,839 to 97,016 | 58 to 70 (62) |
+| RE3-SS, 21 development cases | 41,888 to 141,575 | 148 to 404 (273) |
+| RE3-TT, 21 development cases | 17,250 to 95,916 | 196 to 469 (436) |
+| Long evidence, incident 3 | 1,000,000 | 58 |
+
+### Rules for templates
+
+- **Each line has exactly one template,** so the counts add up to the line count. A line of a stack trace is a line too. All stack frames of one component and level share the template `(stack frame)`, but an exception line has its own template.
+- **A template has one source, one component, and one level.** A line that names no component has the name of its log file.
+- **The id is stable.** It is a hash of the source, the component, the level, and the pattern. The store writes it with the lines, in a file that does not change. The same log under the same name gives the same ids in each store.
+- **The time at the start of a line** is not a part of the pattern.
+- **An HTTP status stays,** as in `status=503`, because it separates a failure from a success.
+- **A word with 8 values or fewer stays,** so `currency=EUR` and `currency=JPY` are 2 templates. Lines become one template only if half of their words or more are equal. After 3 splits on such words, the other words that vary also become `<*>`, or a line with 10 flags would give 1,024 templates.
+- **Only the first 100 words count.**
+
+### Known limits of templates
+
+- A field with more than 8 values becomes `<*>`, also if it is the name of the event, such as `event=order_placed`. The sample lines still show the names.
+- A log of free text has almost no repeated lines, so it gets almost as many templates as lines. Intake stays linear: 200,000 lines of random words took 9.3 s.
+- The method finds values by their form. A name such as `Travel2` looks like an id, so its pattern has `<*>`.

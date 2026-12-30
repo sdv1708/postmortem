@@ -183,3 +183,26 @@ def test_the_recorded_fixtures_still_replay(run, name):
     code, _, err = run("replay", str(BACKEND / "tests/fixtures/trajectories" / name), *LOGS)
 
     assert (code, err) == (0, "")
+
+
+def test_a_scripted_investigation_uses_the_template_tool_and_replays(run, tmp_path):
+    script = str(BACKEND / "tests/fixtures/log_templates_script.json")
+
+    code, out, err = run("run", script, *LOGS, "--log-templates", "--save", "saved.json")
+
+    assert (code, err) == (0, "")
+    assert "  templates_list {" in out
+    assert re.search(r"^Result: RCA Hypothesis$", out, re.M)
+    assert "error:" not in out
+    saved = json.loads((tmp_path / "saved.json").read_text())
+    assert saved["features"] == {"log_templates": True}
+    # The replay reads the switch from the Trajectory.
+    assert run("replay", "saved.json", *LOGS)[0] == 0
+
+
+def test_the_template_tool_does_not_exist_without_its_switch(run):
+    script = str(BACKEND / "tests/fixtures/log_templates_script.json")
+
+    _, out, _ = run("run", script, *LOGS)
+
+    assert "The tool 'templates_list' does not exist." in out
