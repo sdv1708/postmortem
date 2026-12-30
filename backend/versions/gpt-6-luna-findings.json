@@ -1,0 +1,5 @@
+{
+  "name": "gpt-6-luna-findings",
+  "models": { "investigator": "gpt-6-luna" },
+  "features": { "log_templates": true, "findings": true }
+}

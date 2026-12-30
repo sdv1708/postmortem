@@ -1,0 +1,389 @@
+{
+  "limits": {
+    "tool_calls": 40,
+    "seconds": 600.0,
+    "malformed_calls": 5
+  },
+  "features": {
+    "log_templates": false,
+    "findings": true
+  },
+  "steps": [
+    {
+      "turn": {
+        "text": "I search for failures in all sources.",
+        "tool_calls": [
+          {
+            "name": "lines_search",
+            "input": {
+              "pattern": "ERROR|WARN|idle=0|evict",
+              "source": null,
+              "start": null,
+              "end": null,
+              "cursor": null
+            }
+          }
+        ],
+        "model_calls": []
+      },
+      "results": [
+        {
+          "text": "8 of 8 matches.\n<evidence>\napi-gateway.log:3: 2026-05-09T14:31:10Z WARN upstream database connection acquire wait 1200ms\napi-gateway.log:4: 2026-05-09T14:32:02Z ERROR HTTP 500 rate climbing: 6% of requests failing\napi-gateway.log:5: 2026-05-09T14:33:20Z ERROR HTTP 500 rate 22% on checkout and cart endpoints\napi-gateway.log:6: 2026-05-09T14:36:45Z WARN cache node cache-2 evicted under memory pressure\ndb-pool.log:1: 2026-05-09T14:31:08Z pool=primary acquired=40 idle=0 pending=37 wait_ms=1200\ndb-pool.log:2: 2026-05-09T14:32:15Z pool=primary acquired=40 idle=0 pending=58 wait_ms=2600\ndb-pool.log:3: 2026-05-09T14:33:40Z evt=cache_evict node=cache-2 reason=memory_pressure freed_mb=512\ndb-pool.log:4: 2026-05-09T14:34:05Z pool=primary acquired=40 idle=0 pending=61 wait_ms=3100\n</evidence>",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.0,
+        0.009
+      ]
+    },
+    {
+      "turn": {
+        "text": "I record the empty pool and the errors.",
+        "tool_calls": [
+          {
+            "name": "finding_record",
+            "input": {
+              "id": "F1",
+              "statement": "The primary pool had no idle connection, and requests waited.",
+              "start": "2026-05-09T14:31:08Z",
+              "end": "2026-05-09T14:34:05Z",
+              "cited_lines": [
+                {
+                  "source": "db-pool.log",
+                  "line": 1
+                },
+                {
+                  "source": "db-pool.log",
+                  "line": 7
+                }
+              ]
+            }
+          },
+          {
+            "name": "finding_record",
+            "input": {
+              "id": "F2",
+              "statement": "HTTP 500 errors rose from 6% to 22% of requests.",
+              "start": "2026-05-09T14:32:02Z",
+              "end": "2026-05-09T14:33:20Z",
+              "cited_lines": [
+                {
+                  "source": "api-gateway.log",
+                  "line": 4
+                },
+                {
+                  "source": "api-gateway.log",
+                  "line": 5
+                }
+              ]
+            }
+          }
+        ],
+        "model_calls": []
+      },
+      "results": [
+        {
+          "text": "Finding F1 is not recorded. The citation check failed: db-pool.log has 6 lines, so line 7 does not exist. Cite lines that you read. You can send F1 again 2 times.\nValid input: {\"id\": \"F1\", \"statement\": \"One sentence.\", \"start\": \"2026-05-09T14:28:31Z\", \"end\": \"2026-05-09T14:28:31Z\", \"cited_lines\": [{\"source\": \"api-gateway.log\", \"line\": 1}]}",
+          "is_error": true
+        },
+        {
+          "text": "Finding F2 is recorded.",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.009,
+        0.01,
+        0.017
+      ]
+    },
+    {
+      "turn": {
+        "text": "The log has 6 lines. I cite its line 4.",
+        "tool_calls": [
+          {
+            "name": "finding_record",
+            "input": {
+              "id": "F1",
+              "statement": "The primary pool had no idle connection, and requests waited.",
+              "start": "2026-05-09T14:28:31Z",
+              "end": "2026-05-09T14:34:05Z",
+              "cited_lines": [
+                {
+                  "source": "db-pool.log",
+                  "line": 1
+                },
+                {
+                  "source": "db-pool.log",
+                  "line": 4
+                }
+              ]
+            }
+          }
+        ],
+        "model_calls": []
+      },
+      "results": [
+        {
+          "text": "Finding F1 is not recorded. The time check failed: the cited lines are from 2026-05-09T14:31:08Z to 2026-05-09T14:34:05Z. Correct start and end, or cite the first line and the last line of the period that you state. You can send F1 again 1 time.\nValid input: {\"id\": \"F1\", \"statement\": \"One sentence.\", \"start\": \"2026-05-09T14:28:31Z\", \"end\": \"2026-05-09T14:28:31Z\", \"cited_lines\": [{\"source\": \"api-gateway.log\", \"line\": 1}]}",
+          "is_error": true
+        }
+      ],
+      "times_s": [
+        0.018,
+        0.025
+      ]
+    },
+    {
+      "turn": {
+        "text": "The pool was empty from 14:31:08.",
+        "tool_calls": [
+          {
+            "name": "finding_record",
+            "input": {
+              "id": "F1",
+              "statement": "The primary pool had no idle connection, and requests waited.",
+              "start": "2026-05-09T14:31:08Z",
+              "end": "2026-05-09T14:34:05Z",
+              "cited_lines": [
+                {
+                  "source": "db-pool.log",
+                  "line": 1
+                },
+                {
+                  "source": "db-pool.log",
+                  "line": 4
+                }
+              ]
+            }
+          },
+          {
+            "name": "finding_record",
+            "input": {
+              "id": "F3",
+              "statement": "Cache node cache-2 was evicted under memory pressure.",
+              "start": "2026-05-09T14:33:40Z",
+              "end": "2026-05-09T14:36:45Z",
+              "cited_lines": [
+                {
+                  "source": "db-pool.log",
+                  "line": 3
+                },
+                {
+                  "source": "api-gateway.log",
+                  "line": 6
+                }
+              ]
+            }
+          }
+        ],
+        "model_calls": []
+      },
+      "results": [
+        {
+          "text": "Finding F1 is recorded.",
+          "is_error": false
+        },
+        {
+          "text": "Finding F3 is recorded.",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.025,
+        0.033,
+        0.041
+      ]
+    },
+    {
+      "turn": {
+        "text": "The cache eviction can be the cause.",
+        "tool_calls": [
+          {
+            "name": "hypothesis_propose",
+            "input": {
+              "component": "api-gateway",
+              "fault_category": "resource_exhaustion",
+              "onset_time": "2026-05-09T14:33:40Z",
+              "statement": "The cache lost a node, so requests failed with HTTP 500.",
+              "causal_chain": {
+                "mechanism": {
+                  "statement": "The lost cache node sent more load to the database.",
+                  "findings": [
+                    "F3"
+                  ]
+                },
+                "trigger": null,
+                "amplifying_conditions": [],
+                "symptoms": [
+                  "F2"
+                ]
+              }
+            }
+          }
+        ],
+        "model_calls": []
+      },
+      "results": [
+        {
+          "text": "The order check failed: the mechanism begins at 2026-05-09T14:33:40Z, after the symptom F2 at 2026-05-09T14:32:02Z. Record an earlier sign of the cause, or correct the roles.\nValid input: {\"component\": \"api-gateway\", \"fault_category\": \"code_defect\", \"onset_time\": \"2026-05-09T14:00:00Z\", \"statement\": \"One to three sentences.\", \"causal_chain\": {\"mechanism\": {\"statement\": \"One sentence.\", \"findings\": [\"F1\"]}, \"trigger\": null, \"amplifying_conditions\": [], \"symptoms\": [\"F1\"]}}",
+          "is_error": true
+        }
+      ],
+      "times_s": [
+        0.041,
+        0.041
+      ]
+    },
+    {
+      "turn": {
+        "text": "The errors began before the eviction. The empty pool comes first.",
+        "tool_calls": [
+          {
+            "name": "hypothesis_propose",
+            "input": {
+              "component": "db-pool",
+              "fault_category": "resource_exhaustion",
+              "onset_time": "2026-05-09T14:31:08Z",
+              "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+              "causal_chain": {
+                "mechanism": {
+                  "statement": "Requests waited for a connection until they failed.",
+                  "findings": [
+                    "F1"
+                  ]
+                },
+                "trigger": null,
+                "amplifying_conditions": [
+                  {
+                    "statement": "The lost cache node sent more load to the database.",
+                    "findings": [
+                      "F3"
+                    ]
+                  }
+                ],
+                "symptoms": [
+                  "F2"
+                ]
+              }
+            }
+          }
+        ],
+        "model_calls": []
+      },
+      "results": [
+        {
+          "text": "The hypothesis is recorded. The Investigation ends.",
+          "is_error": false
+        }
+      ],
+      "times_s": [
+        0.041,
+        0.041
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F2",
+      "statement": "HTTP 500 errors rose from 6% to 22% of requests.",
+      "start": "2026-05-09T14:32:02Z",
+      "end": "2026-05-09T14:33:20Z",
+      "cited_lines": [
+        {
+          "source": "api-gateway.log",
+          "line": 4
+        },
+        {
+          "source": "api-gateway.log",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "id": "F1",
+      "statement": "The primary pool had no idle connection, and requests waited.",
+      "start": "2026-05-09T14:31:08Z",
+      "end": "2026-05-09T14:34:05Z",
+      "cited_lines": [
+        {
+          "source": "db-pool.log",
+          "line": 1
+        },
+        {
+          "source": "db-pool.log",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "statement": "Cache node cache-2 was evicted under memory pressure.",
+      "start": "2026-05-09T14:33:40Z",
+      "end": "2026-05-09T14:36:45Z",
+      "cited_lines": [
+        {
+          "source": "db-pool.log",
+          "line": 3
+        },
+        {
+          "source": "api-gateway.log",
+          "line": 6
+        }
+      ]
+    }
+  ],
+  "result": {
+    "component": "db-pool",
+    "fault_category": "resource_exhaustion",
+    "onset_time": "2026-05-09T14:31:08Z",
+    "statement": "The primary connection pool had no idle connection, so requests failed with HTTP 500.",
+    "cited_lines": [
+      {
+        "source": "db-pool.log",
+        "line": 1
+      },
+      {
+        "source": "db-pool.log",
+        "line": 4
+      },
+      {
+        "source": "db-pool.log",
+        "line": 3
+      },
+      {
+        "source": "api-gateway.log",
+        "line": 6
+      },
+      {
+        "source": "api-gateway.log",
+        "line": 4
+      },
+      {
+        "source": "api-gateway.log",
+        "line": 5
+      }
+    ],
+    "causal_chain": {
+      "mechanism": {
+        "statement": "Requests waited for a connection until they failed.",
+        "findings": [
+          "F1"
+        ]
+      },
+      "trigger": null,
+      "amplifying_conditions": [
+        {
+          "statement": "The lost cache node sent more load to the database.",
+          "findings": [
+            "F3"
+          ]
+        }
+      ],
+      "symptoms": [
+        "F2"
+      ]
+    }
+  }
+}

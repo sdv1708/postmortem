@@ -280,7 +280,7 @@ def test_the_version_switches_the_template_tool(sweep, folder, provider):
     off, on = ([t["function"]["name"] for t in r["tools"]] for r in provider.requests)
     assert (len(off), on) == (3, ["templates_list", *off])
     trajectory = json.loads((folder / f"on/trajectories/{A}-1.json").read_bytes())
-    assert trajectory["features"] == {"log_templates": True}
+    assert trajectory["features"] == {"log_templates": True, "findings": False}
 
 
 def test_each_investigation_starts_from_a_clean_state(sweep, provider):

@@ -37,6 +37,7 @@ def client(tmp_path, folder):
 @pytest.fixture
 def recorded(folder) -> Path:
     shutil.copytree(RECORDED, folder)
+    os.utime(folder / "findings.json", (1_700_000_000, 1_700_000_000))
     os.utime(folder / "deploy-ambiguity.json", (1_800_000_000, 1_800_000_000))
     os.utime(folder / "no-conclusion.json", (1_800_000_060, 1_800_000_060))
     os.utime(folder / "rate-limited.json", (1_800_000_120, 1_800_000_120))
@@ -49,7 +50,7 @@ def test_the_list_gives_the_status_result_and_totals_newest_first(client, record
     body = client.get("/api/investigations").json()
 
     assert body["unreadable"] == []
-    failed, inconclusive, concluded = body["investigations"]
+    failed, inconclusive, concluded, _ = body["investigations"]
     assert (failed["id"], failed["status"]) == ("rate-limited", "failed")
     assert failed["result"]["code"] == "rate_limited"
     assert "Please try again in 20s." in failed["result"]["reason"]
@@ -75,10 +76,22 @@ def test_the_detail_gives_the_recorded_steps_result_and_limits(client, recorded)
 
     saved = json.loads((recorded / "deploy-ambiguity.json").read_text(encoding="utf-8"))
     assert body["steps"] == saved["steps"]
-    assert body["result"] == saved["result"]
+    assert body["result"] == {**saved["result"], "causal_chain": None}
     assert body["limits"] == saved["limits"]
     assert body["duration_s"] == saved["steps"][-1]["times_s"][-1]
     assert (body["step_count"], body["tool_call_count"]) == (4, 5)
+
+
+def test_the_detail_gives_the_findings_and_the_causal_chain(client, recorded):
+    body = client.get("/api/investigations/findings").json()
+
+    saved = json.loads((recorded / "findings.json").read_text(encoding="utf-8"))
+    assert [finding["id"] for finding in body["findings"]] == ["F2", "F1", "F3"]
+    assert body["findings"] == saved["findings"]
+    assert body["result"]["causal_chain"] == saved["result"]["causal_chain"]
+    # A Trajectory from before the Finding tool has none.
+    older = client.get("/api/investigations/deploy-ambiguity").json()
+    assert older["findings"] == []
 
 
 def test_the_detail_of_a_failed_investigation_gives_each_attempt(client, recorded):
@@ -124,7 +137,7 @@ def test_a_file_that_is_not_a_trajectory_does_not_hide_the_others(client, record
     body = client.get("/api/investigations").json()
     detail = client.get("/api/investigations/broken")
 
-    assert len(body["investigations"]) == 3
+    assert len(body["investigations"]) == 4
     assert body["unreadable"] == ["broken.json"]
     assert detail.status_code == 422
     assert "broken.json" in detail.json()["detail"]

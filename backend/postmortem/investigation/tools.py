@@ -25,12 +25,16 @@ from ..evidence import (
     EvidenceLine,
     EvidenceStore,
     TemplateOrder,
+    format_time,
     template_cells,
 )
+from .finding_gate import FindingGate, missing_line
 from .model_client import ToolDefinition
 from .records import (
+    CausalChain,
     FaultCategory,
     Features,
+    Finding,
     Hypothesis,
     ToolCall,
     ToolResult,
@@ -45,6 +49,7 @@ _FETCH_LINES = 200
 _FETCH_CHARS = 16_000
 _ERROR_CHARS = 2_000
 _NAME_CHARS = 200
+_CITED_LINES = 20
 
 EVIDENCE_TAGS = ("<evidence>", "</evidence>")
 # Log text that could start a new line, control a terminal, or forge an evidence tag.
@@ -74,6 +79,18 @@ def _not_blank(text: str) -> str:
     return text
 
 
+def _check_id(text: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", text):
+        raise ValueError("Use 1 to 40 letters, digits, - or _.")
+    return text
+
+
+def _check_count(cited_lines: list) -> list:
+    if len(cited_lines) > _CITED_LINES:
+        raise ValueError(f"Cite {_CITED_LINES} lines or fewer.")
+    return cited_lines
+
+
 _Time = Annotated[
     AwareDatetime, Field(strict=False), BeforeValidator(_check_date), AfterValidator(_to_utc)
 ]
@@ -85,6 +102,12 @@ _CATEGORIES = {
     FaultCategory.NETWORK_FAULT: "messages between components are late or lost",
     FaultCategory.DEPENDENCY_FAILURE: "a service outside the system fails",
 }
+_ROLES = (
+    " The causal_chain gives each Finding its role. mechanism: how the fault causes the failure."
+    " trigger: the event that started the mechanism, or null if the evidence shows none."
+    " amplifying_conditions: what made the failure worse or longer, or an empty list."
+    " symptoms: the Findings that show the failure. A cause cannot begin after its symptom."
+)
 _UNCERTAIN = "Some lines have no known time zone. Their times are read as UTC."
 _Start = Annotated[
     _Time | None, Field(description=f"First time, included. {_TIME_FORMAT}.")
@@ -93,6 +116,10 @@ _End = Annotated[_Time | None, Field(description=f"Last time, excluded. {_TIME_F
 _Cursor = Annotated[
     str | None,
     Field(description="The cursor from the last page of this same input. Null gets the first page."),
+]
+
+_FindingIds = Annotated[
+    list[str], Field(min_length=1, description="The ids of recorded Findings.")
 ]
 
 
@@ -108,6 +135,18 @@ class _RangeInput(_Input):
         if self.start and self.end and self.start >= self.end:
             raise ValueError("start must be before end.")
         return self
+
+
+class CausalFactorInput(_Input):
+    statement: Annotated[str, AfterValidator(_not_blank)] = Field(description="One sentence.")
+    findings: _FindingIds
+
+
+class CausalChainInput(_Input):
+    mechanism: CausalFactorInput
+    trigger: CausalFactorInput | None
+    amplifying_conditions: list[CausalFactorInput]
+    symptoms: _FindingIds
 
 
 @dataclass(frozen=True)
@@ -128,6 +167,7 @@ class InvestigationTools:
         self._store = store
         self.features = features
         self._line_counts = store.line_counts()
+        self._gate = FindingGate(store, self._line_counts)
         if not self._line_counts:
             raise ValueError("The evidence store has no lines to investigate.")
         if not components:
@@ -138,7 +178,9 @@ class InvestigationTools:
                     f"The source or component name {name[:_NAME_CHARS]!r} is not safe."
                 )
         source = next(iter(self._line_counts))
-        search, fetch, propose = _input_models(tuple(self._line_counts), tuple(components))
+        search, fetch, finding, propose = _input_models(
+            tuple(self._line_counts), tuple(components), features.findings
+        )
         search_example = {
             "pattern": "(?i)error",
             "source": source,
@@ -169,6 +211,39 @@ class InvestigationTools:
                     self._list_templates,
                 ),
             )
+        finding_tools, roles = (), ""
+        evidence = {"cited_lines": [{"source": source, "line": 1}]}
+        if features.findings:
+            time = store.fetch(source, 1, 1)[0].time
+            time = time and format_time(time)
+            finding_tools = (
+                _Tool(
+                    "finding_record",
+                    "Record a Finding: one observation that the evidence supports. Code checks that"
+                    " each cited line exists, and that the times agree with the cited lines. A"
+                    " rejected Finding is not recorded. The hypothesis can use recorded Findings"
+                    " only. One turn can record more than one Finding.",
+                    finding,
+                    {
+                        "id": "F1",
+                        "statement": "One sentence.",
+                        "start": time,
+                        "end": time,
+                        "cited_lines": [{"source": source, "line": 1}],
+                    },
+                    self._record,
+                ),
+            )
+            roles = _ROLES
+            factor = {"statement": "One sentence.", "findings": ["F1"]}
+            evidence = {
+                "causal_chain": {
+                    "mechanism": factor,
+                    "trigger": None,
+                    "amplifying_conditions": [],
+                    "symptoms": ["F1"],
+                }
+            }
         tools = (
             *template_tools,
             _Tool(
@@ -189,17 +264,18 @@ class InvestigationTools:
                 {"source": source, "first": 1, "last": 20, "cursor": None},
                 self._fetch,
             ),
+            *finding_tools,
             _Tool(
                 "hypothesis_propose",
                 "Propose the RCA Hypothesis and conclude. A valid hypothesis ends the"
-                " Investigation. An invalid one is rejected with the fields to fix.",
+                f" Investigation. An invalid one is rejected with the fields to fix.{roles}",
                 propose,
                 {
                     "component": components[0],
                     "fault_category": FaultCategory.CODE_DEFECT.value,
                     "onset_time": "2026-05-09T14:00:00Z",
                     "statement": "One to three sentences.",
-                    "cited_lines": [{"source": source, "line": 1}],
+                    **evidence,
                 },
                 self._propose,
             ),
@@ -213,6 +289,11 @@ class InvestigationTools:
             )
             for tool in tools
         )
+
+    @property
+    def findings(self) -> tuple[Finding, ...]:
+        """The Findings that the calls recorded so far."""
+        return self._gate.findings
 
     def run(self, call: ToolCall) -> tuple[ToolResult, Hypothesis | None]:
         """Run one call. An accepted hypothesis comes back as the second value."""
@@ -319,15 +400,24 @@ class InvestigationTools:
             notices.append(_UNCERTAIN)
         return _page(f"Lines {first} to {shown} of {total:,} in {query.source}.", rows, notices)
 
+    def _record(self, query: Any) -> str:
+        self._gate.record(Finding.model_validate(query.model_dump()))
+        return f"Finding {query.id} is recorded."
+
     def _propose(self, proposal: Any) -> Hypothesis:
-        for cited in proposal.cited_lines:
-            self._check_line(cited.source, cited.line)
-        return Hypothesis.model_validate(proposal.model_dump())
+        values = proposal.model_dump()
+        if self.features.findings:
+            chain = CausalChain.model_validate(values["causal_chain"])
+            values["cited_lines"] = self._gate.check(chain)
+        else:
+            for cited in proposal.cited_lines:
+                self._check_line(cited.source, cited.line)
+        return Hypothesis.model_validate(values)
 
     def _check_line(self, source: str, number: int) -> None:
         count = self._line_counts[source]
         if not 1 <= number <= count:
-            raise ValueError(f"{source} has {count} lines, so line {number} does not exist.")
+            raise ValueError(missing_line(source, number, count))
 
 
 def _template_models(
@@ -357,8 +447,9 @@ def _template_models(
 
 
 def _input_models(
-    sources: tuple[str, ...], components: tuple[str, ...]
-) -> tuple[type[_Input], type[_Input], type[_Input]]:
+    sources: tuple[str, ...], components: tuple[str, ...], findings: bool
+) -> tuple[type[_Input], ...]:
+    """Return the inputs of lines_search, lines_fetch, finding_record, and hypothesis_propose."""
     Source = Literal[sources]
 
     class SearchInput(_RangeInput):
@@ -379,7 +470,28 @@ def _input_models(
         source: Source
         line: int
 
-    class HypothesisInput(_Input):
+    class FindingInput(_Input):
+        id: Annotated[str, AfterValidator(_check_id)] = Field(
+            description="A short id that you select, such as F1. To correct a rejected Finding,"
+            " send it again with the same id."
+        )
+        statement: Annotated[str, AfterValidator(_not_blank)] = Field(
+            description="What the cited lines show, in one sentence."
+        )
+        start: _Time | None = Field(
+            description="The time of the earliest cited line. Null if no cited line has a time."
+            f" {_TIME_FORMAT}."
+        )
+        end: _Time | None = Field(
+            description=f"The time of the latest cited line, or null. {_TIME_FORMAT}."
+        )
+        cited_lines: Annotated[list[CitedLineInput], AfterValidator(_check_count)] = Field(
+            min_length=1,
+            description=f"The lines that show it, {_CITED_LINES} or fewer. For a period, cite its"
+            " first line and its last line.",
+        )
+
+    class HypothesisBase(_Input):
         component: Literal[components] = Field(description="The place of the fault.")
         # OpenAI rejects a described field that is a reference to an enum, so this is a Literal.
         fault_category: Literal[tuple(category.value for category in FaultCategory)] = Field(
@@ -389,11 +501,19 @@ def _input_models(
         statement: Annotated[str, AfterValidator(_not_blank)] = Field(
             description="What failed, and why, in one to three sentences."
         )
-        cited_lines: list[CitedLineInput] = Field(
-            min_length=1, description="The evidence lines that support the statement."
-        )
 
-    return SearchInput, FetchInput, HypothesisInput
+    if findings:
+
+        class HypothesisInput(HypothesisBase):
+            causal_chain: CausalChainInput
+    else:
+
+        class HypothesisInput(HypothesisBase):
+            cited_lines: list[CitedLineInput] = Field(
+                min_length=1, description="The evidence lines that support the statement."
+            )
+
+    return SearchInput, FetchInput, FindingInput, HypothesisInput
 
 
 def _escape(text: str) -> str:

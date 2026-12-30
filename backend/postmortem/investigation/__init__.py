@@ -8,12 +8,15 @@ from .model_client import (
     ToolDefinition,
 )
 from .records import (
+    CausalChain,
+    CausalFactor,
     CitedLine,
     ErrorCode,
     Failed,
     FaultCategory,
     Features,
     FileRecord,
+    Finding,
     Hypothesis,
     Inconclusive,
     Limits,
@@ -29,12 +32,15 @@ from .records import (
 from .tools import InvestigationTools
 
 __all__ = [
+    "CausalChain",
+    "CausalFactor",
     "CitedLine",
     "ErrorCode",
     "Failed",
     "FaultCategory",
     "Features",
     "FileRecord",
+    "Finding",
     "Hypothesis",
     "Inconclusive",
     "InvestigationTools",

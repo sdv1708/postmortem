@@ -1,4 +1,4 @@
-from .intake_table import intake_table
+from .intake_table import format_time, intake_table
 from .store import (
     EvidenceLine,
     EvidenceStore,
@@ -25,6 +25,7 @@ __all__ = [
     "TemplatePage",
     "UnknownSourceError",
     "UnknownTemplateError",
+    "format_time",
     "intake_table",
     "template_cells",
     "template_table",

@@ -1,0 +1,415 @@
+"""The Finding Gate: its code checks, through the tools of the Investigator."""
+
+from __future__ import annotations
+
+import io
+import json
+
+import pytest
+
+from postmortem.evidence import EvidenceStore
+from postmortem.investigation import (
+    Features,
+    Hypothesis,
+    Inconclusive,
+    InvestigationTools,
+    ModelTurn,
+    ReplayError,
+    ScriptedModel,
+    ToolCall,
+    Trajectory,
+    investigate,
+    replay,
+)
+
+API_LOG = b"""\
+2026-05-09T14:28:31Z INFO deploy v184 finished
+2026-05-09T14:32:02.400Z ERROR checkout failed
+\tat com.shop.Checkout.pay(Checkout.java:42)
+2026-05-09T14:33:20Z ERROR checkout failed
+"""
+DB_LOG = b"""\
+2026-05-09T14:31:08Z WARN pool exhausted
+2026-05-09T14:34:05Z WARN pool exhausted
+"""
+
+
+@pytest.fixture
+def make_tools(tmp_path):
+    with EvidenceStore(tmp_path / "store") as store:
+
+        def make(findings: bool = True, **logs: bytes) -> InvestigationTools:
+            for name, log in (logs or {"api": API_LOG, "db": DB_LOG}).items():
+                store.ingest(f"{name}.log", io.BytesIO(log))
+            return InvestigationTools(store, ["api", "db"], Features(findings=findings))
+
+        yield make
+
+
+@pytest.fixture
+def tools(make_tools):
+    return make_tools()
+
+
+def lines(*cited: str) -> list[dict]:
+    pairs = (each.rsplit(":", 1) for each in cited)
+    return [{"source": f"{source}.log", "line": int(line)} for source, line in pairs]
+
+
+def clock(time: str | None) -> str | None:
+    return time and f"2026-05-09T{time}Z"
+
+
+def finding_call(
+    id="F1", start="14:31:08", end="14:34:05", cited=("db:1", "db:2"), **changes
+) -> ToolCall:
+    finding = {
+        "id": id,
+        "statement": "The pool has no free connection.",
+        "start": clock(start),
+        "end": clock(end),
+        "cited_lines": lines(*cited),
+    }
+    return ToolCall(name="finding_record", input={**finding, **changes})
+
+
+def record(tools, *values, **changes):
+    return tools.run(finding_call(*values, **changes))[0]
+
+
+def test_a_finding_that_agrees_with_its_cited_lines_is_recorded(tools):
+    result = record(tools)
+
+    assert not result.is_error
+    assert "F1" in result.text
+    (finding,) = tools.findings
+    assert finding.id == "F1"
+    assert finding.statement == "The pool has no free connection."
+    assert finding.start.isoformat() == "2026-05-09T14:31:08+00:00"
+    assert finding.end.isoformat() == "2026-05-09T14:34:05+00:00"
+    assert [(c.source, c.line) for c in finding.cited_lines] == [("db.log", 1), ("db.log", 2)]
+
+
+def test_a_finding_that_cites_a_missing_line_is_rejected_with_each_bad_citation(tools):
+    result = record(tools, cited=("db:1", "db:3", "api:0"))
+
+    assert result.is_error
+    assert "citation check" in result.text
+    assert "db.log has 2 lines, so line 3 does not exist" in result.text
+    assert "api.log has 4 lines, so line 0 does not exist" in result.text
+    assert tools.findings == ()
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "cited"),
+    [
+        ("14:31:08", "14:31:08", ("db:1",)),
+        # The log has 14:32:02.400. A model can cut or round the part of a second.
+        ("14:32:02", "14:33:20", ("api:4", "api:2")),
+        ("14:32:03", "14:33:20", ("api:2", "api:4")),
+        # A stack trace line has the time of its record.
+        ("14:32:02", "14:32:02", ("api:3",)),
+    ],
+)
+def test_a_time_range_that_the_cited_lines_give_is_accepted(tools, start, end, cited):
+    assert not record(tools, start=start, end=end, cited=cited).is_error
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("14:28:31", "14:34:05"),
+        ("14:31:08", "14:50:00"),
+        ("14:33:00", "14:34:05"),
+        ("14:34:05", "14:31:08"),
+        (None, None),
+        ("14:31:08", None),
+    ],
+)
+def test_a_time_range_that_the_cited_lines_contradict_is_rejected(tools, start, end):
+    result = record(tools, start=start, end=end)
+
+    assert result.is_error
+    assert "time check" in result.text
+    assert "from 2026-05-09T14:31:08Z to 2026-05-09T14:34:05Z" in result.text
+    assert tools.findings == ()
+
+
+def test_lines_with_no_time_need_a_finding_with_no_time(make_tools):
+    tools = make_tools(api=b"no time here\n2026-05-09T14:00:00Z INFO ok\n")
+
+    stated = record(tools, start="14:00:00", end="14:00:00", cited=("api:1",))
+    assert stated.is_error
+    assert "null" in stated.text
+    assert not record(tools, start=None, end=None, cited=("api:1",)).is_error
+    # The lines that have a time still decide the range.
+    mixed = record(tools, "F2", start="14:00:00", end="14:00:00", cited=("api:1", "api:2"))
+    assert not mixed.is_error
+
+
+def test_a_rejected_finding_can_be_sent_again_2_times(tools):
+    first, second, third = (record(tools, cited=("db:9",)) for _ in range(3))
+
+    assert "You can send F1 again 2 times." in first.text
+    assert "You can send F1 again 1 time." in second.text
+    assert "Do not send F1 again" in third.text
+    late = record(tools)
+    assert late.is_error
+    assert "Do not send F1 again" in late.text
+    assert tools.findings == ()
+    # Another Finding has its own count.
+    assert not record(tools, "F2").is_error
+
+
+def test_a_finding_that_is_corrected_in_its_last_send_is_recorded(tools):
+    record(tools, cited=("db:9",))
+    record(tools, start="14:00:00")
+
+    assert not record(tools).is_error
+    assert [finding.id for finding in tools.findings] == ["F1"]
+
+
+def test_a_recorded_finding_does_not_change(tools):
+    record(tools)
+
+    again = record(tools, statement="Another text.")
+
+    assert again.is_error
+    assert "already recorded" in again.text
+    assert tools.findings[0].statement == "The pool has no free connection."
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"id": "a b"}, "id: Use 1 to 40 letters"),
+        ({"id": "F1\n"}, "id: Use 1 to 40 letters"),
+        ({"statement": " "}, "statement: The text is blank."),
+        ({"start": "9"}, "start: "),
+        ({"cited_lines": []}, "cited_lines: "),
+        ({"cited_lines": lines("cache:1")}, "cited_lines.0.source: "),
+        ({"cited_lines": lines(*["db:1"] * 21)}, "cited_lines: Cite 20 lines or fewer."),
+        ({"confidence": 1}, "confidence: Extra inputs are not permitted"),
+    ],
+)
+def test_an_input_with_a_wrong_field_shows_a_valid_input_and_uses_no_send(tools, changes, message):
+    for _ in range(4):
+        result = record(tools, **changes)
+        assert result.is_error
+        assert message in result.text
+
+    example = json.loads(result.text.split("Valid input: ")[1])
+    assert not tools.run(ToolCall(name="finding_record", input=example))[0].is_error
+
+
+DEPLOY = {"id": "deploy", "start": "14:28:31", "end": "14:28:31", "cited": ("api:1",)}
+POOL = {"id": "pool"}
+ERRORS = {"id": "errors", "start": "14:32:02", "end": "14:33:20", "cited": ("api:2", "api:4")}
+
+
+def factor(*findings: str) -> dict:
+    return {"statement": "What it does.", "findings": list(findings)}
+
+
+def hypothesis_call(
+    mechanism=("pool",), trigger=None, amplifying=(), symptoms=("errors",), **changes
+) -> ToolCall:
+    chain = {
+        "mechanism": factor(*mechanism),
+        "trigger": trigger and factor(*trigger),
+        "amplifying_conditions": [factor(*each) for each in amplifying],
+        "symptoms": list(symptoms),
+    }
+    hypothesis = {
+        "component": "db",
+        "fault_category": "resource_exhaustion",
+        "onset_time": "2026-05-09T14:31:08Z",
+        "statement": "The pool had no free connection.",
+        "causal_chain": chain,
+    }
+    return ToolCall(name="hypothesis_propose", input={**hypothesis, **changes})
+
+
+def propose(tools, **changes):
+    return tools.run(hypothesis_call(**changes))
+
+
+@pytest.fixture
+def three_findings(tools):
+    for finding in (DEPLOY, POOL, ERRORS):
+        assert not record(tools, **finding).is_error
+    return tools
+
+
+def test_a_hypothesis_keeps_its_causal_roles_and_cites_the_lines_of_its_findings(three_findings):
+    result, hypothesis = propose(three_findings, trigger=("deploy",), amplifying=(("errors",),))
+
+    assert not result.is_error
+    chain = hypothesis.causal_chain
+    assert chain.mechanism.findings == ("pool",)
+    assert chain.mechanism.statement == "What it does."
+    assert chain.trigger.findings == ("deploy",)
+    assert [each.findings for each in chain.amplifying_conditions] == [("errors",)]
+    assert chain.symptoms == ("errors",)
+    cited = {(each.source, each.line) for each in hypothesis.cited_lines}
+    assert cited == {("db.log", 1), ("db.log", 2), ("api.log", 1), ("api.log", 2), ("api.log", 4)}
+    assert len(hypothesis.cited_lines) == 5
+
+
+@pytest.mark.parametrize(
+    "chain",
+    [
+        {"mechanism": ("cache",)},
+        {"trigger": ("cache",)},
+        {"amplifying": (("errors",), ("pool", "cache"))},
+        {"symptoms": ("errors", "cache")},
+    ],
+)
+def test_a_hypothesis_that_names_a_finding_with_no_record_is_rejected(three_findings, chain):
+    record(three_findings, "cache", cited=("db:9",))
+
+    result, hypothesis = propose(three_findings, **chain)
+
+    assert hypothesis is None
+    assert result.is_error
+    assert "finding check" in result.text
+    assert "no Finding cache is recorded" in result.text
+    assert "deploy, pool, errors" in result.text
+
+
+@pytest.mark.parametrize(
+    ("chain", "role"),
+    [
+        ({"mechanism": ("errors",), "symptoms": ("pool",)}, "mechanism"),
+        ({"trigger": ("errors",), "symptoms": ("pool",)}, "trigger"),
+        # The first symptom decides, also when a later one is after the cause.
+        ({"symptoms": ("errors", "deploy")}, "mechanism"),
+    ],
+)
+def test_a_cause_that_begins_after_its_symptom_is_rejected(three_findings, chain, role):
+    result, hypothesis = propose(three_findings, **chain)
+
+    assert hypothesis is None
+    assert result.is_error
+    assert "order check" in result.text
+    assert f"the {role} begins at" in result.text
+    # The Investigator can correct the roles.
+    assert propose(three_findings)[1]
+
+
+def test_later_evidence_of_a_cause_and_a_late_amplifying_condition_are_accepted(three_findings):
+    record(three_findings, "still-empty", start="14:34:05", cited=("db:2",))
+
+    _, hypothesis = propose(
+        three_findings, mechanism=("pool", "still-empty"), amplifying=(("still-empty",),)
+    )
+
+    assert hypothesis
+
+
+@pytest.mark.parametrize(
+    "db_time",
+    [
+        # 0.6 s after the symptom, which is less than the 1 s of a log with whole seconds.
+        b"2026-05-09T14:32:03Z",
+        # The zone is not known, so the order of events is not known.
+        b"2026-05-09T16:31:08",
+        b"no time",
+    ],
+)
+def test_an_order_that_the_evidence_does_not_settle_is_accepted(make_tools, db_time):
+    tools = make_tools(api=API_LOG, db=db_time + b" WARN pool exhausted\n")
+    known = b"no" not in db_time
+    time = db_time.decode()[11:19] if known else None
+    assert not record(tools, "pool", start=time, end=time, cited=("db:1",)).is_error
+    record(tools, **ERRORS)
+
+    assert propose(tools)[1]
+
+
+def test_the_order_inside_one_log_with_no_zone_is_checked(make_tools):
+    tools = make_tools(db=b"2026-05-09T16:00:00 WARN early\n2026-05-09T17:00:00 WARN late\n")
+    record(tools, "early", start="16:00:00", end="16:00:00", cited=("db:1",))
+    record(tools, "late", start="17:00:00", end="17:00:00", cited=("db:2",))
+
+    assert "order check" in propose(tools, mechanism=("late",), symptoms=("early",))[0].text
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"causal_chain": None}, "causal_chain: "),
+        ({"mechanism": ()}, "causal_chain.mechanism.findings: "),
+        ({"symptoms": ()}, "causal_chain.symptoms: "),
+        ({"cited_lines": lines("db:1")}, "cited_lines: Extra inputs are not permitted"),
+        ({"component": "cache"}, "component: Input should be 'api' or 'db'"),
+    ],
+)
+def test_a_hypothesis_with_a_wrong_field_shows_a_valid_input(three_findings, changes, message):
+    result, hypothesis = propose(three_findings, **changes)
+
+    assert hypothesis is None
+    assert message in result.text
+    record(three_findings, "F1")
+    example = json.loads(result.text.split("Valid input: ")[1])
+    assert three_findings.run(ToolCall(name="hypothesis_propose", input=example))[1]
+
+
+def turn(*calls: ToolCall) -> ModelTurn:
+    return ModelTurn(tool_calls=calls)
+
+
+def test_planted_errors_are_rejected_and_the_trajectory_holds_the_recorded_findings(
+    make_tools, tmp_path
+):
+    script = [
+        turn(finding_call("pool", cited=("db:1", "db:7"))),
+        turn(finding_call("pool"), finding_call(**ERRORS)),
+        turn(hypothesis_call(mechanism=("errors",), symptoms=("pool",))),
+        turn(hypothesis_call()),
+    ]
+
+    recorded = investigate(ScriptedModel(script), make_tools())
+
+    rejected = [[each.is_error for each in step.results] for step in recorded.steps]
+    assert rejected == [[True], [False, False], [True], [False]]
+    assert "citation check" in recorded.steps[0].results[0].text
+    assert "order check" in recorded.steps[2].results[0].text
+    assert [finding.id for finding in recorded.findings] == ["pool", "errors"]
+    assert isinstance(recorded.result, Hypothesis)
+
+    recorded.save(tmp_path / "trajectory.json")
+    loaded = Trajectory.load(tmp_path / "trajectory.json")
+    assert loaded == recorded
+    assert replay(loaded, make_tools()) == recorded
+    with pytest.raises(ReplayError):
+        replay(loaded.model_copy(update={"findings": ()}), make_tools())
+
+
+def test_an_inconclusive_investigation_keeps_its_findings(make_tools):
+    trajectory = investigate(ScriptedModel([turn(finding_call()), turn()]), make_tools())
+
+    assert isinstance(trajectory.result, Inconclusive)
+    assert [finding.id for finding in trajectory.findings] == ["F1"]
+
+
+def test_the_system_text_names_the_tool_only_with_the_switch(make_tools):
+    systems = []
+
+    class Model:
+        def next_turn(self, prefix, steps):
+            systems.append(prefix.system)
+            return turn()
+
+    for findings in (True, False):
+        investigate(Model(), make_tools(findings))
+
+    assert ["finding_record" in system for system in systems] == [True, False]
+
+
+def test_without_the_switch_the_finding_tool_does_not_exist(make_tools):
+    tools = make_tools(findings=False)
+
+    assert "finding" not in json.dumps([tool.model_dump() for tool in tools.definitions]).lower()
+    assert "does not exist" in record(tools).text
+    assert propose(tools)[0].is_error

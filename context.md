@@ -344,6 +344,10 @@ _Avoid_: Review Finding, observation
 ### Finding Gate
 The checks that an observation must pass to become a **Finding**: its citations exist, its stated order of events agrees with the evidence times, and an independent model judges that the cited lines support it.
 
+### Causal Chain
+The part of an RCA Hypothesis that gives each **Finding** its role: the **Failure Mechanism**, the **Trigger**, the **Amplifying Conditions**, and the symptoms, which are the Findings that show the failure.
+_Avoid_: causal roles, timeline
+
 ### Log Record
 One log line together with the lines that belong to it, such as a stack trace. Each line keeps its own number, and it has the time, the level, and the component of its Log Record.
 _Avoid_: entry, event

@@ -11,8 +11,14 @@ from pathlib import Path
 
 from ..config import Settings
 from ..evidence import TemplateOrder, intake_table, template_table
-from ..investigation import Failed, Features, Trajectory, investigate
-from ..investigation.console import open_store, open_tools, print_trajectory
+from ..investigation import Failed, Trajectory, investigate
+from ..investigation.console import (
+    add_switches,
+    features_of,
+    open_store,
+    open_tools,
+    print_trajectory,
+)
 from ..investigation.openai_model import OpenAIModel
 from . import long_evidence, restart_rule
 from .baseline_chain import ChainRun, run_chain
@@ -120,7 +126,7 @@ def _investigate(options: argparse.Namespace) -> int:
     settings.trajectory_dir.mkdir(parents=True, exist_ok=True)
     time = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
     path = settings.trajectory_dir / f"{scenario.id}-{time}.json"
-    with open_tools(logs, Features(log_templates=options.log_templates)) as tools:
+    with open_tools(logs, features_of(options)) as tools:
         trajectory = investigate(model, tools)
         trajectory.save(path)
     print_trajectory(trajectory)
@@ -335,7 +341,7 @@ def _parser() -> argparse.ArgumentParser:
         help="investigate one scenario with the configured model. This costs money",
     )
     live.add_argument("id", metavar="ID", help="scenario id")
-    live.add_argument("--log-templates", action="store_true", help="add the Log Template tool")
+    add_switches(live)
     live.set_defaults(command=_investigate)
 
     sweep = commands.add_parser(

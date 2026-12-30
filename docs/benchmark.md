@@ -117,7 +117,7 @@ An answer file holds what one system concludes about one scenario. The best hypo
 }
 ```
 
-For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields. The matches do not use `statement` or `cited_lines`. The gold line recall uses `cited_lines`.
+For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields. It can also have a [`causal_chain`](investigation.md#findings). The matches do not use `statement` or `cited_lines`. The gold line recall uses `cited_lines`.
 
 | Column | Name in the JSON file | An answer counts when |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ A version file names a configuration: the model of each role, and the feature sw
 ```
 
 - `versions/` holds the version files. Each model needs an entry in `backend/models.json`. The endpoint and the key come from the [settings](investigation.md#live-model).
-- `features` holds the [switches of the Investigator](investigation.md#optional-tools), such as `{ "log_templates": true }` in `versions/gpt-6-luna-templates.json`. A switch that is absent is off. The restart rule and the Baseline Chain have no switches.
+- `features` holds the [switches of the Investigator](investigation.md#optional-tools), such as `{ "log_templates": true }` in `versions/gpt-6-luna-templates.json`. `versions/gpt-6-luna-findings.json` also has `findings`. A switch that is absent is off. The restart rule and the Baseline Chain have no switches.
 - `versions/restart-rule.json` is a baseline with no model. See [the restart shortcut](#known-limit-the-restart-shortcut).
 - `versions/baseline-chain.json` and `versions/baseline-chain-cut.json` run the old chain. See [The Baseline Chain](#the-baseline-chain).
 - The scenarios come from `--set FILE`, or from `--id ID` one or more times. `--repeats` is the number of Investigations for each scenario (default 1).

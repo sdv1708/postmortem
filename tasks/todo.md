@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #90 are implemented, and #98.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #90 are implemented, and #93 and #98.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,18 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Findings and the code checks of the Finding Gate (#93, branch `feature/93-finding-gate`)
+
+## Plan
+- [x] The tool `finding_record`: the citation check, the time check, and 2 resends at most.
+- [x] A hypothesis with a causal chain that rests on recorded Findings: the finding check and the order check.
+- [x] The Findings in the Trajectory, the replay, the printed output, the API, and the trace page.
+- [x] The switch `findings` in the version file. With the switch off, the static prefix is byte-identical to the one before this ticket.
+- [x] Click-through: a click in the causal chain shows the Finding, and the rejected calls show the check that failed.
+- [ ] The owner approves a paid run on the development subset, estimate under USD 1.
 
 ---
 

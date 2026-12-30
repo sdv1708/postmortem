@@ -333,13 +333,14 @@ def nodes_in(schema) -> list[dict]:
     return [schema, *nested] if isinstance(schema, dict) else nested
 
 
-def test_each_tool_has_a_schema_that_both_providers_accept_as_strict(tools, template_tools):
+def test_each_tool_has_a_schema_that_both_providers_accept_as_strict(tools, template_tools, store):
+    finding_tools = InvestigationTools(store, ["api", "db"], Features(findings=True))
     assert [tool.name for tool in tools.definitions] == [
         "lines_search",
         "lines_fetch",
         "hypothesis_propose",
     ]
-    for tool in (*tools.definitions, *template_tools.definitions):
+    for tool in (*tools.definitions, *template_tools.definitions, *finding_tools.definitions):
         assert tool.description
         for node in nodes_in(tool.input_schema):
             if node.get("type") == "object":
