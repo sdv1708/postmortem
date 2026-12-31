@@ -369,13 +369,16 @@ def test_a_symptom_can_also_be_evidence_of_the_cause(restart, chain):
     assert not hypothesis.causal_chain.late_cause
 
 
-def test_a_late_symptom_that_is_the_only_comparable_cause_is_rejected(make_tools):
-    tools = make_tools(db=b"no time\n2026-05-09T14:50:00Z WARN late\n", api=API_LOG)
+@pytest.mark.parametrize(
+    ("other", "time"), [(b"no time", None), (b"2026-05-09T12:00:00", "12:00:00")]
+)
+def test_a_late_symptom_that_is_the_only_comparable_cause_is_rejected(make_tools, other, time):
+    tools = make_tools(db=other + b" WARN other\n2026-05-09T14:50:00Z WARN late\n", api=API_LOG)
     record(tools, **ERRORS)
-    record(tools, "no-time", start=None, end=None, cited=("db:1",))
+    assert not record(tools, "other", start=time, end=time, cited=("db:1",)).is_error
     record(tools, "late", start="14:50:00", end="14:50:00", cited=("db:2",))
 
-    late = propose(tools, mechanism=("no-time", "late"), symptoms=("errors", "late"))
+    late = propose(tools, mechanism=("other", "late"), symptoms=("errors", "late"))
     assert "order check" in late[0].text
 
 

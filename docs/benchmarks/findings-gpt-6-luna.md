@@ -4,7 +4,7 @@
 
 **An Investigation takes more Steps: 11.0 before, 14.5 after.** The mean cost rose by 7%, and the mean time by 7.2 seconds (37%).
 
-**The order check has a gap.** It rejected 14 hypotheses. In 6 of these cases the next answer passed with no mark, and none of the 6 added an earlier sign of the cause.
+**The order check had a gap, and a later change closes a part of it.** It rejected 14 hypotheses. In 6 of these cases the next answer passed with no mark, and none of the 6 added an earlier sign of the cause.
 
 ## What we ran
 
@@ -51,7 +51,7 @@ latency           19.2 s       26.4 s       +7.2 s        +3.0 s to +11.6 s
 - **The 6 answers that passed with no mark:** we read each one.
   - 4 used healthy requests, or the symptom itself, as evidence of the cause.
   - 2 changed only the symptoms.
-- **One Finding as cause and symptom:** 18 of the 62 answers do this. The order check then compares a time with itself and passes. In this Sweep, 10 of the 18 have the correct component.
+- **One Finding as cause and symptom:** 18 of the 62 answers do this. The order check of this Sweep then compared a time with itself and passed. In this Sweep, 10 of the 18 have the correct component.
 
 ## How to read it
 
@@ -72,7 +72,7 @@ We sent the recorded Findings and hypotheses of this Sweep to the new check, wit
 | `re3-2702681058` | Passed | First rejection | No |
 | `re3-4129820402` | Passed | First rejection | No |
 
-No strict match gets another outcome. This does not show what the model would do after the 2 new rejections. 5 of the 6 answers that passed after a rejection still pass, because they use a healthy line, use another Finding of the same symptom, or change the symptoms. In 3 answers each cause Finding is also a symptom. They still pass with no mark, and all 3 have the wrong component.
+No strict match gets another outcome. This does not show what the model would do after the 2 new rejections. 5 of the 6 answers that passed after a rejection still pass. They use a healthy line, use another Finding of the same symptom, or change the symptoms. In 3 answers each cause Finding is also a symptom. They still pass with no mark, and all 3 have the wrong component.
 
 To run it again, from `backend/` (this costs about USD 0.50):
 
