@@ -120,8 +120,9 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] Click-through: a click in the causal chain shows the Finding, and the rejected calls show the check that failed.
 - [x] A paid test of 3 cases on commit `b72b897`: USD 0.057. It found a defect in the order check.
 - [x] The order check compares the mechanism and the trigger together with the first symptom.
-- [ ] The owner approves a second paid test of the same 3 cases, estimate about USD 0.06.
-- [ ] The owner approves a paid run on the 63 development cases. Make a new estimate after the second test.
+- [x] A second paid test of the same 3 cases on commit `0237ff4`: USD 0.032. The model passed the order check with an unrelated early line.
+- [ ] The owner decides what the order check does if the evidence shows no earlier sign of the cause.
+- [ ] The owner approves a paid run on the 63 development cases, estimate USD 0.65 to 1.20.
 
 ## Review
 - Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
@@ -154,6 +155,22 @@ Two runs from before Findings have the same 3 cases: `90-templates-test` (run A)
 - The model recorded each of its 8 Findings in a turn of its own, although the tool text permits more than 1 in a turn. 3 of these turns could join the turn before. They cost USD 0.0017, which is 3% of the total.
 - One call in a turn is usual for this model: 590 of 692 turns in run B, and 14 of 63 cases had only such turns. In these 3 cases, 2 of 75 turns had more than 1 call. Turns in one case are not independent, so 3 cases do not prove an effect.
 - Not proven: the text of `_FINDINGS` asks for the first sign, the cause, and the failure, so the model can search longer for the cause. The text stays the same, because a second change would hide the effect of the new order rule in the next test.
+
+### The second 3-case test (commit `0237ff4`)
+
+| Case | Steps, tool calls, USD | Result |
+| --- | --- | --- |
+| `re3-0102058886` | 14, 16, 0.0041 | Strict match, the same as in the 3 earlier runs |
+| `re3-0972449767` | 10, 13, 0.0065 | Correct component, wrong Fault Category, the same as in the 3 earlier runs |
+| `re3-0874835358` | 40, 40, 0.0218 | Inconclusive. The 2 runs before Findings gave a wrong component. |
+| Total USD | 0.0324 | |
+
+- The order check worked as the rule says, but it made the Findings worse. In `re3-0102058886` the model named the exception (04:52:01) as both the mechanism and the trigger, and the check rejected this correct answer. The model did not find the shutdown line. It recorded 2 normal requests from 04:39 as the trigger, and passed.
+- An honest model has no way to pass if the log shows no earlier sign of the cause. If #94 rejects such a trigger, the Investigation can only end as inconclusive.
+- `re3-0874835358` reached the limit of 40 calls in both runs with Findings and in neither run before. That is a sign of a longer search, but it is 1 case.
+- The other 2 cases together cost USD 0.0106. Before Findings they cost 0.0105 and 0.0088.
+- The time check rejected 2 Findings that stated the time of the event and not the time of all cited lines. The model corrected each one in the next Step.
+- In both tests, all 19 turns that recorded a Finding had 1 call only.
 
 ---
 
