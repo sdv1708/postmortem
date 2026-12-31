@@ -122,8 +122,8 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] The order check compares the mechanism and the trigger together with the first symptom.
 - [x] A second paid test of the same 3 cases on commit `0237ff4`: USD 0.032. The model passed the order check with an unrelated early line.
 - [x] The owner decided on 2026-12-30: the order check rejects a late cause 1 time, then accepts it with the mark `late_cause`. This replaces the criterion "is rejected" of the ticket.
-- [ ] The owner approves a third paid test of the same 3 cases, estimate USD 0.03 to 0.06.
-- [ ] The owner approves a paid run on the 63 development cases, estimate USD 0.65 to 1.20.
+- [x] A third paid test of the same 3 cases on commit `55cb29e`: USD 0.029. After the 1 rejection, the model found a related earlier line.
+- [ ] The owner approves a paid run on the 63 development cases, estimate USD 0.59 to 1.17.
 
 ## Review
 - Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
@@ -176,6 +176,20 @@ Two runs from before Findings have the same 3 cases: `90-templates-test` (run A)
 - The other 2 cases together cost USD 0.0106. Before Findings they cost 0.0105 and 0.0088.
 - The time check rejected 2 Findings that stated the time of the event and not the time of all cited lines. The model corrected each one in the next Step.
 - In both tests, all 19 turns that recorded a Finding had 1 call only.
+
+### The third 3-case test (commit `55cb29e`)
+
+| Case | Steps, tool calls, USD | Result |
+| --- | --- | --- |
+| `re3-0102058886` | 22, 22, 0.0068 | Strict match, the same as in the 4 earlier runs |
+| `re3-0972449767` | 19, 19, 0.0110 | Correct component, wrong Fault Category, the same as in the 4 earlier runs |
+| `re3-0874835358` | 18, 33, 0.0108 | Wrong component. It did not reach the limit of 40 calls. |
+| Total USD | 0.0286 | |
+
+- In `re3-0102058886` the order check rejected the first hypothesis. The model then recorded the shutdown of `adservice` at 04:51:53.686, which is 1.2 seconds before the first failed request, and passed. It cited no unrelated line.
+- No answer has the mark `late_cause`, so no live model has used that path yet.
+- New limit: in `re3-0874835358` the mechanism and the symptoms have the same 2 Findings. The order check then compares a time with itself and always passes. #94 or #95 must decide if one Finding can prove both the cause and the effect.
+- The estimate for 63 cases multiplies the USD 0.47 of run B by the cost ratio of each test on these 3 cases: 2.49, 1.41, and 1.24. The mean ratio gives USD 0.81.
 
 ---
 
