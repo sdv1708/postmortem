@@ -111,7 +111,8 @@ The first 3 parts each have a statement and 1 Finding or more. Code takes the ci
 - An input with a wrong field, such as a source or a time that is not valid, is not a sent Finding. It counts as a call only.
 - A recorded Finding does not change.
 - The order check uses the times of the cited lines, not the times that the model states. The cause begins at the earliest Finding of the mechanism and the trigger, so later evidence of the same cause is allowed. For example, a service stops (the trigger), its caller fails (the symptom), and the service logs the reason after its restart (the mechanism).
-- One Finding can show both the mechanism and the symptom, for example an exception that is the only sign of the fault. The order check then proves nothing.
+- One Finding can show both the cause and a symptom. The order check ignores it as a sign of the cause if another cause Finding has a comparable time.
+- If no other cause Finding has a comparable time, the shared Finding counts. An exception that is the only sign of the fault therefore passes with no mark, but the check proves nothing about the order.
 - An amplifying condition can begin at any time, so the order check does not read it.
 - Each log with no known time zone has its own clock, and all known times share one clock. The order check rejects a cause only if it is later on each clock that the cause and the symptoms share. It skips a line with no time.
 - If they share no clock, the order is not known, and the check accepts it.

@@ -73,9 +73,10 @@ class FindingGate:
             self._rejected_order = True
             raise GateError(
                 f"The order check failed: {problem} The mechanism and the trigger are the cause."
-                " Correct the Findings of each role, or look for an earlier sign of the cause. If"
-                " the evidence shows none, send the hypothesis again, and the gate accepts it with"
-                " a mark. Do not cite a line that has no relation to the cause."
+                " A symptom is not an earlier sign of the cause. Correct the Findings of each role,"
+                " or look for an earlier sign of the cause. If the evidence shows none, send the"
+                " hypothesis again, and the gate accepts it with a mark. Do not cite a line that"
+                " has no relation to the cause."
             )
         return chain.model_copy(update={"late_cause": problem is not None})
 
@@ -86,7 +87,12 @@ class FindingGate:
 
     def _order_problem(self, causes: Sequence[str], symptoms: Sequence[str]) -> str | None:
         """Find a cause that begins after the symptoms on each clock that both have."""
-        cause, effect = self._starts(causes), self._starts(symptoms)
+        effect = self._starts(symptoms)
+        # A symptom is not an earlier sign of its own cause. It counts only if no other cause
+        # Finding has a comparable time.
+        cause = self._starts([id for id in causes if id not in symptoms])
+        if cause.keys().isdisjoint(effect):
+            cause = self._starts(causes)
         shared = [clock for clock in cause if clock in effect]
         if not shared or any(cause[clock] - effect[clock] <= _TOLERANCE for clock in shared):
             return None

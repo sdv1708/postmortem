@@ -62,7 +62,17 @@ latency           19.2 s       26.4 s       +7.2 s        +3.0 s to +11.6 s
 ## What this means for the next tickets
 
 1. **#94 (entailment)** must reject a healthy line as evidence of a cause. It must also see the role of a Finding, because a true statement can have the wrong role.
-2. **The order check** can ignore a Finding that is also a symptom when it looks for the start of the cause. This needs no model. It is not built.
+2. **The order check** now ignores a Finding that is also a symptom if another cause Finding has a comparable time. We made this change after the Sweep, so the numbers on this page do not include it.
+
+We sent the recorded Findings and hypotheses of this Sweep to the new check, with no model call. 3 of the 62 answers get another outcome:
+
+| Case | Outcome in the Sweep | Outcome now | Correct component |
+| --- | --- | --- | --- |
+| `re3-3812715354` | Passed after a rejection | Mark `late_cause` | Yes |
+| `re3-2702681058` | Passed | First rejection | No |
+| `re3-4129820402` | Passed | First rejection | No |
+
+No strict match gets another outcome. This does not show what the model would do after the 2 new rejections. 5 of the 6 answers that passed after a rejection still pass, because they use a healthy line, use another Finding of the same symptom, or change the symptoms. In 3 answers each cause Finding is also a symptom. They still pass with no mark, and all 3 have the wrong component.
 
 To run it again, from `backend/` (this costs about USD 0.50):
 

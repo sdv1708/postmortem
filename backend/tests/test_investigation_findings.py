@@ -337,6 +337,48 @@ def test_a_cause_with_no_part_before_the_symptom_is_rejected(restart, trigger):
     assert "at 2026-05-09T04:51:58Z, after the first symptom at 2026-05-09T04:51:54Z" in result.text
 
 
+@pytest.mark.parametrize(
+    "chain",
+    [
+        {"mechanism": ("exception", "ad-errors"), "symptoms": ("ad-errors",)},
+        {"mechanism": ("exception",), "trigger": ("ad-errors",), "symptoms": ("ad-errors",)},
+        # Each cause Finding is a symptom, but another symptom comes before it.
+        {"mechanism": ("exception",), "symptoms": ("ad-errors", "exception")},
+    ],
+)
+def test_a_symptom_is_not_an_earlier_sign_of_its_cause(restart, chain):
+    result, hypothesis = propose(restart, **chain)
+
+    assert hypothesis is None
+    assert "after the first symptom at 2026-05-09T04:51:54Z" in result.text
+    assert propose(restart, **chain)[1].causal_chain.late_cause
+
+
+@pytest.mark.parametrize(
+    "chain",
+    [
+        # One Finding is the only sign of the fault.
+        {"mechanism": ("ad-errors",)},
+        {"mechanism": ("ad-errors", "shutdown")},
+        {"mechanism": ("ad-errors",), "trigger": ("shutdown",)},
+    ],
+)
+def test_a_symptom_can_also_be_evidence_of_the_cause(restart, chain):
+    _, hypothesis = propose(restart, **chain, symptoms=("ad-errors",))
+
+    assert not hypothesis.causal_chain.late_cause
+
+
+def test_a_late_symptom_that_is_the_only_comparable_cause_is_rejected(make_tools):
+    tools = make_tools(db=b"no time\n2026-05-09T14:50:00Z WARN late\n", api=API_LOG)
+    record(tools, **ERRORS)
+    record(tools, "no-time", start=None, end=None, cited=("db:1",))
+    record(tools, "late", start="14:50:00", end="14:50:00", cited=("db:2",))
+
+    late = propose(tools, mechanism=("no-time", "late"), symptoms=("errors", "late"))
+    assert "order check" in late[0].text
+
+
 LATE = {"mechanism": ("exception",), "symptoms": ("ad-errors",)}
 
 

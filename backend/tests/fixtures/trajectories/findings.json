@@ -227,7 +227,7 @@
       },
       "results": [
         {
-          "text": "The order check failed: the first cause line with a comparable time is at 2026-05-09T14:33:40Z, after the first symptom at 2026-05-09T14:32:02Z. The mechanism and the trigger are the cause. Correct the Findings of each role, or look for an earlier sign of the cause. If the evidence shows none, send the hypothesis again, and the gate accepts it with a mark. Do not cite a line that has no relation to the cause.",
+          "text": "The order check failed: the first cause line with a comparable time is at 2026-05-09T14:33:40Z, after the first symptom at 2026-05-09T14:32:02Z. The mechanism and the trigger are the cause. A symptom is not an earlier sign of the cause. Correct the Findings of each role, or look for an earlier sign of the cause. If the evidence shows none, send the hypothesis again, and the gate accepts it with a mark. Do not cite a line that has no relation to the cause.",
           "is_error": true
         }
       ],
