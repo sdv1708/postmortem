@@ -2,7 +2,7 @@
 
 A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. Code scores each answer, and no model takes part in the score. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
 
-Results: [the first full Sweep of RE3](benchmarks/re3-gpt-6-luna.md), [the Sweep after intake](benchmarks/re3-gpt-6-luna-after-89.md), [the Baseline Chain](benchmarks/re3-baseline-chain.md), [the long-evidence set](benchmarks/long-evidence-gpt-6-luna.md), and [the Sweep with Log Templates](benchmarks/log-templates-gpt-6-luna.md).
+Results: [the first full Sweep of RE3](benchmarks/re3-gpt-6-luna.md), [the Sweep after intake](benchmarks/re3-gpt-6-luna-after-89.md), [the Baseline Chain](benchmarks/re3-baseline-chain.md), [the long-evidence set](benchmarks/long-evidence-gpt-6-luna.md), [the Sweep with Log Templates](benchmarks/log-templates-gpt-6-luna.md), and [the Sweep with Findings](benchmarks/findings-gpt-6-luna.md).
 
 ## Get the data
 

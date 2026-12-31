@@ -123,7 +123,8 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] A second paid test of the same 3 cases on commit `0237ff4`: USD 0.032. The model passed the order check with an unrelated early line.
 - [x] The owner decided on 2026-12-30: the order check rejects a late cause 1 time, then accepts it with the mark `late_cause`. This replaces the criterion "is rejected" of the ticket.
 - [x] A third paid test of the same 3 cases on commit `55cb29e`: USD 0.029. After the 1 rejection, the model found a related earlier line.
-- [ ] The owner approves a paid run on the 63 development cases, estimate USD 0.59 to 1.17.
+- [x] The owner approved a paid run on the 63 development cases. It cost USD 0.505 (`docs/benchmarks/findings-gpt-6-luna.md`).
+- [ ] Follow-up, not built: when the order check looks for the start of the cause, it ignores a Finding that is also a symptom.
 
 ## Review
 - Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
