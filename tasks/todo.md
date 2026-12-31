@@ -121,7 +121,8 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [x] A paid test of 3 cases on commit `b72b897`: USD 0.057. It found a defect in the order check.
 - [x] The order check compares the mechanism and the trigger together with the first symptom.
 - [x] A second paid test of the same 3 cases on commit `0237ff4`: USD 0.032. The model passed the order check with an unrelated early line.
-- [ ] The owner decides what the order check does if the evidence shows no earlier sign of the cause.
+- [x] The owner decided on 2026-12-30: the order check rejects a late cause 1 time, then accepts it with the mark `late_cause`. This replaces the criterion "is rejected" of the ticket.
+- [ ] The owner approves a third paid test of the same 3 cases, estimate USD 0.03 to 0.06.
 - [ ] The owner approves a paid run on the 63 development cases, estimate USD 0.65 to 1.20.
 
 ## Review
@@ -133,8 +134,12 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - A review attacked the new order rule with 45,000 random chains and found no difference from the rule text. It found 2 defects, which are now fixed: the message was false for a null trigger or a trigger with no comparable time, and no test covered 2 logs with no zone.
 - Known limits of the order rule:
   - A late mechanism passes with any early line as its trigger. The old rule rejected this. #94 must judge if the lines support the statement.
-  - A late mechanism fails if its true trigger has no time, or has no known zone. The code cannot compare such a line.
-  - A cause that a log writes only when it ends, such as a slow query, can fail.
+  - A late mechanism gets the mark `late_cause` if its true trigger has no time, or has no known zone. The code cannot compare such a line.
+  - A cause that a log writes only when it ends, such as a slow query, can get the mark too.
+- A review attacked the mark `late_cause` and found no late cause that passes with no mark. Known limits:
+  - 2 late causes in one turn end the Investigation with the mark, before the model reads the rejection. The gate does not know the turn.
+  - If the rejection uses the last call or the last second, the Investigation is inconclusive.
+  - An unrelated early line gives a chain with no mark. Only #94 can find this.
 - For #94: the gate does not read the statement. `FindingGate.record` is the place for the entailment check.
 - For #95: the order check compares the cause with the symptoms. It does not compare the trigger with the mechanism, so a trigger after the symptoms passes if the mechanism is early.
 - For #96: `Trajectory.findings` holds the recorded Findings in order.
@@ -166,7 +171,7 @@ Two runs from before Findings have the same 3 cases: `90-templates-test` (run A)
 | Total USD | 0.0324 | |
 
 - The order check worked as the rule says, but it made the Findings worse. In `re3-0102058886` the model named the exception (04:52:01) as both the mechanism and the trigger, and the check rejected this correct answer. The model did not find the shutdown line. It recorded 2 normal requests from 04:39 as the trigger, and passed.
-- An honest model has no way to pass if the log shows no earlier sign of the cause. If #94 rejects such a trigger, the Investigation can only end as inconclusive.
+- An honest model had no way to pass if the log shows no earlier sign of the cause. The mark `late_cause` now gives it one.
 - `re3-0874835358` reached the limit of 40 calls in both runs with Findings and in neither run before. That is a sign of a longer search, but it is 1 case.
 - The other 2 cases together cost USD 0.0106. Before Findings they cost 0.0105 and 0.0088.
 - The time check rejected 2 Findings that stated the time of the event and not the time of all cited lines. The model corrected each one in the next Step.

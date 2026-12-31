@@ -105,7 +105,7 @@ The first 3 parts each have a statement and 1 Finding or more. Code takes the ci
 | Citation check | A Finding with a cited line that does not exist |
 | Time check | A Finding whose start is not the time of its earliest cited line, or whose end is not the time of its latest one. The tolerance is 1 s. If no cited line has a time, both must be null. |
 | Finding check | A hypothesis that names a Finding which is not recorded |
-| Order check | A hypothesis whose cause begins more than 1 s after the first symptom. The cause is the mechanism and the trigger together. |
+| Order check | The first hypothesis whose cause begins more than 1 s after the first symptom. The cause is the mechanism and the trigger together. |
 
 - A rejection names the check and says what to fix. It shows no example of a valid input. The Investigator can send a rejected Finding again 2 times with the same id. After that, the gate rejects each Finding with this id. A new id is a new Finding, and the limit of 40 calls still applies.
 - An input with a wrong field, such as a source or a time that is not valid, is not a sent Finding. It counts as a call only.
@@ -115,6 +115,7 @@ The first 3 parts each have a statement and 1 Finding or more. Code takes the ci
 - An amplifying condition can begin at any time, so the order check does not read it.
 - Each log with no known time zone has its own clock, and all known times share one clock. The order check rejects a cause only if it is later on each clock that the cause and the symptoms share. It skips a line with no time.
 - If they share no clock, the order is not known, and the check accepts it.
+- The order check rejects 1 time in an Investigation, so that the Investigator looks for an earlier sign of the cause. If the next hypothesis also has a late cause, the gate accepts it and sets `late_cause` in the causal chain. The printed result and the trace page then show that the order is not supported. A log can show a cause only after its symptoms, and the Investigator must not need an unrelated line to pass.
 - The order check does not judge the roles. If one part of the cause is early, a late mechanism or a late trigger passes, also if the early line has no relation to the fault.
 - The Trajectory holds the recorded Findings, also when the Investigation has no hypothesis.
 

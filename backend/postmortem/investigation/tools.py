@@ -106,8 +106,8 @@ _ROLES = (
     " The causal_chain gives each Finding its role. mechanism: how the fault causes the failure."
     " trigger: the event that started the mechanism, or null if the evidence shows none."
     " amplifying_conditions: what made the failure worse or longer, or an empty list."
-    " symptoms: the Findings that show the failure. The mechanism or the trigger must begin"
-    " before the first symptom, or at the same time."
+    " symptoms: the Findings that show the failure. If no Finding of the mechanism or the trigger"
+    " begins before the first symptom, look for an earlier sign of the cause."
 )
 _UNCERTAIN = "Some lines have no known time zone. Their times are read as UTC."
 _Start = Annotated[
@@ -412,8 +412,8 @@ class InvestigationTools:
     def _propose(self, proposal: Any) -> Hypothesis:
         values = proposal.model_dump()
         if self.features.findings:
-            chain = CausalChain.model_validate(values["causal_chain"])
-            values["cited_lines"] = self._gate.check(chain)
+            chain = self._gate.check(CausalChain.model_validate(values["causal_chain"]))
+            values.update(causal_chain=chain, cited_lines=self._gate.cited_lines(chain))
         else:
             for cited in proposal.cited_lines:
                 self._check_line(cited.source, cited.line)

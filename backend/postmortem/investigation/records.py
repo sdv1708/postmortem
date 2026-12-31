@@ -83,6 +83,8 @@ class CausalChain(Record):
     amplifying_conditions: tuple[CausalFactor, ...]
     # The ids of the Findings that show the effect.
     symptoms: tuple[str, ...]
+    # True if no cited line with a comparable time shows the cause before the first symptom.
+    late_cause: bool = False
 
     @property
     def factors(self) -> list[tuple[str, CausalFactor]]:

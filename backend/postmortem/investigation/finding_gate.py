@@ -31,6 +31,7 @@ class FindingGate:
         # The cited lines of each recorded Finding that have a time.
         self._timed: dict[str, list[EvidenceLine]] = {}
         self._rejections: Counter[str] = Counter()
+        self._rejected_order = False
 
     @property
     def findings(self) -> tuple[Finding, ...]:
@@ -54,11 +55,12 @@ class FindingGate:
         self._recorded[finding.id] = finding
         self._timed[finding.id] = timed
 
-    def check(self, chain: CausalChain) -> tuple[CitedLine, ...]:
-        """Check that the Findings and their order support the chain. Return their cited lines."""
-        causes = (id for _, factor in chain.factors for id in factor.findings)
-        used = dict.fromkeys((*causes, *chain.symptoms))
-        unknown = [id for id in used if id not in self._recorded]
+    def check(self, chain: CausalChain) -> CausalChain:
+        """Check the Findings of the chain and their order. Mark a late cause.
+
+        The first late cause of an Investigation is an error.
+        """
+        unknown = [id for id in _used(chain) if id not in self._recorded]
         if unknown:
             raise GateError(
                 f"The finding check failed: no Finding {' or '.join(unknown)} is recorded."
@@ -66,21 +68,33 @@ class FindingGate:
                 " record the Finding first."
             )
         parts = (factor.findings for role, factor in chain.factors if role in _CAUSES)
-        self._check_order([id for part in parts for id in part], chain.symptoms)
-        cited = (line for id in used for line in self._recorded[id].cited_lines)
+        problem = self._order_problem([id for part in parts for id in part], chain.symptoms)
+        if problem and not self._rejected_order:
+            self._rejected_order = True
+            raise GateError(
+                f"The order check failed: {problem} The mechanism and the trigger are the cause."
+                " Correct the Findings of each role, or look for an earlier sign of the cause. If"
+                " the evidence shows none, send the hypothesis again, and the gate accepts it with"
+                " a mark. Do not cite a line that has no relation to the cause."
+            )
+        return chain.model_copy(update={"late_cause": problem is not None})
+
+    def cited_lines(self, chain: CausalChain) -> tuple[CitedLine, ...]:
+        """The cited lines of each Finding in a checked chain."""
+        cited = (line for id in _used(chain) for line in self._recorded[id].cited_lines)
         return tuple(dict.fromkeys(cited))
 
-    def _check_order(self, causes: Sequence[str], symptoms: Sequence[str]) -> None:
-        """Reject a cause that begins after the symptoms on each clock that both have."""
+    def _order_problem(self, causes: Sequence[str], symptoms: Sequence[str]) -> str | None:
+        """Find a cause that begins after the symptoms on each clock that both have."""
         cause, effect = self._starts(causes), self._starts(symptoms)
         shared = [clock for clock in cause if clock in effect]
-        if shared and all(cause[clock] - effect[clock] > _TOLERANCE for clock in shared):
-            begins, fails = format_time(cause[shared[0]]), format_time(effect[shared[0]])
-            raise GateError(
-                "The order check failed: the first cause line with a comparable time is at"
-                f" {begins}, after the first symptom at {fails}. The mechanism and the trigger are"
-                " the cause. Record an earlier sign of it, or correct the Findings of each role."
-            )
+        if not shared or any(cause[clock] - effect[clock] <= _TOLERANCE for clock in shared):
+            return None
+        begins, fails = format_time(cause[shared[0]]), format_time(effect[shared[0]])
+        return (
+            f"the first cause line with a comparable time is at {begins}, after the first"
+            f" symptom at {fails}."
+        )
 
     def _starts(self, ids: Sequence[str]) -> dict[str | None, datetime]:
         """The earliest time on each clock. A log with no known zone has its own clock."""
@@ -107,6 +121,12 @@ class FindingGate:
             for line in self._store.fetch(cited.source, cited.line, cited.line)
         )
         return sorted((line for line in lines if line.time), key=lambda line: line.time)
+
+
+def _used(chain: CausalChain) -> dict[str, None]:
+    """The id of each Finding in the chain, once and in order."""
+    causes = (id for _, factor in chain.factors for id in factor.findings)
+    return dict.fromkeys((*causes, *chain.symptoms))
 
 
 def missing_line(source: str, number: int, count: int) -> str | None:

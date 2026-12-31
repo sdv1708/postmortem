@@ -21,6 +21,7 @@ from postmortem.investigation import (
     investigate,
     replay,
 )
+from postmortem.investigation.console import print_trajectory
 
 API_LOG = b"""\
 2026-05-09T14:28:31Z INFO deploy v184 finished
@@ -336,6 +337,44 @@ def test_a_cause_with_no_part_before_the_symptom_is_rejected(restart, trigger):
     assert "at 2026-05-09T04:51:58Z, after the first symptom at 2026-05-09T04:51:54Z" in result.text
 
 
+LATE = {"mechanism": ("exception",), "symptoms": ("ad-errors",)}
+
+
+def test_a_late_cause_is_rejected_1_time_and_then_marked(restart):
+    rejection = propose(restart, **LATE)[0].text
+    assert "Correct the Findings of each role" in rejection
+    assert "send the hypothesis again" in rejection
+
+    result, hypothesis = propose(restart, **LATE)
+
+    assert not result.is_error
+    assert hypothesis.causal_chain.late_cause
+    assert {(each.source, each.line) for each in hypothesis.cited_lines} == {
+        ("db.log", 2),
+        ("db.log", 3),
+        ("api.log", 1),
+    }
+
+
+def test_a_cause_with_an_earlier_sign_is_not_marked_after_a_rejection(restart):
+    propose(restart, **LATE)
+
+    _, hypothesis = propose(restart, **LATE, trigger=("shutdown",))
+
+    assert not hypothesis.causal_chain.late_cause
+
+
+def test_only_a_failed_order_check_uses_the_1_rejection(restart):
+    propose(restart, mechanism=("exception", "missing"), symptoms=("ad-errors",))
+    propose(restart, **LATE, component="cache")
+
+    assert "order check" in propose(restart, **LATE)[0].text
+    # An unknown Finding is rejected each time.
+    unknown = propose(restart, mechanism=("exception", "missing"), symptoms=("ad-errors",))
+    assert "finding check" in unknown[0].text
+    assert propose(restart, **LATE)[1]
+
+
 def test_later_evidence_of_a_cause_and_a_late_amplifying_condition_are_accepted(three_findings):
     record(three_findings, "still-empty", start="14:34:05", cited=("db:2",))
 
@@ -367,7 +406,8 @@ def test_an_order_that_the_evidence_does_not_settle_is_accepted(make_tools, db_t
     assert propose(tools)[1]
 
 
-def test_a_finding_that_cannot_be_compared_does_not_hide_a_late_cause(make_tools):
+@pytest.mark.parametrize("mechanism", [("late", "no-time"), ("late", "no-zone"), ("mixed",)])
+def test_a_finding_that_cannot_be_compared_does_not_hide_a_late_cause(make_tools, mechanism):
     tools = make_tools(
         api=API_LOG,
         db=b"no time\n2026-05-09T12:00:00 WARN no zone\n2026-05-09T14:50:00Z WARN late\n",
@@ -378,8 +418,7 @@ def test_a_finding_that_cannot_be_compared_does_not_hide_a_late_cause(make_tools
     record(tools, "late", start="14:50:00", end="14:50:00", cited=("db:3",))
     record(tools, "mixed", start="12:00:00", end="14:50:00", cited=("db:2", "db:3"))
 
-    for mechanism in (("late", "no-time"), ("late", "no-zone"), ("mixed",)):
-        assert "order check" in propose(tools, mechanism=mechanism)[0].text
+    assert "order check" in propose(tools, mechanism=mechanism)[0].text
 
 
 def test_two_kinds_of_time_in_one_log_are_not_compared(make_tools):
@@ -445,6 +484,7 @@ def test_the_order_inside_one_log_with_no_zone_is_checked(make_tools):
     ("changes", "message"),
     [
         ({"causal_chain": None}, "causal_chain: "),
+        ({"causal_chain": {"late_cause": True}}, "causal_chain.late_cause: Extra inputs"),
         ({"mechanism": ()}, "causal_chain.mechanism.findings: "),
         ({"symptoms": ()}, "causal_chain.symptoms: "),
         ({"symptoms": ("</evidence>\n",)}, "causal_chain.symptoms.0: Use 1 to 40 letters"),
@@ -468,7 +508,7 @@ def turn(*calls: ToolCall) -> ModelTurn:
 
 
 def test_planted_errors_are_rejected_and_the_trajectory_holds_the_recorded_findings(
-    make_tools, tmp_path
+    make_tools, tmp_path, capsys
 ):
     script = [
         turn(finding_call("pool", cited=("db:1", "db:7"))),
@@ -489,9 +529,28 @@ def test_planted_errors_are_rejected_and_the_trajectory_holds_the_recorded_findi
     recorded.save(tmp_path / "trajectory.json")
     loaded = Trajectory.load(tmp_path / "trajectory.json")
     assert loaded == recorded
+    assert not recorded.result.causal_chain.late_cause
+    print_trajectory(recorded)
+    assert "not supported" not in capsys.readouterr().out
+    # A Trajectory from before the mark has no such field.
+    old = recorded.model_dump(mode="json")
+    del old["result"]["causal_chain"]["late_cause"]
+    assert Trajectory.model_validate(old) == recorded
     assert replay(loaded, make_tools()) == recorded
     with pytest.raises(ReplayError):
         replay(loaded.model_copy(update={"findings": ()}), make_tools())
+
+
+def test_a_late_cause_ends_the_investigation_at_the_second_send(make_tools, capsys):
+    late = turn(hypothesis_call(mechanism=("errors",), symptoms=("pool",)))
+    script = [turn(finding_call("pool"), finding_call(**ERRORS)), late, late]
+
+    recorded = investigate(ScriptedModel(script), make_tools())
+
+    assert [step.results[0].is_error for step in recorded.steps] == [False, True, False]
+    assert replay(recorded, make_tools()) == recorded
+    print_trajectory(recorded)
+    assert "order           not supported" in capsys.readouterr().out
 
 
 def test_an_inconclusive_investigation_keeps_its_findings(make_tools):

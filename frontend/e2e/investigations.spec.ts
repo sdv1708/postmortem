@@ -91,6 +91,22 @@ test("follows a causal chain to its findings", async ({ page }) => {
   }
 });
 
+test("marks a cause that begins after the first symptom", async ({ page }) => {
+  await page.goto("/investigations/findings");
+  const result = page.getByRole("region", { name: "Result" });
+  await expect(result).toContainText("SymptomsF2");
+  await expect(result).not.toContainText("Order not supported");
+
+  await page.route(`${LIST}/findings`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.result.causal_chain.late_cause = true;
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(result).toContainText("Order not supported");
+});
+
 test("folds a long output and shows an inconclusive reason", async ({ page }) => {
   await page.goto("/investigations/no-conclusion");
   await expect(page.getByRole("region", { name: "Result" })).toContainText(

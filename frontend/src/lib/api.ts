@@ -561,6 +561,8 @@ export interface CausalChain {
   trigger: RecordedFactor | null;
   amplifying_conditions: RecordedFactor[];
   symptoms: string[];
+  // True if no cited line with a comparable time shows the cause before the first symptom.
+  late_cause: boolean;
 }
 
 export interface RecordedHypothesis {

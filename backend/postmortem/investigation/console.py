@@ -88,6 +88,8 @@ def print_trajectory(trajectory: Trajectory) -> None:
             for role, factor in chain.factors:
                 print(f"  {role:<14}  {factor.statement} ({', '.join(factor.findings)})")
             print(f"  symptoms        {', '.join(chain.symptoms)}")
+            if chain.late_cause:
+                print("  order           not supported: no comparable time shows the cause first")
     else:
         failed = isinstance(result, Failed)
         print(f"Result: {'Failed' if failed else 'Inconclusive'} Investigation")

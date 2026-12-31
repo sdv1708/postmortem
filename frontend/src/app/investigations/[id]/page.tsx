@@ -166,6 +166,12 @@ function Chain({ chain }: { chain: CausalChain }) {
           </span>
         </Field>
       ))}
+      {chain.late_cause && (
+        <Field label="Order not supported">
+          No cited line with a comparable time shows the cause before the first symptom. Check if
+          this cause is correct.
+        </Field>
+      )}
     </dl>
   );
 }
