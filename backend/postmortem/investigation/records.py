@@ -59,12 +59,49 @@ class CitedLine(Record):
     line: int
 
 
+class Finding(Record):
+    """A cited observation that passed the code checks of the Finding Gate."""
+
+    id: str
+    statement: str
+    # The times of the first and the last cited line. None if no cited line has a time.
+    start: AwareDatetime | None
+    end: AwareDatetime | None
+    cited_lines: tuple[CitedLine, ...]
+
+
+class CausalFactor(Record):
+    """A part of the cause, with the ids of the Findings that show it."""
+
+    statement: str
+    findings: tuple[str, ...]
+
+
+class CausalChain(Record):
+    mechanism: CausalFactor
+    trigger: CausalFactor | None
+    amplifying_conditions: tuple[CausalFactor, ...]
+    # The ids of the Findings that show the effect.
+    symptoms: tuple[str, ...]
+    # True if no cited line with a comparable time shows the cause before the first symptom.
+    late_cause: bool = False
+
+    @property
+    def factors(self) -> list[tuple[str, CausalFactor]]:
+        """The role and the content of each part that has a statement."""
+        amplifying = (("amplifying", each) for each in self.amplifying_conditions)
+        parts = (("mechanism", self.mechanism), ("trigger", self.trigger), *amplifying)
+        return [(role, factor) for role, factor in parts if factor]
+
+
 class Hypothesis(Record):
     component: str
     fault_category: FaultCategory
     onset_time: AwareDatetime
     statement: str
     cited_lines: tuple[CitedLine, ...]
+    # None if the Investigator had no Finding tool.
+    causal_chain: CausalChain | None = None
 
 
 class ToolCall(Record):
@@ -158,7 +195,8 @@ class Limits(Record):
 class Features(Record):
     """The switches of the optional parts of the Investigator."""
 
-    log_templates: bool = False
+    log_templates: bool = Field(default=False, description="add the Log Template tool")
+    findings: bool = Field(default=False, description="add the Finding tool and its gate")
 
 
 class Inconclusive(Record):
@@ -177,6 +215,7 @@ class Trajectory(FileRecord):
     # An older file has no switches.
     features: Features = Features()
     steps: tuple[Step, ...] = Field(min_length=1)
+    findings: tuple[Finding, ...] = ()
     result: Hypothesis | Inconclusive | Failed
 
     @property

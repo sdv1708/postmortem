@@ -4,7 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import { api, type Investigation, type InvestigationStep } from "@/lib/api";
+import {
+  api,
+  type CausalChain,
+  type CitedLine,
+  type Finding,
+  type Investigation,
+  type InvestigationStep,
+} from "@/lib/api";
 import {
   formatCategory,
   formatDuration,
@@ -52,6 +59,7 @@ export default function InvestigationPage() {
         <>
           <Totals investigation={data} />
           <Result investigation={data} />
+          {data.findings.length > 0 && <Findings findings={data.findings} />}
           <Steps steps={data.steps} />
         </>
       )}
@@ -123,19 +131,90 @@ function Result({ investigation }: { investigation: Investigation }) {
               </Field>
               <div className="sm:col-span-3">
                 <Field label="Cited lines (source and line number)">
-                  <span className="flex flex-wrap gap-2">
-                    {investigation.result.cited_lines.map(({ source, line }, index) => (
-                      <span key={index} className="cite h-auto min-h-[18px] break-all">
-                        {source}:{line}
-                      </span>
-                    ))}
-                  </span>
+                  <CitedLines lines={investigation.result.cited_lines} />
                 </Field>
               </div>
             </dl>
+            {investigation.result.causal_chain && (
+              <Chain chain={investigation.result.causal_chain} />
+            )}
           </>
         )}
       </div>
+    </section>
+  );
+}
+
+function Chain({ chain }: { chain: CausalChain }) {
+  const parts = [
+    { role: "Failure mechanism", ...chain.mechanism },
+    ...(chain.trigger ? [{ role: "Trigger", ...chain.trigger }] : []),
+    ...chain.amplifying_conditions.map((factor) => ({ role: "Amplifying condition", ...factor })),
+    { role: "Symptoms", statement: null, findings: chain.symptoms },
+  ];
+  return (
+    <dl aria-label="Causal chain" className="space-y-4 border-t border-stone-200 pt-5">
+      {parts.map(({ role, statement, findings }, index) => (
+        <Field key={index} label={role}>
+          {statement && <span className="mr-2">{statement}</span>}
+          <span className="inline-flex flex-wrap gap-2 align-middle">
+            {findings.map((id, position) => (
+              <a key={position} href={`#finding-${id}`} className="cite hover:border-ink-700">
+                {id}
+              </a>
+            ))}
+          </span>
+        </Field>
+      ))}
+      {chain.late_cause && (
+        <Field label="Order not supported">
+          No cited line with a comparable time shows the cause before the first symptom. Check if
+          this cause is correct.
+        </Field>
+      )}
+    </dl>
+  );
+}
+
+function CitedLines({ lines }: { lines: CitedLine[] }) {
+  return (
+    <span className="flex flex-wrap gap-2">
+      {lines.map(({ source, line }, index) => (
+        <span key={index} className="cite h-auto min-h-[18px] break-all">
+          {source}:{line}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Findings({ findings }: { findings: Finding[] }) {
+  return (
+    <section aria-labelledby="findings" className="space-y-3">
+      <div>
+        <h2 id="findings" className="section-title">
+          Findings
+        </h2>
+        <p className="mt-1 max-w-prose text-sm text-stone-600">
+          Observations that the model recorded. Code checked that each cited line exists, and that
+          the times agree with the lines. No check reads the statement.
+        </p>
+      </div>
+      {/* overflow-hidden would cancel the scroll margin of the first Finding. */}
+      <ol className="card divide-y divide-stone-200 overflow-clip">
+        {findings.map(({ id, statement, start, end, cited_lines }) => (
+          <li
+            key={id}
+            id={`finding-${id}`}
+            className="scroll-mt-20 space-y-2 px-5 py-4 transition-colors target:bg-ink-50"
+          >
+            <h3 className="break-all font-mono text-sm font-medium text-stone-900">{id}</h3>
+            <p className="max-w-prose break-words text-sm text-stone-900">{statement}</p>
+            <p className="meta">{start ? `${start} to ${end}` : "The cited lines have no time"}</p>
+            <CitedLines lines={cited_lines} />
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }

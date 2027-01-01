@@ -2,7 +2,7 @@
 
 A scenario is one failure case with its evidence and its ground truth. The Investigator reads the evidence. Only the scorer reads the ground truth. Code scores each answer, and no model takes part in the score. The decisions are in [ADR 0050](adr/0050-headline-metric-typed-fields-scored-by-code.md) (the gold fields) and [ADR 0051](adr/0051-first-scope-logs-only-on-rcaeval-re3.md) (the data).
 
-Results: [the first full Sweep of RE3](benchmarks/re3-gpt-6-luna.md), [the Sweep after intake](benchmarks/re3-gpt-6-luna-after-89.md), [the Baseline Chain](benchmarks/re3-baseline-chain.md), [the long-evidence set](benchmarks/long-evidence-gpt-6-luna.md), and [the Sweep with Log Templates](benchmarks/log-templates-gpt-6-luna.md).
+Results: [the first full Sweep of RE3](benchmarks/re3-gpt-6-luna.md), [the Sweep after intake](benchmarks/re3-gpt-6-luna-after-89.md), [the Baseline Chain](benchmarks/re3-baseline-chain.md), [the long-evidence set](benchmarks/long-evidence-gpt-6-luna.md), [the Sweep with Log Templates](benchmarks/log-templates-gpt-6-luna.md), and [the Sweep with Findings](benchmarks/findings-gpt-6-luna.md).
 
 ## Get the data
 
@@ -117,7 +117,7 @@ An answer file holds what one system concludes about one scenario. The best hypo
 }
 ```
 
-For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields. The matches do not use `statement` or `cited_lines`. The gold line recall uses `cited_lines`.
+For an Inconclusive Investigation, `inconclusive` is `{"reason": "..."}`. The list can then hold its best-supported hypotheses. Each hypothesis needs all 5 fields. It can also have a [`causal_chain`](investigation.md#findings). The matches do not use `statement` or `cited_lines`. The gold line recall uses `cited_lines`.
 
 | Column | Name in the JSON file | An answer counts when |
 | --- | --- | --- |
@@ -149,7 +149,7 @@ A version file names a configuration: the model of each role, and the feature sw
 ```
 
 - `versions/` holds the version files. Each model needs an entry in `backend/models.json`. The endpoint and the key come from the [settings](investigation.md#live-model).
-- `features` holds the [switches of the Investigator](investigation.md#optional-tools), such as `{ "log_templates": true }` in `versions/gpt-6-luna-templates.json`. A switch that is absent is off. The restart rule and the Baseline Chain have no switches.
+- `features` holds the [switches of the Investigator](investigation.md#optional-tools), such as `{ "log_templates": true }` in `versions/gpt-6-luna-templates.json`. `versions/gpt-6-luna-findings.json` also has `findings`. A switch that is absent is off. The restart rule and the Baseline Chain have no switches.
 - `versions/restart-rule.json` is a baseline with no model. See [the restart shortcut](#known-limit-the-restart-shortcut).
 - `versions/baseline-chain.json` and `versions/baseline-chain-cut.json` run the old chain. See [The Baseline Chain](#the-baseline-chain).
 - The scenarios come from `--set FILE`, or from `--id ID` one or more times. `--repeats` is the number of Investigations for each scenario (default 1).

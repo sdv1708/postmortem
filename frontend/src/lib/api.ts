@@ -535,12 +535,43 @@ export function isRetrievalBudgetExceededDetail(
   );
 }
 
+export interface CitedLine {
+  source: string;
+  line: number;
+}
+
+// A cited observation that passed the code checks of the Finding Gate.
+export interface Finding {
+  id: string;
+  statement: string;
+  // Null if no cited line has a time.
+  start: string | null;
+  end: string | null;
+  cited_lines: CitedLine[];
+}
+
+// A part of the cause, with the ids of its Findings.
+export interface RecordedFactor {
+  statement: string;
+  findings: string[];
+}
+
+export interface CausalChain {
+  mechanism: RecordedFactor;
+  trigger: RecordedFactor | null;
+  amplifying_conditions: RecordedFactor[];
+  symptoms: string[];
+  // True if no cited line with a comparable time shows the cause before the first symptom.
+  late_cause: boolean;
+}
+
 export interface RecordedHypothesis {
   component: string;
   fault_category: string;
   onset_time: string;
   statement: string;
-  cited_lines: Array<{ source: string; line: number }>;
+  cited_lines: CitedLine[];
+  causal_chain: CausalChain | null;
 }
 
 export type InvestigationSummary = {
@@ -571,6 +602,7 @@ export interface InvestigationStep {
 export type Investigation = InvestigationSummary & {
   limits: { tool_calls: number; seconds: number };
   steps: InvestigationStep[];
+  findings: Finding[];
 };
 
 export interface InvestigationList {

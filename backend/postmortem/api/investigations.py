@@ -64,4 +64,9 @@ def get_investigation(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, f"{path.name} is not a valid Trajectory file"
         ) from None
-    return InvestigationRead(**summary, limits=trajectory.limits, steps=trajectory.steps)
+    return InvestigationRead(
+        **summary,
+        limits=trajectory.limits,
+        steps=trajectory.steps,
+        findings=trajectory.findings,
+    )

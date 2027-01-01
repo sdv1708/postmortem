@@ -2,18 +2,39 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..evidence import EvidenceStore, SourceSummary
-from .records import Failed, Features, Hypothesis, ModelCall, ToolResult, Trajectory
+from ..evidence import EvidenceStore, SourceSummary, format_time
+from .records import (
+    CitedLine,
+    Failed,
+    Features,
+    Finding,
+    Hypothesis,
+    ModelCall,
+    ToolResult,
+    Trajectory,
+)
 from .tools import EVIDENCE_TAGS, InvestigationTools
 
 _SHORT_LINES = 3
 _SHORT_CHARS = 160
+
+
+def add_switches(parser: argparse.ArgumentParser) -> None:
+    """Add one option for each switch of the Investigator."""
+    for name, field in Features.model_fields.items():
+        option = f"--{name.replace('_', '-')}"
+        parser.add_argument(option, action="store_true", help=field.description)
+
+
+def features_of(options: argparse.Namespace) -> Features:
+    return Features.model_validate(options, from_attributes=True)
 
 
 @contextmanager
@@ -62,19 +83,36 @@ def print_trajectory(trajectory: Trajectory) -> None:
         print(f"  fault category  {result.fault_category}")
         print(f"  onset time      {result.onset_time.isoformat()}")
         print(f"  statement       {result.statement}")
-        cited = ", ".join(f"{cited.source}:{cited.line}" for cited in result.cited_lines)
-        print(f"  cited lines     {cited}")
+        print(f"  cited lines     {_cited(result.cited_lines)}")
+        if chain := result.causal_chain:
+            for role, factor in chain.factors:
+                print(f"  {role:<14}  {factor.statement} ({', '.join(factor.findings)})")
+            print(f"  symptoms        {', '.join(chain.symptoms)}")
+            if chain.late_cause:
+                print("  order           not supported: no comparable time shows the cause first")
     else:
         failed = isinstance(result, Failed)
         print(f"Result: {'Failed' if failed else 'Inconclusive'} Investigation")
         if failed:
             print(f"  code            {result.code}")
         print(f"  reason          {result.reason}")
+    if trajectory.findings:
+        print("Findings", *map(_finding, trajectory.findings), sep="\n")
     steps = _count(len(trajectory.steps), "Step")
     calls = _count(trajectory.tool_call_count, "tool call")
     print(f"{steps}, {calls}, {trajectory.duration_s:.1f} s")
     if trajectory.model_calls:
         print(f"{_count(len(trajectory.model_calls), 'model call')}, USD {trajectory.cost_usd:f}")
+
+
+def _finding(finding: Finding) -> str:
+    start, end = format_time(finding.start), format_time(finding.end)
+    time = f"{start} to {end}" if finding.start else "no time"
+    return f"  {finding.id}  {time}  {finding.statement} ({_cited(finding.cited_lines)})"
+
+
+def _cited(lines: Sequence[CitedLine]) -> str:
+    return ", ".join(f"{cited.source}:{cited.line}" for cited in lines)
 
 
 def _model_call(call: ModelCall) -> str:

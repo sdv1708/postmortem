@@ -178,9 +178,9 @@ def test_run_does_not_replace_its_own_script(run, tmp_path):
     assert script.read_text() == Path(SCRIPT).read_text()
 
 
-@pytest.mark.parametrize("name", ["deploy-ambiguity.json", "no-conclusion.json", "rate-limited.json"])
+@pytest.mark.parametrize("name", ["deploy-ambiguity", "findings", "no-conclusion", "rate-limited"])
 def test_the_recorded_fixtures_still_replay(run, name):
-    code, _, err = run("replay", str(BACKEND / "tests/fixtures/trajectories" / name), *LOGS)
+    code, _, err = run("replay", str(BACKEND / "tests/fixtures/trajectories" / f"{name}.json"), *LOGS)
 
     assert (code, err) == (0, "")
 
@@ -195,7 +195,7 @@ def test_a_scripted_investigation_uses_the_template_tool_and_replays(run, tmp_pa
     assert re.search(r"^Result: RCA Hypothesis$", out, re.M)
     assert "error:" not in out
     saved = json.loads((tmp_path / "saved.json").read_text())
-    assert saved["features"] == {"log_templates": True}
+    assert saved["features"] == {"log_templates": True, "findings": False}
     # The replay reads the switch from the Trajectory.
     assert run("replay", "saved.json", *LOGS)[0] == 0
 
@@ -206,3 +206,34 @@ def test_the_template_tool_does_not_exist_without_its_switch(run):
     _, out, _ = run("run", script, *LOGS)
 
     assert "The tool 'templates_list' does not exist." in out
+
+
+def test_a_scripted_investigation_records_findings_and_replays(run):
+    script = str(BACKEND / "tests/fixtures/findings_script.json")
+
+    code, out, err = run("run", script, *LOGS, "--findings", "--save", "saved.json")
+
+    assert (code, err) == (0, "")
+    for check in ("citation", "time", "order"):
+        assert out.count(f"The {check} check failed: ") == 1
+    assert re.search(r"^  mechanism +Requests waited for a connection .* \(F1\)$", out, re.M)
+    assert re.search(r"^  amplifying +The lost cache node .* \(F3\)$", out, re.M)
+    assert re.search(r"^  symptoms +F2$", out, re.M)
+    assert "  trigger" not in out
+    findings = out.split("\nFindings\n")[1]
+    assert re.findall(r"^  (F\d) ", findings, re.M) == ["F2", "F1", "F3"]
+    assert "  F1  2026-05-09T14:31:08Z to 2026-05-09T14:34:05Z  The primary pool" in findings
+    assert "db-pool.log:1, db-pool.log:4" in findings
+    assert run("replay", "saved.json", *LOGS)[0] == 0
+
+
+def test_a_finding_with_no_time_is_printed(run, tmp_path):
+    (tmp_path / "api.log").write_text("no time\n")
+    finding = {"id": "F1", "statement": "It has no time.", "start": None, "end": None}
+    finding["cited_lines"] = [{"source": "api.log", "line": 1}]
+    turns = [{"tool_calls": [{"name": "finding_record", "input": finding}]}, {"text": "Stop."}]
+    (tmp_path / "script.json").write_text(json.dumps(turns))
+
+    _, out, _ = run("run", "script.json", "api.log", "--findings")
+
+    assert "  F1  no time  It has no time. (api.log:1)" in out

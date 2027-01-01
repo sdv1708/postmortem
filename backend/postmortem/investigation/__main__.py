@@ -10,10 +10,10 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from ..config import Settings
-from .console import open_tools, print_trajectory
+from .console import add_switches, features_of, open_tools, print_trajectory
 from .loop import investigate, replay
 from .model_client import ScriptedModel
-from .records import Features, ModelTurn, Trajectory
+from .records import ModelTurn, Trajectory
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -30,8 +30,7 @@ def _run(options: argparse.Namespace) -> int:
     if path.resolve() == options.script.resolve():
         raise ValueError(f"The Trajectory would replace the script {path}. Use --save.")
     turns = TypeAdapter(list[ModelTurn]).validate_json(options.script.read_bytes())
-    features = Features(log_templates=options.log_templates)
-    with open_tools(options.logs, features) as tools:
+    with open_tools(options.logs, features_of(options)) as tools:
         trajectory = investigate(ScriptedModel(turns), tools)
     trajectory.save(path)
     print_trajectory(trajectory)
@@ -57,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--save", type=Path, help="file (SCRIPT.json in the folder that the trace page reads)"
     )
-    run.add_argument("--log-templates", action="store_true", help="add the Log Template tool")
+    add_switches(run)
     run.set_defaults(command=_run)
 
     again = commands.add_parser("replay", help="replay a saved Trajectory and compare it")

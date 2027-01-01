@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .investigation import Failed, Hypothesis, Inconclusive, Limits, Step
+from .investigation import Failed, Finding, Hypothesis, Inconclusive, Limits, Step
 
 Severity = Literal["sev0", "sev1", "sev2", "sev3", "sev4"]
 IncidentStatus = Literal["open", "investigating", "mitigated", "resolved", "closed"]
@@ -666,6 +666,7 @@ class InvestigationSummary(BaseModel):
 class InvestigationRead(InvestigationSummary):
     limits: Limits
     steps: tuple[Step, ...]
+    findings: tuple[Finding, ...]
 
 
 class InvestigationList(BaseModel):

@@ -1,6 +1,6 @@
 # Re-architecture after the 2026-12-22 review
 
-Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #90 are implemented, and #98.**
+Findings and evidence: `tasks/architecture-review.md`. Status: **design confirmed by the owner on 2026-12-23. Tickets are GitHub issues #78 to #112 (`tasks/ticket-graph.md`). Issues #78 to #90 are implemented, and #93 and #98.**
 
 Rule for each phase: the phase ends with a number from the benchmark harness, not with a statement. Phase 1 builds the harness and records the "before" numbers, so that each later phase shows a measured delta.
 
@@ -107,6 +107,91 @@ The grilling is complete. The phase lists below are the first draft from the rev
 - [ ] Hosting that can hold an objective: a paid web instance and a worker instance.
 - [ ] New ADRs that supersede the replaced decisions. README with measured numbers and intervals only.
 - Proof: one results page with before and after for each rubric dimension and each objective.
+
+---
+
+# Findings and the code checks of the Finding Gate (#93, branch `feature/93-finding-gate`)
+
+## Plan
+- [x] The tool `finding_record`: the citation check, the time check, and 2 resends at most.
+- [x] A hypothesis with a causal chain that rests on recorded Findings: the finding check and the order check.
+- [x] The Findings in the Trajectory, the replay, the printed output, the API, and the trace page.
+- [x] The switch `findings` in the version file. With the switch off, the static prefix is byte-identical to the one before this ticket.
+- [x] Click-through: a click in the causal chain shows the Finding, and the rejected calls show the check that failed.
+- [x] A paid test of 3 cases on commit `b72b897`: USD 0.057. It found a defect in the order check.
+- [x] The order check compares the mechanism and the trigger together with the first symptom.
+- [x] A second paid test of the same 3 cases on commit `0237ff4`: USD 0.032. The model passed the order check with an unrelated early line.
+- [x] The owner decided on 2026-12-30: the order check rejects a late cause 1 time, then accepts it with the mark `late_cause`. This replaces the criterion "is rejected" of the ticket.
+- [x] A third paid test of the same 3 cases on commit `55cb29e`: USD 0.029. After the 1 rejection, the model found a related earlier line.
+- [x] The owner approved a paid run on the 63 development cases. It cost USD 0.505 (`docs/benchmarks/findings-gpt-6-luna.md`).
+- [x] The order check ignores a Finding that is also a symptom if another cause Finding has a comparable time. On the 62 recorded answers this changes 3 outcomes and no strict match.
+- [ ] Open: 3 of the 62 answers have only symptoms as evidence of the cause. The gate accepts them with no mark.
+
+## Review
+- Three reviews (standards, spec, correctness) checked the first commit. The second commit fixes their findings.
+- The most important defect: one cause Finding with no comparable time turned off the order check for its whole role. The first fix then rejected an order that known zones prove, which only a second attack found. Each log with no known zone now has its own clock.
+- A rejection by the gate shows no example of a valid input. The example had the id `F1`, which can be the id that the gate rejects.
+- On a small screen, the header hid the heading of the first Finding after a click. The end-to-end test now checks this.
+- The gate needs 7 ms for 1 cited line and 146 ms for 20, on the scenario with 1,000,000 lines.
+- A review attacked the new order rule with 45,000 random chains and found no difference from the rule text. It found 2 defects, which are now fixed: the message was false for a null trigger or a trigger with no comparable time, and no test covered 2 logs with no zone.
+- Known limits of the order rule:
+  - A late mechanism passes with any early line as its trigger. The old rule rejected this. #94 must judge if the lines support the statement.
+  - A late mechanism gets the mark `late_cause` if its true trigger has no time, or has no known zone. The code cannot compare such a line.
+  - A cause that a log writes only when it ends, such as a slow query, can get the mark too.
+- A review attacked the mark `late_cause` and found no late cause that passes with no mark. Known limits:
+  - 2 late causes in one turn end the Investigation with the mark, before the model reads the rejection. The gate does not know the turn.
+  - If the rejection uses the last call or the last second, the Investigation is inconclusive.
+  - An unrelated early line gives a chain with no mark. Only #94 can find this.
+- For #94: the gate does not read the statement. `FindingGate.record` is the place for the entailment check.
+- For #95: the order check compares the cause with the symptoms. It does not compare the trigger with the mechanism, so a trigger after the symptoms passes if the mechanism is early.
+- For #96: `Trajectory.findings` holds the recorded Findings in order.
+
+### The 3-case test (`gpt-6-luna`, 1 repeat, commit `b72b897`)
+
+Two runs from before Findings have the same 3 cases: `90-templates-test` (run A) and the Sweep `90-gpt-6-luna-templates/dev` (run B). Each cell shows Steps, tool calls, and USD.
+
+| Case | Run A | Run B | With Findings |
+| --- | --- | --- | --- |
+| `re3-0102058886` | 4, 7, 0.0016 | 5, 11, 0.0020 | 17, 17, 0.0048 |
+| `re3-0972449767` | 9, 14, 0.0089 | 9, 15, 0.0068 | 18, 23, 0.0142 |
+| `re3-0874835358` | 4, 7, 0.0026 | 20, 27, 0.0142 | 40, 40, 0.0382 |
+| Total USD | 0.0131 | 0.0230 | 0.0572 |
+
+- The order check rejected a correct hypothesis 2 times in `re3-0102058886`. The proof of the mechanism came after the symptom, but the trigger came before it. To pass, the model put the shutdown line in a new Finding for the mechanism. With the new rule, the recorded call of Step 11 passes on the real evidence. Steps 12 to 17 cost USD 0.0016 of 0.0048.
+- `re3-0874835358` is 67% of the cost. It read until the limit of 40 calls and made no gate call, so no check caused its cost. Before Findings, the same case varied from 4 to 20 Steps.
+- The model recorded each of its 8 Findings in a turn of its own, although the tool text permits more than 1 in a turn. 3 of these turns could join the turn before. They cost USD 0.0017, which is 3% of the total.
+- One call in a turn is usual for this model: 590 of 692 turns in run B, and 14 of 63 cases had only such turns. In these 3 cases, 2 of 75 turns had more than 1 call. Turns in one case are not independent, so 3 cases do not prove an effect.
+- Not proven: the text of `_FINDINGS` asks for the first sign, the cause, and the failure, so the model can search longer for the cause. The text stays the same, because a second change would hide the effect of the new order rule in the next test.
+
+### The second 3-case test (commit `0237ff4`)
+
+| Case | Steps, tool calls, USD | Result |
+| --- | --- | --- |
+| `re3-0102058886` | 14, 16, 0.0041 | Strict match, the same as in the 3 earlier runs |
+| `re3-0972449767` | 10, 13, 0.0065 | Correct component, wrong Fault Category, the same as in the 3 earlier runs |
+| `re3-0874835358` | 40, 40, 0.0218 | Inconclusive. The 2 runs before Findings gave a wrong component. |
+| Total USD | 0.0324 | |
+
+- The order check worked as the rule says, but it made the Findings worse. In `re3-0102058886` the model named the exception (04:52:01) as both the mechanism and the trigger, and the check rejected this correct answer. The model did not find the shutdown line. It recorded 2 normal requests from 04:39 as the trigger, and passed.
+- An honest model had no way to pass if the log shows no earlier sign of the cause. The mark `late_cause` now gives it one.
+- `re3-0874835358` reached the limit of 40 calls in both runs with Findings and in neither run before. That is a sign of a longer search, but it is 1 case.
+- The other 2 cases together cost USD 0.0106. Before Findings they cost 0.0105 and 0.0088.
+- The time check rejected 2 Findings that stated the time of the event and not the time of all cited lines. The model corrected each one in the next Step.
+- In both tests, all 19 turns that recorded a Finding had 1 call only.
+
+### The third 3-case test (commit `55cb29e`)
+
+| Case | Steps, tool calls, USD | Result |
+| --- | --- | --- |
+| `re3-0102058886` | 22, 22, 0.0068 | Strict match, the same as in the 4 earlier runs |
+| `re3-0972449767` | 19, 19, 0.0110 | Correct component, wrong Fault Category, the same as in the 4 earlier runs |
+| `re3-0874835358` | 18, 33, 0.0108 | Wrong component. It did not reach the limit of 40 calls. |
+| Total USD | 0.0286 | |
+
+- In `re3-0102058886` the order check rejected the first hypothesis. The model then recorded the shutdown of `adservice` at 04:51:53.686, which is 1.2 seconds before the first failed request, and passed. It cited no unrelated line.
+- No answer has the mark `late_cause`, so no live model has used that path yet.
+- New limit: in `re3-0874835358` the mechanism and the symptoms have the same 2 Findings. The order check then compares a time with itself and always passes. #94 or #95 must decide if one Finding can prove both the cause and the effect.
+- The estimate for 63 cases multiplies the USD 0.47 of run B by the cost ratio of each test on these 3 cases: 2.49, 1.41, and 1.24. The mean ratio gives USD 0.81.
 
 ---
 

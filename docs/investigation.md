@@ -46,6 +46,7 @@ A malformed call has arguments that are not a JSON object. It returns a tool err
 | `templates_list` ([optional](#optional-tools)) | An order, a component, a time range, a cursor | 50 Log Templates of 200 characters |
 | `lines_search` | An RE2 pattern, a source, a time range, a cursor. With the template tool, also a template id | 50 lines of 300 characters |
 | `lines_fetch` | A source, the first and the last line number, a cursor | 200 lines and 16,000 characters |
+| `finding_record` ([optional](#optional-tools)) | A [Finding](#findings) | 1 sentence |
 | `hypothesis_propose` | The hypothesis | 1 sentence |
 
 - Each field is required, and an optional field accepts null, because the strict mode of OpenAI needs this. The schemas have no numeric limits, because the strict mode of Anthropic rejects them. The code checks those limits.
@@ -65,8 +66,9 @@ A switch adds a tool, so that a [Sweep](benchmark.md#run-a-sweep) can measure it
 | Switch | Effect | Default |
 | --- | --- | --- |
 | `log_templates` | Adds `templates_list`, and a `template` filter to `lines_search` | Off |
+| `findings` | Adds `finding_record`. `hypothesis_propose` then takes a causal chain in place of cited lines. The system text asks for Findings. | Off |
 
-- The `features` field of a version file sets the switches. The `run` command, and `benchmark investigate`, take `--log-templates`.
+- The `features` field of a version file sets the switches. The `run` command, and `benchmark investigate`, take `--log-templates` and `--findings`.
 - The Trajectory records the switches, so a replay gets the same tools.
 - `templates_list` shows each kind of message one time ([Log Templates](evidence-store.md#log-templates)). Each row has the numbers of the first 3 lines, so that `lines_fetch` can read them.
 - The counts and the times of a template are those of its lines in the time range.
@@ -76,6 +78,47 @@ A switch adds a tool, so that a [Sweep](benchmark.md#run-a-sweep) can measure it
 | `count` | The template with the most lines |
 | `rarity` | The template with the fewest lines |
 | `first_time` | The template with the latest first time. With no start of the time range, this is the newest message. |
+
+## Findings
+
+With the switch `findings`, a hypothesis rests on Findings, and code checks each one before the Investigation records it. This is 2 of the 3 checks of the Finding Gate ([ADR 0046](adr/0046-investigator-loop-replaces-fixed-prompt-chain.md)). No check reads the statement yet, so a Finding can still cite real lines that do not support it.
+
+```sh
+python -m postmortem.investigation run tests/fixtures/findings_script.json --findings \
+    scenarios/deploy-ambiguity/evidence/api-gateway.log \
+    scenarios/deploy-ambiguity/evidence/db-pool.log
+```
+
+A Finding has an id that the model selects, a statement, a start and an end, and 1 to 20 cited lines. A hypothesis has a causal chain that names Findings by id:
+
+| Part | Content |
+| --- | --- |
+| `mechanism` | How the fault causes the failure. Required. |
+| `trigger` | The event that started the mechanism, or null |
+| `amplifying_conditions` | What made the failure worse or longer. The list can be empty. |
+| `symptoms` | The Findings that show the failure. Required. |
+
+The first 3 parts each have a statement and 1 Finding or more. Code takes the cited lines of the hypothesis from its Findings.
+
+| Check | Rejects |
+| --- | --- |
+| Citation check | A Finding with a cited line that does not exist |
+| Time check | A Finding whose start is not the time of its earliest cited line, or whose end is not the time of its latest one. The tolerance is 1 s. If no cited line has a time, both must be null. |
+| Finding check | A hypothesis that names a Finding which is not recorded |
+| Order check | The first hypothesis whose cause begins more than 1 s after the first symptom. The cause is the mechanism and the trigger together. |
+
+- A rejection names the check and says what to fix. It shows no example of a valid input. The Investigator can send a rejected Finding again 2 times with the same id. After that, the gate rejects each Finding with this id. A new id is a new Finding, and the limit of 40 calls still applies.
+- An input with a wrong field, such as a source or a time that is not valid, is not a sent Finding. It counts as a call only.
+- A recorded Finding does not change.
+- The order check uses the times of the cited lines, not the times that the model states. The cause begins at the earliest Finding of the mechanism and the trigger, so later evidence of the same cause is allowed. The next points give the exception for a shared Finding. For example, a service stops (the trigger), its caller fails (the symptom), and the service logs the reason after its restart (the mechanism).
+- One Finding can show both the cause and a symptom. The order check ignores it as a sign of the cause if another cause Finding has a comparable time. A comparable time is a time on a clock that the symptoms also have.
+- If no other cause Finding has a comparable time, the shared Finding counts. An exception that is the only sign of the fault therefore passes with no mark, but the check proves nothing about the order. If the cause also has a later Finding, such as the same exception 5 s later, the check rejects the hypothesis and then marks it.
+- An amplifying condition can begin at any time, so the order check does not read it.
+- Each log with no known time zone has its own clock, and all known times share one clock. The order check rejects a cause only if it is later on each clock that the cause and the symptoms share. It skips a line with no time.
+- If they share no clock, the order is not known, and the check accepts it.
+- The order check rejects 1 time in an Investigation, so that the Investigator looks for an earlier sign of the cause. If the next hypothesis also has a late cause, the gate accepts it and sets `late_cause` in the causal chain. The printed result and the trace page then show that the order is not supported. A log can show a cause only after its symptoms, and the Investigator must not need an unrelated line to pass.
+- The order check does not judge the roles. If one part of the cause is early, a late mechanism or a late trigger passes, also if the early line has no relation to the fault.
+- The Trajectory holds the recorded Findings, also when the Investigation has no hypothesis.
 
 ## Fault Categories
 
@@ -147,11 +190,11 @@ An attempt with no usage from the provider has 0 tokens and a cost of 0. A provi
 
 ## Trajectory
 
-The Trajectory file holds the limits, each Step, and the result. A Step holds the model turn with its model call records, the result of each call, and the times in seconds from the start: when the turn arrived, then when each call ended. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.
+The Trajectory file holds the limits, the switches, each Step, the recorded Findings, and the result. A Step holds the model turn with its model call records, the result of each call, and the times in seconds from the start: when the turn arrived, then when each call ended. The replay reads these times in place of the clock, so an Investigation that ended at its time limit replays to the same end.
 
 ## Trace page
 
-The page `/investigations` lists each Trajectory file in the Trajectory folder, newest first. A click opens one Investigation, with its totals, its result, and each Step. The pages need no model, no queue, and no database row.
+The page `/investigations` lists each Trajectory file in the Trajectory folder, newest first. A click opens one Investigation, with its totals, its result, its Findings, and each Step. In the causal chain, a click on a Finding id shows that Finding. The pages need no model, no queue, and no database row.
 
 - The folder is `trajectories/` in the folder where the backend starts. `POSTMORTEM_TRAJECTORY_DIR` selects another one. The `run` command and the API read the same setting.
 - The id of an Investigation is its file name without `.json`. The saved time is the time of the last change of the file.
@@ -161,4 +204,4 @@ The page `/investigations` lists each Trajectory file in the Trajectory folder, 
 | Endpoint | Output |
 | --- | --- |
 | `GET /api/investigations` | The status, the result, and the totals of each Investigation, and the names of the unreadable files |
-| `GET /api/investigations/{id}` | The same fields for one Investigation, with its limits and Steps |
+| `GET /api/investigations/{id}` | The same fields for one Investigation, with its limits, Findings, and Steps |
